@@ -1,17 +1,24 @@
 // composables/useScreenRecog.ts
 // 화면 인식: 선출 화면 스크린샷(붙여넣기·파일·화면 캡처) → 상대 6마리(아이콘 + 성별 기호) / 내 6마리(아이콘 + 이름·도구 글자).
+// 배틀 화면 스크린샷 → 지금 나와 있는 상대·내 포켓몬(이름표 아이콘, 후보 = 그 진영 파티) + HP (HP 바 + 숫자 글자).
 // 계산은 utils/screenRecog.ts (순수 TS), 여기서는 브라우저 일: 이미지 디코딩, 스프라이트 축소 캐시, OCR(tesseract.js), 화면 공유.
 // 이미지는 기기 안에서만 처리한다 (OCR 도 브라우저 안의 WebAssembly. 처음 한 번 엔진·언어 데이터를 CDN 에서 받음).
 
 import {
   findPanels,
+  findPlate,
   genderMark,
+  hpBarRatio,
+  hpTextRect,
   isConfident,
   matchIcons,
+  matchPlate,
+  readHp,
   ocrPrep,
   pickItem,
   pickWithOcr,
   textLines,
+  type RecogSide,
   type IconCandidate,
   type IconTemplate,
   type Rect,
@@ -46,15 +53,34 @@ export interface RecogResult {
 }
 export type RecogStatus = 'idle' | 'working' | 'done' | 'notFound' | 'error'
 
+/** 배틀 화면 한쪽 이름표의 인식 결과 */
+export interface PlateRecog {
+  /** 고른 폼 id (원종 / 메가 / 배틀 폼) */
+  id: string
+  candidates: IconCandidate[]
+  confident: boolean
+  crop: string
+  /** 상대 = %, 내 쪽 = 실수치 (못 읽으면 null) */
+  hp: number | null
+  hpText: string
+}
+/** 배틀 화면 인식의 한쪽 입력: 후보 폼 id 들, 폼의 최대 HP (내 쪽 HP 글자 확인용) */
+export interface PlateSideInput {
+  ids: string[]
+  maxHpOf: (id: string) => number
+}
+export type BattleRecog = Record<RecogSide, PlateRecog | null>
+
 // 매칭용 이미지 높이 (이보다 크면 줄임. 칸 높이 ≈ 화면 높이의 10% → 아이콘 약 50px 이면 충분하고 계산은 크기² 에 비례)
 const MATCH_HEIGHT = 480
 
 // ── 모듈 전역 캐시 (다이얼로그를 다시 열어도 유지) ─────────────
 const spriteCache = new Map<string, Promise<HTMLImageElement | null>>()
-let tplKey = ''
-let tplCache = new Map<number, IconTemplate[]>()
+// 후보 목록(id 들)별 size → 줄인 스프라이트. 선출 화면(레귤레이션 전체)과 배틀 화면(양쪽 파티)이 번갈아 쓰므로 최근 몇 개만 둔다
+const tplCaches = new Map<string, Map<number, IconTemplate[]>>()
 let ocrWorker: Promise<import('tesseract.js').Worker> | null = null
 let ocrWorkerLang: OcrLang | null = null
+let digitWorker: Promise<import('tesseract.js').Worker> | null = null
 const stream = shallowRef<MediaStream | null>(null)
 
 type Canvas2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
@@ -103,13 +129,16 @@ export function useScreenRecog() {
   const prepareTemplates = async (ids: string[]) => {
     const key = ids.join(',')
     const imgs = await Promise.all(ids.map(loadSprite))
-    if (key !== tplKey) {
-      tplKey = key
+    let tplCache = tplCaches.get(key)
+    if (!tplCache) {
       tplCache = new Map()
+      tplCaches.set(key, tplCache)
+      if (tplCaches.size > 4) tplCaches.delete(tplCaches.keys().next().value!)
     }
+    const cache = tplCache
     const list = ids.map((id, k) => ({ id, img: imgs[k]! })).filter((x) => x.img)
     return (size: number): IconTemplate[] => {
-      let t = tplCache.get(size)
+      let t = cache.get(size)
       if (!t) {
         const { g } = makeCanvas(size, size)
         g.imageSmoothingQuality = 'high'
@@ -118,7 +147,7 @@ export function useScreenRecog() {
           g.drawImage(img, 0, 0, size, size)
           return { id, data: g.getImageData(0, 0, size, size).data }
         })
-        tplCache.set(size, t)
+        cache.set(size, t)
       }
       return t
     }
@@ -144,6 +173,23 @@ export function useScreenRecog() {
     }
     return ocrWorker
   }
+  // HP 숫자 전용 (영어 데이터 + 숫자·/·% 만)
+  const getDigitOcr = () => {
+    if (!digitWorker) {
+      digitWorker = import('tesseract.js').then(async ({ createWorker, PSM }) => {
+        const w = await createWorker('eng')
+        await w.setParameters({
+          tessedit_pageseg_mode: PSM.SINGLE_LINE,
+          tessedit_char_whitelist: '0123456789/%',
+        })
+        return w
+      })
+      digitWorker.catch(() => {
+        digitWorker = null
+      })
+    }
+    return digitWorker
+  }
   // 원본 이미지의 사각형 r 을 줄 높이 64px 정도로 키워 OCR 전처리 후 읽기 (작은 글자는 Tesseract 가 잘 못 읽음)
   const readLine = async (worker: import('tesseract.js').Worker, src: ImageBitmap, r: Rect) => {
     const k = Math.max(1, 64 / Math.max(r.h, 1))
@@ -161,21 +207,15 @@ export function useScreenRecog() {
   }
 
   // ── 인식 ─────────────
-  /**
-   * 이미지 → 결과. 상대 쪽이 먼저 채워지고(result.opp), 내 쪽 글자 인식은 이어서 (result.mine / ocr).
-   * ocrLang = null 이면 글자 인식 없이 아이콘만.
-   */
-  const recognize = async (src: Blob | ImageBitmap, ocrLang: OcrLang | null) => {
-    status.value = 'working'
-    result.value = null
+  // 이미지 → 매칭용 축소본 (높이 MATCH_HEIGHT 이하) + 그 축소본에서 잘라 data URL 로 만드는 함수. 디코딩 실패면 null
+  const prepare = async (src: Blob | ImageBitmap) => {
     // 스피너가 먼저 그려지도록 한 프레임 양보 (매칭은 메인 스레드에서 1초 안팎)
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
     let bmp: ImageBitmap
     try {
       bmp = src instanceof Blob ? await createImageBitmap(src) : src
     } catch {
-      status.value = 'error'
-      return
+      return null
     }
     const scale = Math.min(1, MATCH_HEIGHT / bmp.height)
     const W = Math.round(bmp.width * scale)
@@ -184,14 +224,37 @@ export function useScreenRecog() {
     g.imageSmoothingQuality = 'high'
     g.drawImage(bmp, 0, 0, W, H)
     const img: Rgba = g.getImageData(0, 0, W, H)
-
-    const ids = reg.selectableSpecies.value.filter((id) => !gd.pokemon(id)?.battleForm?.from)
-    const templatesAt = await prepareTemplates(ids)
     const crop = async (r: Rect) => {
       const c = makeCanvas(r.w, r.h)
       c.g.drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h)
       return toDataUrl(c.canvas)
     }
+    // 축소본 좌표 → 원본 좌표 (OCR 은 원본에서 자름)
+    const up = (r: Rect): Rect => ({
+      x: r.x / scale,
+      y: r.y / scale,
+      w: r.w / scale,
+      h: r.h / scale,
+    })
+    return { bmp, img, crop, up }
+  }
+
+  /**
+   * 이미지 → 결과. 상대 쪽이 먼저 채워지고(result.opp), 내 쪽 글자 인식은 이어서 (result.mine / ocr).
+   * ocrLang = null 이면 글자 인식 없이 아이콘만.
+   */
+  const recognize = async (src: Blob | ImageBitmap, ocrLang: OcrLang | null) => {
+    status.value = 'working'
+    result.value = null
+    const pre = await prepare(src)
+    if (!pre) {
+      status.value = 'error'
+      return
+    }
+    const { bmp, img, crop, up } = pre
+
+    const ids = reg.selectableSpecies.value.filter((id) => !gd.pokemon(id)?.battleForm?.from)
+    const templatesAt = await prepareTemplates(ids)
 
     const oppPanels = findPanels(img, 'opp')
     const minePanels = findPanels(img, 'mine')
@@ -235,12 +298,6 @@ export function useScreenRecog() {
       const items = Object.keys(gd.data.value?.items ?? {}).map(
         (id) => [id, names?.items?.[id] || id] as [string, string],
       )
-      const up = (r: Rect): Rect => ({
-        x: r.x / scale,
-        y: r.y / scale,
-        w: r.w / scale,
-        h: r.h / scale,
-      })
       for (let i = 0; i < mine.length; i++) {
         const lines = textLines(minePanels[i]!)
         const nameText = await readLine(worker, bmp, up(lines.name))
@@ -256,8 +313,55 @@ export function useScreenRecog() {
     }
   }
 
+  /**
+   * 배틀 화면 → 양쪽 이름표의 포켓몬(sides 의 후보 중) + HP. 이름표를 하나도 못 찾으면 'notFound', 이미지가 깨졌으면 'error'.
+   * HP 는 바 길이로 재고, 숫자 글자(OCR)가 바와 맞으면 그 값을 쓴다 (글자 인식이 안 되면 바 값).
+   */
+  const recognizeBattle = async (
+    src: Blob | ImageBitmap,
+    sides: Record<RecogSide, PlateSideInput>,
+  ): Promise<BattleRecog | 'notFound' | 'error'> => {
+    const pre = await prepare(src)
+    if (!pre) return 'error'
+    const { bmp, img, crop, up } = pre
+    const out: BattleRecog = { opp: null, mine: null }
+    const reads: { side: RecogSide; r: Rect; bar: number }[] = []
+    for (const side of ['opp', 'mine'] as const) {
+      const plate = findPlate(img, side)
+      if (!plate || !sides[side].ids.length) continue
+      const templatesAt = await prepareTemplates(sides[side].ids)
+      const m = matchPlate(img, plate, templatesAt)
+      const id = m.candidates[0]?.id
+      if (!id) continue
+      const bar = hpBarRatio(img, plate, m.icon)
+      out[side] = {
+        id,
+        candidates: m.candidates,
+        confident: isConfident(m.candidates),
+        crop: await crop(m.icon),
+        hp: readHp('', side, bar, sides[side].maxHpOf(id)),
+        hpText: '',
+      }
+      reads.push({ side, r: up(hpTextRect(plate, m.icon)), bar })
+    }
+    if (!out.opp && !out.mine) return 'notFound'
+    try {
+      const worker = await getDigitOcr()
+      for (const { side, r, bar } of reads) {
+        const o = out[side]!
+        const text = (await readLine(worker, bmp, r)).trim()
+        o.hpText = text
+        o.hp = readHp(text, side, bar, sides[side].maxHpOf(o.id))
+      }
+    } catch {
+      // 글자 인식 실패 → 바로 잰 값 그대로
+    }
+    return out
+  }
+
   // ── 화면 공유 (캡처보드 화면 등). 한 번 허락하면 공유를 멈출 때까지 같은 화면을 다시 캡처 ─────────────
-  const capture = async (ocrLang: OcrLang | null) => {
+  /** 공유 중인 화면의 지금 프레임 (처음이면 공유할 화면을 고르게 함, 취소하면 null) */
+  const grabFrame = async (): Promise<ImageBitmap | null> => {
     if (!stream.value) {
       try {
         const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
@@ -266,7 +370,7 @@ export function useScreenRecog() {
         })
         stream.value = s
       } catch {
-        return // 사용자가 취소
+        return null // 사용자가 취소
       }
     }
     const video = document.createElement('video')
@@ -277,7 +381,7 @@ export function useScreenRecog() {
     const bmp = await createImageBitmap(video)
     video.pause()
     video.srcObject = null
-    await recognize(bmp, ocrLang)
+    return bmp
   }
   const stopCapture = () => {
     stream.value?.getTracks().forEach((t) => t.stop())
@@ -288,9 +392,10 @@ export function useScreenRecog() {
     status,
     result,
     recognize,
+    recognizeBattle,
     canCapture,
     capturing: computed(() => !!stream.value),
-    capture,
+    grabFrame,
     stopCapture,
   }
 }

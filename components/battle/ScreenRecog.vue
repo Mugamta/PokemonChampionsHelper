@@ -10,13 +10,7 @@
     {{ t('recog.button') }}
   </button>
   <v-dialog v-model="open" max-width="720" scrollable>
-    <section
-      v-if="open"
-      class="panel panel-pad recog"
-      @dragover.prevent="dragging = true"
-      @dragleave="dragging = false"
-      @drop.prevent="onDrop"
-    >
+    <section v-if="open" class="panel panel-pad recog">
       <h3 class="panel-title">
         {{ t('recog.title') }}
         <span class="spacer" />
@@ -30,44 +24,16 @@
         </button>
       </h3>
       <div class="body-scroll">
-        <!-- 입력 -->
-        <div class="drop" :class="{ dragging }">
-          <p class="small">{{ t('recog.hint') }}</p>
-          <div class="chip-row">
-            <button type="button" class="btn btn-sm" @click="fileInput?.click()">
-              {{ t('recog.pickFile') }}
-            </button>
-            <template v-if="sr.canCapture.value">
-              <button
-                type="button"
-                class="btn btn-sm"
-                :title="t('recog.captureHint')"
-                @click="sr.capture(ocrLang)"
-              >
-                {{ sr.capturing.value ? t('recog.captureAgain') : t('recog.capture') }}
-              </button>
-              <button
-                v-if="sr.capturing.value"
-                type="button"
-                class="btn btn-sm"
-                @click="sr.stopCapture()"
-              >
-                {{ t('recog.stopCapture') }}
-              </button>
-            </template>
-            <span class="spacer" />
-            <label class="small lang">
-              {{ t('recog.ocrLang') }}
-              <select v-model="ocrLangPref" class="lang-select">
-                <option v-for="l in OCR_LANGS" :key="l" :value="l">
-                  {{ t('recog.lang.' + l) }}
-                </option>
-              </select>
-            </label>
-          </div>
-          <input ref="fileInput" type="file" accept="image/*" hidden @change="onFile" />
-          <p class="muted small">{{ t('recog.privacy') }}</p>
-        </div>
+        <BattleRecogInput :hint="t('recog.hint')" @image="run">
+          <label class="small lang">
+            {{ t('recog.ocrLang') }}
+            <select v-model="ocrLangPref" class="lang-select">
+              <option v-for="l in OCR_LANGS" :key="l" :value="l">
+                {{ t('recog.lang.' + l) }}
+              </option>
+            </select>
+          </label>
+        </BattleRecogInput>
 
         <p v-if="sr.status.value === 'working'" class="small state">{{ t('recog.working') }}</p>
         <p v-else-if="sr.status.value === 'notFound'" class="warn-text small state">
@@ -174,8 +140,6 @@ const sr = useScreenRecog()
 const mine = useTeam('mine')
 
 const open = ref(false)
-const dragging = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
 
 // 글자 인식 언어 = 게임 언어 (화면 언어와 다를 수 있어 따로 고름, localStorage 'pch_recog_lang')
 const OCR_LANGS: OcrLang[] = ['ko', 'ja', 'en']
@@ -186,31 +150,7 @@ const ocrLangPref = ref<OcrLang>(
 watch(ocrLangPref, (v) => localStorage.setItem('pch_recog_lang', v))
 const ocrLang = computed(() => ocrLangPref.value)
 
-const run = (src: Blob) => sr.recognize(src, ocrLang.value)
-const onFile = (e: Event) => {
-  const f = (e.target as HTMLInputElement).files?.[0]
-  if (f) void run(f)
-  ;(e.target as HTMLInputElement).value = ''
-}
-const onDrop = (e: DragEvent) => {
-  dragging.value = false
-  const f = [...(e.dataTransfer?.files ?? [])].find((x) => x.type.startsWith('image/'))
-  if (f) void run(f)
-}
-// 다이얼로그가 열려 있는 동안 Ctrl+V 로 붙여넣기
-const onPaste = (e: ClipboardEvent) => {
-  const item = [...(e.clipboardData?.items ?? [])].find((x) => x.type.startsWith('image/'))
-  const f = item?.getAsFile()
-  if (f) {
-    e.preventDefault()
-    void run(f)
-  }
-}
-watch(open, (v) => {
-  if (v) window.addEventListener('paste', onPaste)
-  else window.removeEventListener('paste', onPaste)
-})
-onBeforeUnmount(() => window.removeEventListener('paste', onPaste))
+const run = (src: Blob | ImageBitmap) => void sr.recognize(src, ocrLang.value)
 
 const res = computed(() => sr.result.value)
 
@@ -268,21 +208,6 @@ const mineCheck = computed(() =>
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.drop {
-  border: 2px dashed var(--line-strong);
-  border-radius: var(--radius);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: var(--well);
-}
-.drop.dragging {
-  border-color: var(--accent-2);
-}
-.drop p {
-  margin: 0;
 }
 .spacer {
   flex: 1;

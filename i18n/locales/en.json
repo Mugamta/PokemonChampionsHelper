@@ -1488,6 +1488,23 @@
     "ocrFailed": "Text recognition could not be loaded, so only icons were used.",
     "inParty": "Same as your saved team",
     "notInParty": "Not in your saved team",
-    "itemDiff": "Item differs from saved ({item})"
+    "itemDiff": "Item differs from saved ({item})",
+    "battle": {
+      "button": "Screenshot",
+      "buttonHint": "Sync the active Pokémon and HP from a battle screenshot",
+      "title": "Sync battle from a screenshot",
+      "hint": "Paste (Ctrl+V), drop, or pick a screenshot of the in-battle screen (both name plates visible).",
+      "notFound": "Couldn't find the name plates. Use a moment when both name plates (name and HP) are visible, not during a move animation or switch.",
+      "plateNotFound": "Couldn't find this name plate.",
+      "switch": "Active: {from} → {to}",
+      "mega": "Mega Evolved",
+      "hp": "HP {from} → {to}",
+      "noChange": "Same as now",
+      "apply": "Apply to battle",
+      "applyHint": "Sets the active Pokémon (with switch-in effects), Mega Evolution and HP as shown",
+      "applyHintEdit": "Fix mode: sets the active Pokémon, Mega Evolution and HP without switch-in effects",
+      "sendOut": "Sent out: {to}",
+      "maxHpDiff": "Max HP in game {game} ≠ app {app} (check stat points)"
+    }
   }
 }

@@ -6,12 +6,17 @@ import {
   cleanOcrLine,
   editDistance,
   findPanels,
+  findPlate,
   genderMark,
+  hpBarRatio,
   isConfident,
   matchIcons,
+  matchPlate,
   ocrPrep,
   pickItem,
   pickWithOcr,
+  readHp,
+  readMaxHp,
   type IconTemplate,
   type Rgba,
 } from '~/utils/screenRecog'
@@ -260,5 +265,57 @@ describe('ocrPrep', () => {
     fillRect(img, 4, 4, 2, 2, [20, 40, 120])
     const out = ocrPrep(img)
     expect(out[(4 * 10 + 4) * 4]!).toBeLessThan(out[0]!)
+  })
+})
+
+// ── 배틀 화면 이름표 ─────────────────────────────────────────────
+// 800×450 배틀 화면: 오른쪽 위 분홍 이름표(상대), 왼쪽 아래 보라 이름표(나). 띠 20px + 아이콘 칸, 이름표 높이 43
+const PINK = [221, 59, 123]
+const PLATE_PURPLE = [105, 90, 220]
+function battleScreen(oppIcon: number, mineIcon: number, oppHp: number, mineHp: number): Rgba {
+  const img = canvas(800, 450, [20, 20, 30])
+  const plate = (x: number, y: number, col: number[], icon: number, hp: number, bar: number[]) => {
+    fillRect(img, x + 10, y, 140, 20, col) // 이름 띠
+    fillRect(img, x, y + 20, 60, 23, col) // 아이콘 칸
+    paste(img, SPRITES[icon]!, 45, x + 2, y)
+    fillRect(img, x + 62, y + 26, Math.round(2.17 * 43), 12, [40, 40, 40]) // 빈 바
+    fillRect(img, x + 62, y + 26, Math.round(2.17 * 43 * hp), 12, bar)
+  }
+  plate(620, 20, PINK, oppIcon, oppHp, [90, 220, 40])
+  plate(20, 388, PLATE_PURPLE, mineIcon, mineHp, [250, 200, 30])
+  return img
+}
+
+describe('배틀 화면 이름표', () => {
+  it('양쪽 이름표를 찾고 아이콘·HP 바를 읽는다', () => {
+    const img = battleScreen(2, 4, 0.6, 0.3)
+    for (const [side, icon, hp] of [
+      ['opp', 'c', 0.6],
+      ['mine', 'e', 0.3],
+    ] as const) {
+      const plate = findPlate(img, side)
+      expect(plate, side).not.toBeNull()
+      expect(plate!.h).toBeGreaterThanOrEqual(40)
+      expect(plate!.h).toBeLessThanOrEqual(46)
+      const m = matchPlate(img, plate!, templatesAt)
+      expect(m.candidates[0]!.id, side).toBe(icon)
+      expect(isConfident(m.candidates)).toBe(true)
+      expect(hpBarRatio(img, plate!, m.icon)).toBeCloseTo(hp, 1)
+    }
+  })
+  it('이름표가 없는 화면 → null', () => {
+    expect(findPlate(canvas(800, 450, [20, 20, 30]), 'opp')).toBeNull()
+    expect(findPlate(canvas(800, 450, [20, 20, 30]), 'mine')).toBeNull()
+  })
+  it('HP 글자: 바와 맞으면 글자, 오독이면 바 값', () => {
+    expect(readHp('100%', 'opp', 0.997, 0)).toBe(100)
+    expect(readHp('13%', 'opp', 0.13, 0)).toBe(13)
+    expect(readHp('00%', 'opp', 0.997, 0)).toBe(100) // 앞자리 1 을 놓침 → 바
+    expect(readHp('58/163', 'mine', 0.364, 163)).toBe(58)
+    expect(readHp('46 / 155', 'mine', 0.307, 155)).toBe(46)
+    expect(readHp('5/16', 'mine', 0.364, 163)).toBe(59) // 오독 → 바 × 최대 HP
+    expect(readHp('', 'mine', 0.3, 155)).toBe(47)
+    expect(readMaxHp('46 / 155')).toBe(155)
+    expect(readMaxHp('13%')).toBeNull()
   })
 })

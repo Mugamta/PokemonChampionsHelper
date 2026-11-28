@@ -609,3 +609,266 @@ export function genderMark(img: Rgba, p: Rect): '' | 'M' | 'F' {
   if (red >= min && red > blue * 2) return 'F'
   return ''
 }
+
+// ── 배틀 화면 이름표 ─────────────────────────────────────────────
+// 배틀 중 화면: 상대 이름표 = 오른쪽 위 분홍, 내 이름표 = 왼쪽 아래 보라 (활성 중이면 연두 테두리).
+// 이름표는 ㄱ자 모양: 위쪽 넓은 띠(이름·성별) + 왼쪽 아래 아이콘 칸, 그 오른쪽에 HP 바와 HP 글자.
+// 후보는 그 진영 파티(와 메가·배틀 폼)뿐이라 아이콘의 불투명한 픽셀만 비교해도 충분하다 (이름표 바탕이 그라데이션이라 합성 비교보다 낫다).
+
+const isOppPlate = (r: number, g: number, b: number) =>
+  r > 140 && r - g > 90 && b > g && b < r * 0.85
+const isMinePlate = (r: number, g: number, b: number) => b > 150 && b - r > 55 && b - g > 50
+// 이름표를 찾는 화면 영역 (비율)
+const PLATE_REGION: Record<RecogSide, [number, number, number, number]> = {
+  opp: [0.55, 1, 0, 0.3],
+  mine: [0, 0.45, 0.65, 1],
+}
+
+export interface Plate {
+  /** 위쪽 이름 띠 (이름표 왼쪽 끝 ~ 성별 기호 앞) */
+  strip: Rect
+  /** 이름표 높이 (띠 위 ~ 아이콘 칸 아래) */
+  h: number
+}
+
+/** 한쪽 이름표 (싱글: 1개). 못 찾으면 null */
+export function findPlate(img: Rgba, side: RecogSide): Plate | null {
+  const { data, width: W, height: H } = img
+  const f = side === 'opp' ? isOppPlate : isMinePlate
+  const [rx0, rx1, ry0, ry1] = PLATE_REGION[side]
+  const X0 = Math.round(rx0 * W)
+  const X1 = Math.round(rx1 * W)
+  const Y0 = Math.round(ry0 * H)
+  const Y1 = Math.round(ry1 * H)
+  const hit = (x: number, y: number) => {
+    const j = (y * W + x) * 4
+    return f(data[j]!, data[j + 1]!, data[j + 2]!)
+  }
+  const rows: number[] = []
+  for (let y = Y0; y < Y1; y++) {
+    let n = 0
+    for (let x = X0; x < X1; x++) if (hit(x, y)) n++
+    rows.push(n)
+  }
+  // 이름표 색이 조금이라도 있는 행의 덩어리 → 덩어리마다 위쪽의 넓은 행(최대의 55% 이상) = 이름 띠, 그 아래 좁은 행 = 아이콘 칸
+  const runs = longestRuns(rows.map((n) => n >= W * 0.01))
+  const found: { a: number; b: number; bottom: number }[] = []
+  for (const [r0, r1] of runs) {
+    let peak = 0
+    for (let y = r0; y <= r1; y++) peak = Math.max(peak, rows[y]!)
+    if (peak < W * 0.06) continue
+    const wide = peak * 0.55
+    let a = r0
+    while (a <= r1 && rows[a]! < wide) a++
+    let b = a
+    while (b + 1 <= r1 && (rows[b + 1]! >= wide || (b + 2 <= r1 && rows[b + 2]! >= wide))) b++
+    const L = b - a + 1
+    if (L < H * 0.025) continue
+    // 띠 아래 아이콘 칸 (이름표 색이 조금 있는 행)이 이어져야 이름표
+    let bottom = b
+    for (let y = b + 1; y <= Math.min(r1, b + L * 1.6); y++) {
+      if (rows[y]! >= wide) break
+      bottom = y
+    }
+    if (bottom - b >= L * 0.6) found.push({ a, b, bottom })
+  }
+  if (!found.length) return null
+  const pick = side === 'opp' ? found[0]! : found[found.length - 1]!
+  // 띠의 가로 범위: 띠 행의 40% 이상이 이름표 색인 열 (흰 글자로 끊긴 곳은 이어 붙임)
+  const L = pick.b - pick.a + 1
+  const cols: boolean[] = []
+  for (let x = X0; x < X1; x++) {
+    let n = 0
+    for (let y = pick.a; y <= pick.b; y++) if (hit(x, Y0 + y)) n++
+    cols.push(n >= L * 0.4)
+  }
+  const xr = longestRuns(cols, Math.max(2, Math.round(L * 0.5))).sort(
+    (p, q) => q[1] - q[0] - (p[1] - p[0]),
+  )[0]
+  if (!xr) return null
+  return {
+    strip: { x: X0 + xr[0], y: Y0 + pick.a, w: xr[1] - xr[0] + 1, h: L },
+    h: pick.bottom - pick.a + 1,
+  }
+}
+
+// true 가 이어진 구간들 [시작, 끝] (gap 칸까지 끊겨도 이어 봄)
+function longestRuns(v: boolean[], gap = 1): [number, number][] {
+  const out: [number, number][] = []
+  let start = -1
+  let last = -1
+  v.forEach((on, i) => {
+    if (!on) return
+    if (start >= 0 && i - last > gap + 1) {
+      out.push([start, last])
+      start = -1
+    }
+    if (start < 0) start = i
+    last = i
+  })
+  if (start >= 0) out.push([start, last])
+  return out
+}
+
+// 스프라이트의 불투명한 픽셀만 비교 (픽셀당 RGB 거리², 화면 밖이 많으면 CLAMP)
+function maskedDiff(
+  img: Rgba,
+  tpl: Uint8ClampedArray | Uint8Array,
+  size: number,
+  x0: number,
+  y0: number,
+): number {
+  const { data, width: W, height: H } = img
+  let sum = 0
+  let n = 0
+  let out = 0
+  for (let ty = 0; ty < size; ty++) {
+    const sy = y0 + ty
+    for (let tx = 0; tx < size; tx++) {
+      const i = (ty * size + tx) * 4
+      if (tpl[i + 3]! < 128) continue
+      const sx = x0 + tx
+      if (sx < 0 || sy < 0 || sx >= W || sy >= H) {
+        out++
+        continue
+      }
+      const j = (sy * W + sx) * 4
+      const dr = tpl[i]! - data[j]!
+      const dg = tpl[i + 1]! - data[j + 1]!
+      const db = tpl[i + 2]! - data[j + 2]!
+      sum += Math.min(dr * dr + dg * dg + db * db, CLAMP)
+      n++
+    }
+  }
+  return n && out < n * 0.3 ? sum / n : CLAMP
+}
+
+export interface PlateMatch {
+  icon: Rect
+  candidates: IconCandidate[]
+}
+
+/**
+ * 이름표 아이콘 → 후보 순위. 아이콘 크기·위치는 이름표 높이 기준 범위에서 2px 간격으로 찾고, 후보마다 가장 좋은 자리 근처를 1px 로 다듬는다.
+ * templatesAt(size) = 그 진영 후보 스프라이트를 size×size 로 줄인 것
+ */
+export function matchPlate(
+  img: Rgba,
+  plate: Plate,
+  templatesAt: (size: number) => IconTemplate[],
+): PlateMatch {
+  const { strip, h } = plate
+  const best = new Map<string, { score: number; x: number; y: number; s: number }>()
+  const sizeStep = Math.max(1, Math.round(h * 0.05))
+  const try1 = (t: IconTemplate, s: number, x: number, y: number) => {
+    const d = maskedDiff(img, t.data, s, x, y)
+    const b = best.get(t.id)
+    if (!b || d < b.score) best.set(t.id, { score: d, x, y, s })
+  }
+  for (let s = Math.round(h * 0.8); s <= Math.round(h * 1.4); s += sizeStep) {
+    const tpls = templatesAt(s)
+    for (let y = Math.round(strip.y - h * 0.4); y <= Math.round(strip.y + h * 0.2); y += 2)
+      for (let x = Math.round(strip.x - h * 0.7); x <= Math.round(strip.x + h * 0.3); x += 2)
+        for (const t of tpls) try1(t, s, x, y)
+  }
+  // 다듬기
+  for (const [id, b0] of [...best]) {
+    for (let ds = -sizeStep; ds <= sizeStep; ds++) {
+      const s = b0.s + ds
+      const t = templatesAt(s).find((q) => q.id === id)
+      if (!t) continue
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) try1(t, s, b0.x + dx, b0.y + dy)
+    }
+  }
+  const ranked = [...best].sort((p, q) => p[1].score - q[1].score)
+  const top = ranked[0]?.[1]
+  return {
+    icon: top ? { x: top.x, y: top.y, w: top.s, h: top.s } : { ...strip, w: h, h },
+    candidates: ranked.map(([id, b]) => ({ id, score: Math.round(Math.sqrt(b.score)) })),
+  }
+}
+
+// ── 이름표 HP ─────────────────────────────────────────────
+// HP 바는 아이콘 오른쪽(아이콘 오른쪽 끝 + 0.1h 부터)의 기울어진 막대, 가득 차면 길이 ≈ 이름표 높이 × 2.17.
+// 채워진 색: 초록 / 노랑 / 빨강 (이름표 분홍·보라와 달리 파랑 성분이 작다). HP 글자는 바 오른쪽 아래.
+const BAR_LEN = 2.17
+
+const isBarFill = (r: number, g: number, b: number) =>
+  Math.max(r, g, b) - Math.min(r, g, b) > 80 && b < Math.max(r, g) * 0.45
+
+/** HP 바로 잰 남은 HP 비율 (0~1, 바가 비었거나 못 찾으면 0) */
+export function hpBarRatio(img: Rgba, plate: Plate, icon: Rect): number {
+  const { data, width: W, height: H } = img
+  const { strip, h } = plate
+  const fill = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return false
+    const j = (y * W + x) * 4
+    return isBarFill(data[j]!, data[j + 1]!, data[j + 2]!)
+  }
+  const lens: number[] = []
+  for (const fy of [0.66, 0.72, 0.78, 0.84]) {
+    const y = Math.round(strip.y + h * fy)
+    // 바 시작 후보: 아이콘 오른쪽 0.1h~0.6h 에서 채워진 구간이 시작되는 곳. 가장 긴 구간 = 바 (이름표 연두 테두리는 짧다)
+    const run = (s: number) => {
+      let e = s
+      let gap = 0
+      for (let x = s + 1; x < s + h * BAR_LEN * 1.05; x++) {
+        if (fill(x, y)) {
+          e = x
+          gap = 0
+        } else if (++gap > 2) break
+      }
+      return e - s + 1
+    }
+    let len = 0
+    const x0 = Math.round(icon.x + icon.w + h * 0.1)
+    for (let x = x0; x < x0 + h * 0.5; x++)
+      if (fill(x, y) && (x === x0 || !fill(x - 1, y))) len = Math.max(len, run(x))
+    lens.push(len)
+  }
+  const len = median(lens)
+  return Math.min(1, len / (h * BAR_LEN))
+}
+
+/** HP 글자가 있는 곳 (상대 "100%" / 내 쪽 "58/163") */
+export function hpTextRect(plate: Plate, icon: Rect): Rect {
+  const { strip, h } = plate
+  return { x: icon.x + icon.w + h * 0.8, y: strip.y + h * 0.68, w: h * 1.9, h: h * 0.55 }
+}
+
+/**
+ * OCR 로 읽은 HP 글자 → 값. 상대 = % (0~100), 내 쪽 = 실수치 (최대 HP 가 maxHp 와 맞을 때만).
+ * bar = 바로 잰 비율 — 글자가 바와 크게 다르면(오독) 바 값을 쓴다. 둘 다 없으면 null
+ */
+export function readHp(
+  text: string,
+  side: RecogSide,
+  bar: number | null,
+  maxHp: number,
+): number | null {
+  const t = text.replace(/[oO]/g, '0').replace(/[lI|]/g, '1').replace(/\s+/g, '')
+  const fromBar =
+    bar == null ? null : side === 'opp' ? Math.round(bar * 100) : Math.round(bar * maxHp)
+  const near = (v: number, full: number) => fromBar == null || Math.abs(v - fromBar) <= full * 0.12
+  if (side === 'opp') {
+    const m = t.match(/(\d{1,3})%?/)
+    const v = m ? Number(m[1]) : NaN
+    if (v >= 0 && v <= 100 && near(v, 100)) return v
+    return fromBar
+  }
+  const m = t.match(/(\d{1,3})\/(\d{1,3})/)
+  if (m) {
+    const cur = Number(m[1])
+    const max = Number(m[2])
+    if (max === maxHp && cur <= max) return cur
+    if (cur <= maxHp && near(cur, maxHp)) return cur
+  }
+  return fromBar
+}
+
+/** 내 쪽 HP 글자 "58/163" 의 최대 HP (못 읽으면 null) */
+export function readMaxHp(text: string): number | null {
+  const m = text.replace(/\s+/g, '').match(/\d{1,3}\/(\d{2,3})/)
+  return m ? Number(m[1]) : null
+}

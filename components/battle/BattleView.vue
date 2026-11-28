@@ -18,6 +18,8 @@
       </div>
       <div class="head-actions">
         <NuxtLink :to="`/${mode}`" class="btn btn-sm">← {{ t('nav.entry') }}</NuxtLink>
+        <!-- 배틀 화면 스크린샷으로 필드 포켓몬·HP 맞추기 (이름표 위치를 잰 것이 싱글뿐) -->
+        <BattleRecog v-if="b.N === 1 && !blocked && b.state.value && !b.staleReason.value" :b="b" />
         <!-- 정정 모드: 필드 포켓몬을 바꿔도 교체 효과(설치기·등장 특성·물러남 효과) 없이 상태만 고침 -->
         <button
           v-if="b.state.value && !b.staleReason.value"
