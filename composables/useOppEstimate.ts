@@ -53,7 +53,17 @@ export interface EstimateSource {
 }
 
 // 데미지에 영향을 주는 도구 후보 (챔피언스에 있는 것만 씀). '' = 데미지와 무관한 도구(스카프·먹다남은음식 등)
-const DAMAGE_ITEMS = ['lifeorb', 'expertbelt', 'muscleband', 'wiseglasses']
+const DAMAGE_ITEMS = [
+  'choiceband',
+  'choicespecs',
+  'lifeorb',
+  'expertbelt',
+  'muscleband',
+  'wiseglasses',
+]
+// 한쪽 분류만 올리는 도구 (그 분류 공격을 봤을 때만 후보)
+const PHYSICAL_ITEMS = new Set(['choiceband', 'muscleband'])
+const SPECIAL_ITEMS = new Set(['choicespecs', 'wiseglasses'])
 const TYPE_ITEMS: Record<TypeId, string> = {
   normal: 'silkscarf',
   fire: 'charcoal',
@@ -76,6 +86,8 @@ const TYPE_ITEMS: Record<TypeId, string> = {
 }
 // 표시용 대략적 배율 (실효 공격 = 실능치 × 배율)
 const ITEM_MULT: Record<string, number> = {
+  choiceband: 1.5,
+  choicespecs: 1.5,
   lifeorb: 1.3,
   expertbelt: 1.2,
   muscleband: 1.1,
@@ -142,9 +154,10 @@ export function useOppEstimate(b: EstimateSource) {
       types.add(effectiveMoveType(mv, r.ability, o.field, r.species))
       cats.add(mv.category)
     }
-    // 힘의머리띠 / 박식안경은 해당 분류 공격을 봤을 때만 (아니면 "데미지 도구 없음"과 구분이 안 됨)
+    // 구애머리띠·힘의머리띠 / 구애안경·박식안경은 해당 분류 공격을 봤을 때만 (아니면 "데미지 도구 없음"과 구분이 안 됨)
     const relevant = (i: string) =>
-      (i !== 'muscleband' || cats.has('physical')) && (i !== 'wiseglasses' || cats.has('special'))
+      (!PHYSICAL_ITEMS.has(i) || cats.has('physical')) &&
+      (!SPECIAL_ITEMS.has(i) || cats.has('special'))
     const list = [
       '',
       ...DAMAGE_ITEMS.filter((i) => have[i] && relevant(i)),

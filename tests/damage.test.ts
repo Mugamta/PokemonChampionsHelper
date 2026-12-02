@@ -37,7 +37,7 @@ type Side = {
   status?: Status
   boosts?: Partial<Record<'atk' | 'def' | 'spa' | 'spd' | 'spe', number>>
   hpPercent?: number
-  abilityOn?: boolean // 애널라이즈(나중 행동) / 잠복(대상 교체 등장)
+  abilityOn?: boolean // 애널라이즈(나중 행동) / 잠복(대상 교체 등장) / 슬로스타트(5턴 안)
   alliesFainted?: number
   gender?: 'M' | 'F' | 'N'
 }
@@ -80,6 +80,7 @@ const mkOurs = (s: Side): Combatant => {
     boosts: s.boosts,
     hp: s.hpPercent ? Math.floor((stats.hp * s.hpPercent) / 100) : undefined,
     gender: s.gender,
+    slowStart: s.abilityOn,
   }
 }
 function ours(c: Case) {
@@ -688,6 +689,30 @@ const cases: Case[] = [
     move: 'stormthrow',
   },
   {
+    name: '묵사발: 대상 HP 50%',
+    atk: { species: 'regigigas', sp: { atk: MAX } },
+    def: { species: 'gardevoir', hpPercent: 50 },
+    move: 'crushgrip',
+  },
+  {
+    name: '슬로스타트 5턴 안: 물리 절반',
+    atk: { species: 'regigigas', sp: { atk: MAX }, abilityOn: true },
+    def: { species: 'gardevoir' },
+    move: 'bodyslam',
+  },
+  {
+    name: '구애머리띠',
+    atk: { species: 'flamigo', sp: { atk: MAX }, item: 'choiceband' },
+    def: { species: 'gardevoir' },
+    move: 'bravebird',
+  },
+  {
+    name: '구애안경 → 돌격조끼',
+    atk: { species: 'latios', sp: { spa: MAX }, item: 'choicespecs' },
+    def: { species: 'heatran', item: 'assaultvest' },
+    move: 'surf',
+  },
+  {
     name: '하드프레스: 대상 HP 50%',
     atk: { species: 'archaludon', sp: { atk: MAX } },
     def: { species: 'gardevoir', hpPercent: 50 },
@@ -1011,4 +1036,18 @@ describe('결정력 (powerIndex) 랭크', () => {
     const dp = data.moves.dragonpulse!
     expect(powerIndex(dp, { ...base, boosts: { atk: 6 } })).toBe(powerIndex(dp, base))
   })
+})
+
+// 챔피언스에서 바뀐 값이라 @smogon/calc(9세대)와 대조하지 않음
+it('독폭주: 독·맹독이면 물리 위력 2배 (챔피언스)', () => {
+  const at = (status: Status) =>
+    ours({
+      name: '',
+      atk: { species: 'zangoose', ability: 'toxicboost', sp: { atk: MAX }, status },
+      def: { species: 'registeel' },
+      move: 'closecombat',
+    }).r.rolls[15]!
+  expect(at('tox') / at('')).toBeCloseTo(2, 1)
+  expect(at('psn')).toBe(at('tox'))
+  expect(at('par')).toBe(at(''))
 })

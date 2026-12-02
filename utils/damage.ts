@@ -33,6 +33,7 @@ export interface Combatant {
   hp?: number // 현재 HP (없으면 최대)
   floating?: boolean // 전자부유 중 (땅에 있지 않음)
   sub?: number // 대타 HP (실수치, 맞는 쪽일 때만 의미 있음)
+  slowStart?: boolean // 슬로스타트 5턴 안 (배틀 화면만 채움, 없으면 끝난 뒤로 계산)
   gender?: 'M' | 'F' | 'N' | '' // 성별 ('' = 모름) — 라이벌의식
 }
 
@@ -389,10 +390,12 @@ function resolveBasePower(
       return d.status || d.ability === 'comatose' ? move.power * 2 : move.power
     case 'risingvoltage':
       return terrain === 'electric' && isGrounded(d, field) ? move.power * 2 : move.power
+    case 'crushgrip': // 묵사발: 하드프레스와 같은 식, 최대 120
     case 'hardpress': {
       // Showdown: floor(floor((100 × 100 × floor(hp × 4096 / maxHP) + 2047) / 4096) / 100), 최소 1
       const r = Math.floor((dHp * 4096) / d.stats.hp)
-      return Math.floor(Math.floor((100 * (100 * r) + 2048 - 1) / 4096) / 100) || 1
+      const top = move.id === 'crushgrip' ? 120 : 100
+      return Math.floor(Math.floor((top * (100 * r) + 2048 - 1) / 4096) / 100) || 1
     }
     case 'lastrespects':
       return 50 + 50 * (opts.faintedAllies || 0)
@@ -673,6 +676,9 @@ function offense(
   const genders = [attacker.gender, defender.gender]
   if (ab === 'rivalry' && genders.every((g) => g === 'M' || g === 'F'))
     bpMod = chain(bpMod, attacker.gender === defender.gender ? 5120 : M.x0_75)
+  // 독폭주: 독·맹독이면 물리 2배 (챔피언스. 본가 1.5배)
+  if (ab === 'toxicboost' && physical && (attacker.status === 'psn' || attacker.status === 'tox'))
+    bpMod = chain(bpMod, M.x2)
   if (defender.ability === 'dryskin' && type === 'fire') bpMod = chain(bpMod, 5120)
   if (opts.helpingHand) bpMod = chain(bpMod, M.x1_5)
   if (opts.charged && type === 'electric') bpMod = chain(bpMod, M.x2)
@@ -740,6 +746,7 @@ function offense(
     atkMod = chain(atkMod, M.x1_5)
   if (ab === 'firemane' && type === 'fire') atkMod = chain(atkMod, M.x1_5)
   if (ab === 'waterbubble' && type === 'water') atkMod = chain(atkMod, M.x2)
+  if (ab === 'slowstart' && attacker.slowStart && physical) atkMod = chain(atkMod, M.x0_5)
   if (ab === 'defeatist' && aHp * 2 <= attacker.stats.hp) atkMod = chain(atkMod, M.x0_5)
   if (attacker.item === 'choiceband' && physical) atkMod = chain(atkMod, M.x1_5)
   if (attacker.item === 'choicespecs' && !physical) atkMod = chain(atkMod, M.x1_5)

@@ -276,6 +276,15 @@ const BATTLE_FORMS = {
   mimikyu: 'mimikyubusted', // 둔갑이 풀린 모습: 첫 공격을 막은 뒤 (종족값 같음)
 }
 
+// S 칸(특별 배포 특성: 개굴닌자 유대변화)은 뺀다 — 챔피언스에서는 별도 폼(greninjabond)
+const abilitiesOf = (s) => [
+  ...new Set(
+    Object.entries(s.abilities)
+      .filter(([slot]) => slot !== 'S')
+      .map(([, a]) => toID(a)),
+  ),
+]
+
 function buildPokemon(src, roster, label) {
   const { dex, champFormats, learnsets, itemData, isLegalMove, isLegalItem } = src
   const regNums = new Set([...roster].filter((id) => dex[id]).map((id) => dex[id].num))
@@ -336,7 +345,7 @@ function buildPokemon(src, roster, label) {
       forme: s.forme || '',
       types: s.types.map(toID),
       stats: Object.fromEntries(Object.entries(s.baseStats).map(([k, v]) => [STAT[k], v])),
-      abilities: [...new Set(Object.values(s.abilities).map(toID))],
+      abilities: abilitiesOf(s),
       weight: s.weightkg,
       // 성별이 정해진 종만 (M 수컷만 / F 암컷만 / N 무성). 없으면 둘 다 가능 → 슬롯에서 고름
       ...(s.gender && { gender: s.gender }),
@@ -680,6 +689,30 @@ const FORM_NAME_OVERRIDES = {
     ja: 'イダイトウ (オスのすがた)',
     en: 'Male Basculegion',
   },
+  // 유대변화 개굴닌자 (특성이 유대변화인 별도 폼, 겉모습 같음)
+  greninjabond: {
+    ko: '개굴닌자 (유대변화)',
+    ja: 'ゲッコウガ (きずなへんげ)',
+    en: 'Greninja (Battle Bond)',
+  },
+  // 싸리용: PokeAPI 에 한국어 폼 이름이 없고 메가 이름이 셋 다 같음
+  tatsugiridroopy: { ko: '싸리용 (늘어진 모습)' },
+  tatsugiristretchy: { ko: '싸리용 (뻗은 모습)' },
+  tatsugiricurlymega: {
+    ko: '메가싸리용 (젖힌 모습)',
+    ja: 'メガシャリタツ (そったすがた)',
+    en: 'Mega Tatsugiri (Curly)',
+  },
+  tatsugiridroopymega: {
+    ko: '메가싸리용 (늘어진 모습)',
+    ja: 'メガシャリタツ (たれたすがた)',
+    en: 'Mega Tatsugiri (Droopy)',
+  },
+  tatsugiristretchymega: {
+    ko: '메가싸리용 (뻗은 모습)',
+    ja: 'メガシャリタツ (のびたすがた)',
+    en: 'Mega Tatsugiri (Stretchy)',
+  },
   // 메가냐오닉스: 수컷·암컷 메가가 따로 있는데 PokeAPI 이름이 같음
   meowsticmmega: {
     ko: '메가냐오닉스 (수컷의 모습)',
@@ -749,8 +782,14 @@ const ABILITY_OVERRIDES = {
   auraguard: { ko: '파동의방호', ja: 'はどうのまもり' },
   firemane: { ko: '불꽃의갈기', ja: 'ほのおのたてがみ' },
   eelevate: { ko: '천정부지', ja: 'うなぎのぼり' },
+  specialorder: { ko: '특상', ja: 'とくじょう' }, // ja 4Gamer·GameWith, ko poketory
 }
 const ABILITY_TEXT_OVERRIDES = {
+  specialorder: {
+    ko: '등장할 때마다 특수공격이 1단계 올라간다.',
+    ja: '場に出るたびに特攻が1段階上がる。',
+    en: 'Boosts Sp. Atk by 1 stage each time the Pokémon enters battle.',
+  },
   firemane: {
     ko: '불꽃타입 기술의 위력이 1.5배가 된다.',
     ja: 'ほのおタイプの技の威力が1.5倍になる。',
@@ -1422,7 +1461,16 @@ console.log(
 // Bulbagarden Archives 의 포켓몬 챔피언스 인게임 이미지
 //   포켓몬: Category:Champions menu sprites  "Menu Champs 0026-Alola.png" (128x128)
 //   도구:   Category:Champions Bag sprites   "Bag Rocky Helmet Champs Sprite.png"
-const ARCHIVE_FORME = { F: 'Female', Super: 'Jumbo', 'M-Mega': 'Mega', 'F-Mega': 'Mega' } // 메가냐오닉스는 성별 공용 스프라이트
+const ARCHIVE_FORME = {
+  F: 'Female',
+  Super: 'Jumbo',
+  // 메가냐오닉스·메가싸리용은 폼 공용 스프라이트
+  'M-Mega': 'Mega',
+  'F-Mega': 'Mega',
+  'Curly-Mega': 'Mega',
+  'Droopy-Mega': 'Mega',
+  'Stretchy-Mega': 'Mega',
+}
 const archiveFileFor = (p) => {
   const num = String(p.num).padStart(4, '0')
   if (!p.forme) return `Menu Champs ${num}.png`
@@ -1456,6 +1504,20 @@ async function listCategory(cat) {
   }
   return out
 }
+// 분류 목록에 없는 파일의 주소 (없는 파일이면 undefined)
+async function fileUrl(title) {
+  const q = new URLSearchParams({
+    action: 'query',
+    format: 'json',
+    titles: `File:${title}`,
+    prop: 'imageinfo',
+    iiprop: 'url',
+  })
+  const res = await fetch(`https://archives.bulbagarden.net/w/api.php?${q}`, {
+    headers: { 'User-Agent': UA },
+  })
+  return Object.values((await res.json()).query?.pages || {})[0]?.imageinfo?.[0]?.url
+}
 async function download(url, file) {
   if (fs.existsSync(file) && !REFRESH) return 'skip'
   const res = await fetch(url, { headers: { 'User-Agent': UA } })
@@ -1472,6 +1534,7 @@ if (WITH_SPRITES) {
   fs.mkdirSync(path.join(SPRITES, 'items'), { recursive: true })
   const stat = {}
   for (const p of Object.values(pokemon)) {
+    if (p.battleForm?.from) continue // 배틀 폼은 원래 폼 스프라이트를 쓴다
     let url = menu[archiveFileFor(p)]
     if (!url && p.forme && !p.mega) url = menu[`Menu Champs ${String(p.num).padStart(4, '0')}.png`] // 외형 차이 없는 폼
     if (!url) {
@@ -1482,7 +1545,8 @@ if (WITH_SPRITES) {
     stat[r] = (stat[r] || 0) + 1
   }
   for (const id of Object.keys(items)) {
-    const url = bag[`Bag ${itemData(id).name} Champs Sprite.png`]
+    const title = `Bag ${itemData(id).name} Champs Sprite.png`
+    const url = bag[title] ?? (await fileUrl(title)) // 올라온 직후라 분류에 없는 파일은 이름으로
     if (!url) {
       warn.push(`도구 스프라이트 없음: ${id} (${itemData(id).name})`)
       continue

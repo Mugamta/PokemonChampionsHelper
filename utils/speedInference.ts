@@ -44,6 +44,7 @@ export interface SpeedEnv {
   weather?: string
   terrain?: string
   tailwind?: boolean
+  slowStart?: boolean // 슬로스타트 5턴 안
   itemLost?: boolean // 도구를 잃음 (곡예 판정, 스카프 무효)
   magicRoom?: boolean // 매직룸 (스카프 무효)
   fixedStat?: number // 변신(메타몽)처럼 스피드 실능치가 정해진 경우 (SP·성격 무시)
@@ -63,6 +64,7 @@ function speedFromStat(stat: number, scarf: boolean, env: SpeedEnv): number {
     weather: env.weather,
     terrain: env.terrain,
     tailwind: env.tailwind,
+    slowStart: env.slowStart,
     itemLost: env.itemLost,
     item: scarfOn ? 'choicescarf' : '',
   })

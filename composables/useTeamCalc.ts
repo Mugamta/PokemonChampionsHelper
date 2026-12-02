@@ -24,6 +24,7 @@ import {
   type KoInfo,
 } from '~/utils/ko'
 import { critChance, hitChance } from '~/utils/accuracy'
+import { SUB_PIERCE_ABILITIES } from '~/utils/battleState'
 import { hitsUsed } from '~/utils/perfTable'
 import type { Nature, Pokemon, StatTable, Status, TeamSlot, TypeId } from '~/utils/types'
 
@@ -211,7 +212,7 @@ export function useTeamCalc() {
       def.sub &&
       one.effectiveness > 0 &&
       !move.flags.includes('bypasssub') &&
-      atk.ability !== 'infiltrator'
+      !SUB_PIERCE_ABILITIES.has(atk.ability)
         ? def.sub
         : 0
     // 탈(따라큐, 탈이 풀리기 전): 첫 공격은 막고 최대 HP 1/8 데미지. 틀깨기면 무시 (대타가 있으면 대타가 먼저)

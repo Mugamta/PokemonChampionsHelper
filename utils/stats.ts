@@ -51,6 +51,7 @@ export interface SpeedContext {
   weather?: string
   terrain?: string
   tailwind?: boolean
+  slowStart?: boolean // 슬로스타트 5턴 안이면 절반
   itemLost?: boolean // 곡예(unburden): 지닌 도구를 잃으면 2배
 }
 export function effectiveSpeed(spe: number, ctx: SpeedContext = {}): number {
@@ -65,6 +66,7 @@ export function effectiveSpeed(spe: number, ctx: SpeedContext = {}): number {
   )
     s *= 2
   if (a === 'unburden' && ctx.itemLost) s *= 2
+  if (a === 'slowstart' && ctx.slowStart) s = Math.floor(s * 0.5)
   if (a === 'quickfeet' && ctx.status) s = Math.floor(s * 1.5)
   if (ctx.item === 'choicescarf') s = Math.floor(s * 1.5)
   if (ctx.item === 'ironball') s = Math.floor(s * 0.5)

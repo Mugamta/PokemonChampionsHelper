@@ -7,6 +7,9 @@
 
 - **2026-10-21 `redesign` 을 `main` 에 병합·push (배포).** 이후 작업은 `main` 에서 바로 하고, 버그는 main 에서 고쳐 push 해서
   배포 사이트로 확인한다. main 에 push 하면 GitHub Actions 가 바로 배포한다. 커밋·push 는 여전히 사용자가 요청할 때만.
+- **2026-12-03 레귤레이션 M-D 반영**: 2026/12/02 11:00 ~ 2027/03/03 10:59, Ver.1.3.0. 신규 24종(폼까지 26), 메가 6(히드런·라티아스·라티오스·싸리용 3폼),
+  도구 8종(구애머리띠·구애안경 등), 명중·풀죽음 변경 5기술, 습득 기술 추가 34폼. M-C 는 Showdown `75b873f` 로 고정.
+  새 특성·도구·기술 계산 반영, 개굴닌자에서 유대변화 제거(별도 폼 `greninjabond`). 남은 것은 KNOWN_ISSUES. `npm test` 602개 통과
 - `npm test` 254개 통과 (아래 숫자들은 각 작업 당시 기준), `npm run lint` 경고 0, `npm run format:check` 통과, `node scripts/verify-data.mjs --dex` 전 항목 일치(예외 1건, 아래 참고).
 - 배포와 같은 조건(`NUXT_APP_BASE_URL=/PokemonChampionsHelper/`)으로 빌드해 한/영/일·모바일 폭에서 콘솔 오류 없이 동작 확인.
 

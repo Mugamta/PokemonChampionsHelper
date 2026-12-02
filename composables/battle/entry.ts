@@ -3,6 +3,7 @@
 // 동시 등장 묶음(선두·쓰러진 뒤 교체 — 발동 순서 관찰로 상대 스피드 구간을 좁힘), 상대 도구·특성 확정.
 
 import { isGrounded } from '~/utils/damage'
+import { applyBoost } from '~/utils/stats'
 import { fullRanges, narrowRanges, type SpeedRanges } from '~/utils/speedInference'
 import {
   BASE_TURNS,
@@ -48,6 +49,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     clearWeather,
     setTerrain,
     statChange,
+    heldItem,
     healHp,
   } = b
 
@@ -227,7 +229,17 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
         continue
       }
       if (INTIMIDATE_IMMUNE.has(ab) || mon(foe, fi).volatiles.substitute) continue
+      const atkBefore = mon(foe, fi).boosts.atk
       statChange(foe, fi, 'atk', -1, [side, idx])
+      // 주눅구슬: 위협으로 공격이 바뀌면 스피드 +1 하고 소모
+      if (
+        heldItem(foe, fi) === 'adrenalineorb' &&
+        mon(foe, fi).boosts.atk !== atkBefore &&
+        mon(foe, fi).boosts.spe < 6
+      ) {
+        mon(foe, fi).itemGone = true
+        statChange(foe, fi, 'spe', 1)
+      }
       if (ab === 'rattled') statChange(foe, fi, 'spe', 1)
     }
   }
@@ -238,6 +250,28 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     onEnterField(side, idx)
     const ab = resolveAt(side, idx)?.ability
     if (entering && ab === 'intimidate') intimidate(side, idx)
+    // 특상(메가싸리용): 특공 +1
+    if (entering && ab === 'specialorder') statChange(side, idx, 'spa', 1)
+    // 다운로드: 상대 필드의 방어 합 < 특방 합이면 공격, 아니면 특공 +1 (랭크 포함)
+    if (entering && ab === 'download') {
+      const foe = foeOf(side)
+      let def = 0
+      let spd = 0
+      for (const fi of state.value!.sides[foe].active) {
+        const fr = fi != null && !isFainted(foe, fi) ? resolveAt(foe, fi) : null
+        if (fi == null || !fr) continue
+        def += applyBoost(fr.stats.def, mon(foe, fi).boosts.def)
+        spd += applyBoost(fr.stats.spd, mon(foe, fi).boosts.spd)
+      }
+      if (def + spd > 0) statChange(side, idx, def < spd ? 'atk' : 'spa', 1)
+    }
+    // 협연: 아군의 랭크를 복사 (더블)
+    if (entering && ab === 'costar') {
+      const slot = state.value!.sides[side].active.indexOf(idx)
+      const ally = slot >= 0 ? allyOf(side, slot) : null
+      if (ally != null && !isFainted(side, ally))
+        mon(side, idx).boosts = { ...mon(side, ally).boosts }
+    }
     // 대접: 등장하면 아군 최대 HP 1/4 회복
     if (entering && ab === 'hospitality') {
       const slot = state.value!.sides[side].active.indexOf(idx)

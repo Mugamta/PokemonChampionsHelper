@@ -19,6 +19,7 @@ import {
   BLOCK_STAT_DROP,
   INTIMIDATE_IMMUNE,
   parseBoostKey,
+  slowStartOn,
   zeroBoosts,
   type BattleSide,
   type TurnEntry,
@@ -64,6 +65,7 @@ export function createOrder(b: BattleCore) {
     return effectiveSpeed(r.stats.spe, {
       boost: m.boosts.spe,
       item: m.itemGone || s.rooms.magicroom ? '' : (itemOverride ?? r.slot.item),
+      slowStart: slowStartOn(m.enteredTurn, s.turn),
       itemLost: m.itemGone,
       status: m.status,
       ability: r.ability,
@@ -456,6 +458,7 @@ export function createOrder(b: BattleCore) {
         weather: s.weather.key,
         terrain: s.terrain.key,
         tailwind: !!s.sides.opp.screens.tailwind,
+        slowStart: slowStartOn(m.enteredTurn, s.turn),
         itemLost: m.itemGone,
         magicRoom: !!s.rooms.magicroom,
         fixedStat: r.transformedFrom ? r.stats.spe : undefined,

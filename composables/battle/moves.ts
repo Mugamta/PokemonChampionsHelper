@@ -505,6 +505,13 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
         statChange(tSide, targetIdx, 'def', -1)
         statChange(tSide, targetIdx, 'spe', 2)
       }
+      if (ab === 'watercompaction' && c.type === 'water') statChange(tSide, targetIdx, 'def', 2)
+      // 약점보험: 효과굉장이면 공격·특공 +2 하고 소모
+      if (heldItem(tSide, targetIdx) === 'weaknesspolicy' && c.effectiveness > 1) {
+        t.itemGone = true
+        statChange(tSide, targetIdx, 'atk', 2)
+        statChange(tSide, targetIdx, 'spa', 2)
+      }
       if (ab === 'justified' && c.type === 'dark') statChange(tSide, targetIdx, 'atk', 1)
       if (ab === 'thermalexchange' && c.type === 'fire') statChange(tSide, targetIdx, 'atk', 1)
       if (ab === 'berserk' && hpBefore * 2 > full && t.hp * 2 <= full)
@@ -521,6 +528,11 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     if (!alive && side !== tSide) {
       const u = resolveAt(side, userIdx)
       if (u?.ability === 'moxie') statChange(side, userIdx, 'atk', 1)
+      // 유대변화: 배틀마다 한 번 공격·특공·스피드 +1
+      if (u?.ability === 'battlebond' && !mon(side, userIdx).bondUsed) {
+        mon(side, userIdx).bondUsed = true
+        for (const k of ['atk', 'spa', 'spe'] as const) statChange(side, userIdx, k, 1)
+      }
       // 천정부지(메가저리더프): 가장 높은 능력 +1
       if (u?.ability === 'eelevate') statChange(side, userIdx, highestStat(u.stats), 1)
     }

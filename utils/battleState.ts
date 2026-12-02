@@ -50,6 +50,7 @@ export interface MonState {
   tfPpUsed?: Record<string, number> // 변신 중 복사한 기술의 쓴 PP (기술마다 최대 5, 변신이 풀리면 지움)
   movesSeen?: string[] // PP 를 쓰지 않고 드러난 기술 (상대가 잠꼬대로 낸 기술) — 확정
   enteredTurn: number // 필드에 나온 턴 (선두 = 0) — 가속은 나온 턴에는 발동 안 함
+  bondUsed?: boolean // 유대변화를 이미 씀 (배틀마다 한 번)
   // 변신(메타몽): 복사한 대상과 그때의 폼. 물러나면 풀린다
   transform: { side: BattleSide; idx: number; megaOn: boolean; alt: boolean } | null
   timesHit: number // 공격을 맞은 횟수 (분노의주먹). 교체해도 유지
@@ -349,6 +350,8 @@ export const ENTRY_MESSAGE = new Set([
   'curiousmedicine',
   'dauntlessshield',
   'intrepidsword',
+  'slowstart',
+  'specialorder',
 ])
 export const WEATHER_ROCK: Partial<Record<Weather, string>> = {
   sun: 'heatrock',
@@ -382,6 +385,11 @@ export const zeroBoosts = (): BoostTable => ({
   accuracy: 0,
   evasion: 0,
 })
+// 슬로스타트: 나온 뒤 5턴. 턴 중에 교체로 나오면 그 턴도 센다 (선두는 0 → 1~5턴)
+export const slowStartOn = (enteredTurn: number, turn: number) =>
+  turn < Math.max(1, enteredTurn) + 5
+// 대타를 무시하고 때리는 특성: 틈새포착 / 굳건한신념 (Ver.1.3.0 부터)
+export const SUB_PIERCE_ABILITIES = new Set(['infiltrator', 'stalwart'])
 export const newMon = (hp: number): MonState => ({
   hp,
   megaOn: false,

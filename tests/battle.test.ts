@@ -3017,3 +3017,100 @@ describe('상대 기술: 배틀에서 확정한 메가 폼의 통계', () => {
     expect(b.resolveAt('opp', 0)!.slot.moves).toEqual(base)
   })
 })
+
+describe('레귤레이션 M-D 특성·도구', () => {
+  it('특상: 메가진화하면 특공 +1', () => {
+    const b = setup('single', [slot('tatsugiri', { item: 'tatsugirinite' })], [slot('garchomp')])
+    b.sendOut('opp', 0, 0)
+    moveAction(b, 'mine', 0, 'surf', 10)
+    S(b).actions.mine[0]!.useMega = true
+    b.executeTurn()
+    expect(b.resolveAt('mine', 0)!.ability).toBe('specialorder')
+    expect(mon(b, 'mine', 0).boosts.spa).toBe(1)
+  })
+
+  it('꾸덕꾸덕굳기: 물 기술에 맞으면 방어 +2 / 약점보험: 효과굉장이면 공격·특공 +2', () => {
+    const b = setup(
+      'single',
+      [slot('heatran', { ability: 'watercompaction', item: 'weaknesspolicy' })],
+      [slot('swampert')],
+    )
+    b.sendOut('opp', 0, 0)
+    moveAction(b, 'opp', 0, 'waterfall', 10)
+    b.executeTurn()
+    expect(mon(b, 'mine', 0).boosts).toMatchObject({ atk: 2, spa: 2, def: 2 })
+    expect(mon(b, 'mine', 0).itemGone).toBe(true)
+  })
+
+  it('유대변화: 쓰러뜨리면 공격·특공·스피드 +1, 배틀마다 한 번', () => {
+    const b = setup(
+      'single',
+      [slot('greninjabond')],
+      [slot('garchomp'), slot('swampert'), slot('gholdengo')],
+    )
+    b.sendOut('opp', 0, 0)
+    for (const next of [1, 2]) {
+      moveAction(b, 'mine', 0, 'icebeam', 100)
+      b.executeTurn()
+      b.sendOut('opp', 0, next)
+      expect(mon(b, 'mine', 0).boosts).toMatchObject({ atk: 1, spa: 1, spe: 1 })
+    }
+  })
+
+  it('화염구슬·맹독구슬: 턴 끝에 상태이상 (타입 면역이면 없음, 신비의부적은 무시)', () => {
+    const b = setup(
+      'single',
+      [slot('zangoose', { ability: 'toxicboost', item: 'toxicorb' })],
+      [slot('heatran')],
+    )
+    b.sendOut('opp', 0, 0)
+    b.confirmItem('opp', 0, 'flameorb')
+    S(b).sides.mine.screens.safeguard = { cur: 0, total: 5 }
+    b.executeTurn()
+    expect(mon(b, 'mine', 0).status).toBe('tox')
+    expect(mon(b, 'opp', 0).status).toBe('')
+  })
+
+  it('슬로스타트: 선두는 5턴째까지 공격·스피드 절반', () => {
+    const b = setup('single', [slot('regigigas')], [slot('heatran')])
+    b.sendOut('opp', 0, 0)
+    const half = b.speedOf('mine', 0)
+    for (let t = 1; t <= 5; t++) {
+      expect(b.combatantOf('mine', 0)!.slowStart).toBe(true)
+      b.executeTurn()
+    }
+    expect(b.combatantOf('mine', 0)!.slowStart).toBe(false)
+    expect(b.speedOf('mine', 0)).toBeGreaterThan(half * 1.9)
+  })
+
+  it('다운로드: 상대 방어가 특방보다 낮으면 공격, 아니면 특공 +1', () => {
+    const up = (mine: string) => {
+      resetNuxtState()
+      const b = setup('single', [slot(mine)], [slot('porygonz', { ability: 'download' })])
+      b.sendOut('opp', 0, 0)
+      return mon(b, 'opp', 0).boosts
+    }
+    expect(up('gardevoir')).toMatchObject({ atk: 1, spa: 0 })
+    expect(up('skarmory')).toMatchObject({ atk: 0, spa: 1 })
+  })
+
+  it('주눅구슬: 위협을 받으면 스피드 +1 하고 소모', () => {
+    const b = setup(
+      'single',
+      [slot('garchomp', { item: 'adrenalineorb' })],
+      [slot('incineroar', { ability: 'intimidate' })],
+    )
+    b.sendOut('opp', 0, 0)
+    expect(mon(b, 'mine', 0).boosts).toMatchObject({ atk: -1, spe: 1 })
+    expect(mon(b, 'mine', 0).itemGone).toBe(true)
+  })
+
+  it('굳건한신념: 대타를 무시', () => {
+    const b = setup('single', [slot('archaludon', { ability: 'stalwart' })], [slot('garchomp')])
+    b.sendOut('opp', 0, 0)
+    mon(b, 'opp', 0).volatiles.substitute = 25
+    moveAction(b, 'mine', 0, 'flashcannon', 30)
+    b.executeTurn()
+    expect(mon(b, 'opp', 0).hp).toBe(70)
+  })
+})

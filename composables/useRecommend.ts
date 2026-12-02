@@ -627,6 +627,9 @@ export function useRecommend(b: Battle) {
       : side === 'mine'
         ? resolveAt('mine', v.idx)?.slot.item || ''
         : oppItemOf(v.idx) || guessedItem(v.idx)
+  // 돌격조끼: 변화기를 쓸 수 없음 (상대는 확정한 도구만)
+  const vestOn = (side: BattleSide, v: View) =>
+    itemOf(side, v) === 'assaultvest' && (side === 'mine' || oppItemOf(v.idx) === 'assaultvest')
   // 하양허브: 떨어진 랭크를 0 으로 되돌리고 사라짐 (이번 턴 랭크 변화가 끝난 뒤 — 다음 턴·턴 뒤 전망)
   const whiteHerb = (side: BattleSide, v: View): View =>
     itemOf(side, v) === 'whiteherb' && BOOST_KEYS.some((k) => (v.boosts[k] || 0) < 0)
@@ -830,7 +833,7 @@ export function useRecommend(b: Battle) {
       (m) =>
         (!c.root || (used[m] || 0) < b.maxPp('mine', c.mi, m)) &&
         (!FIRST_TURN_MOVES.has(m) || c.myFresh) &&
-        !(c.mv.taunted && isStatus(m)) &&
+        !((c.mv.taunted || vestOn('mine', c.mv)) && isStatus(m)) &&
         !(c.mv.torment && m === c.myLast) &&
         (m !== 'sleeptalk' || c.mv.status === 'slp'),
     )
@@ -844,7 +847,7 @@ export function useRecommend(b: Battle) {
       (mv) =>
         !c ||
         ((!FIRST_TURN_MOVES.has(mv) || c.oppFresh) &&
-          !(c.ov.taunted && isStatus(mv)) &&
+          !((c.ov.taunted || vestOn('opp', c.ov)) && isStatus(mv)) &&
           !(c.ov.torment && mv === c.oppLast) &&
           (mv !== 'sleeptalk' || c.ov.status === 'slp')),
     )
@@ -1004,6 +1007,8 @@ export function useRecommend(b: Battle) {
     const ab = MOLD_BREAKER.has(atk.ability) ? '' : def.ability
     const out: Effect[] = []
     if (ab === 'stamina') out.push({ p, patch: {}, delta: { def: 1 } })
+    if (ab === 'watercompaction' && move.type === 'water')
+      out.push({ p, patch: {}, delta: { def: 2 } })
     if (ab === 'weakarmor' && move.category === 'physical')
       out.push({ p, patch: {}, delta: { def: -1, spe: 2 } })
     if (def.ability === 'disguise' && !dv.busted && def.species.id === 'mimikyu' && ab)

@@ -68,6 +68,7 @@ node scripts/verify-data.mjs --dex   # + 포켓몬별 종족값·습득 기술·
 
 도감코드 폼 번호는 Showdown `otherFormes` 순서(1부터)로 해석한다. 공식 번호가 다른 경우는
 `build-data.mjs` 의 `CODE_OVERRIDES` 에 추가 (현재 비비용/영원의 꽃 플라엣테/냐오닉스♀).
+특별 배포 특성(Showdown `S` 칸)은 빼므로, 그 특성을 쓰는 폼은 따로 등록한다 (유대변화 개굴닌자 = `0658-001`).
 
 **PP 예외**: 규칙과 다른 기술이 생기면 `scripts/sources/champions-pp.json` 에 `{ "id": pp }` 로 추가하고 재빌드.
 

@@ -245,8 +245,8 @@ export function createHp(b: BattleCore & BattleQueries) {
     if (dealt > 0) absorbHeal(side, userIdx, foe, tIdx, Math.max(1, Math.round(dealt * ratio)))
   }
 
-  function inflictStatus(side: BattleSide, idx: number, st: Exclude<Status, ''>) {
-    if (statusBlocked(side, idx, st)) return
+  function inflictStatus(side: BattleSide, idx: number, st: Exclude<Status, ''>, own = false) {
+    if (statusBlocked(side, idx, st, own)) return
     const m = mon(side, idx)
     m.status = st
     m.toxicTurn = 0

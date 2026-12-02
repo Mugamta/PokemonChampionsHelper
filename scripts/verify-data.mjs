@@ -39,6 +39,10 @@ const toID = (s) =>
 const problems = []
 // 확인 결과 Serebii 쪽 오류로 판단한 항목 (근거와 함께 기록)
 const KNOWN = {
+  'Crush Grip 위력: 우리 0 / Serebii 120':
+    '상대 HP 비율로 정해지는 위력 — Serebii 는 최대값 표기 (2026-12-03 확인)',
+  'Hard Press 위력: 우리 0 / Serebii 100':
+    '상대 HP 비율로 정해지는 위력 — Serebii 는 최대값 표기 (2026-12-03 확인)',
   'Double Shock 명중: 우리 100 / Serebii null':
     'Serebii 는 필중(--) 표기, 게임위드·Showdown 은 명중 100 (2026-10-18 확인)',
 }
@@ -152,19 +156,21 @@ const imgs = (s) => (s.match(/img:([a-z0-9-]+)\./g) || []).map((x) => x.slice(4,
         ? 'my'
         : /Mega-?Z$/.test(f)
           ? 'mz'
-          : /Mega/.test(f)
-            ? 'm'
-            : /^Alola/.test(f)
-              ? 'a'
-              : /^Galar/.test(f)
-                ? 'g'
-                : /^Hisui/.test(f)
-                  ? 'h'
-                  : /^Paldea/.test(f)
-                    ? 'p'
-                    : f === 'Eternal'
-                      ? 'e'
-                      : ''
+          : /^(Droopy|Stretchy)-Mega$/.test(f)
+            ? 'm' + f[0].toLowerCase()
+            : /Mega/.test(f)
+              ? 'm'
+              : /^Alola/.test(f)
+                ? 'a'
+                : /^Galar/.test(f)
+                  ? 'g'
+                  : /^Hisui/.test(f)
+                    ? 'h'
+                    : /^Paldea/.test(f)
+                      ? 'p'
+                      : f === 'Eternal'
+                        ? 'e'
+                        : ''
     return `${p.num}${s ? '-' + s : ''}`
   }
   const ours = new Map()
@@ -209,8 +215,10 @@ const imgs = (s) => (s.match(/img:([a-z0-9-]+)\./g) || []).map((x) => x.slice(4,
   ).find((x) => x[0]?.[2] === 'Name')
   const byName = Object.fromEntries(Object.entries(en.pokemon).map(([id, n]) => [toID(n), id]))
   const diff = []
-  for (const [, , name, type, ability] of t.slice(1)) {
-    const id = byName[toID(name)]
+  for (const [no, , name, type, ability] of t.slice(1)) {
+    // 폼 공용 이름(메가냐오닉스·메가싸리용)은 같은 도감번호의 메가로
+    const num = Number(no.replace('#', ''))
+    const id = byName[toID(name)] ?? Object.keys(P).find((k) => P[k].mega && P[k].num === num)
     if (!id) {
       diff.push(`${name}: 우리 데이터에 없음`)
       continue

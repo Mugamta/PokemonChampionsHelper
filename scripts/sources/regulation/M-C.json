@@ -2,6 +2,7 @@
     "period": "2026/09/09 11:00 ~ 2026/12/02 10:59",
     "rules": "Mega Evolution",
     "version": "Ver.1.2.0",
+    "showdown_commit": "75b873fd929db7ebf13288ba446ed5acde2c80d4",
     "new_mega_stones": [
         "absolitez",
         "garchompitez",

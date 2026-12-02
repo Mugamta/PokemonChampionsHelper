@@ -43,6 +43,7 @@ export function createTurn(
     maxHp,
     isFainted,
     realHp,
+    heldItem,
     behindSub,
     isStatusMove,
     combatantOf,
@@ -586,6 +587,10 @@ export function createTurn(
         // 턴 끝 회복·데미지 (먹다남은음식·그래스필드·씨뿌리기 등)
         if (m.hp > 0) applyResidual(side, idx, log)
         checkBerry(side, idx)
+        // 화염구슬·맹독구슬: 턴이 끝날 때 자신이 화상·맹독
+        const orb = m.hp > 0 ? heldItem(side, idx) : ''
+        if (orb === 'flameorb') inflictStatus(side, idx, 'brn', true)
+        if (orb === 'toxicorb') inflictStatus(side, idx, 'tox', true)
         // 하품: 걸린 다음 턴이 끝날 때까지 필드에 있으면 잠듦 (교체하면 졸음이 풀림)
         if (m.volatiles.yawn) {
           if (m.volatiles.yawn >= 2) {

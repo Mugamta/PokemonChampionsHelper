@@ -16,6 +16,8 @@ import {
   MAX_HISTORY,
   NO_SP,
   NO_TRANSFORM,
+  slowStartOn,
+  SUB_PIERCE_ABILITIES,
   STATUS_ABILITY_IMMUNE,
   STATUS_TYPE_IMMUNE,
   type BattleSide,
@@ -214,7 +216,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     !!mon(tSide, tIdx).volatiles.substitute &&
     !(tSide === side && tIdx === userIdx) &&
     !gd.move(moveId)?.flags.includes('bypasssub') &&
-    resolveAt(side, userIdx)?.ability !== 'infiltrator'
+    !SUB_PIERCE_ABILITIES.has(resolveAt(side, userIdx)?.ability ?? '')
   // 필드에 소란 중인 포켓몬이 있는가 (그동안 잠들지 않음)
   const uproarOn = () =>
     (['mine', 'opp'] as const).some((sd) =>
@@ -239,7 +241,8 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   }
 
   // 상태이상에 걸릴 수 없는가 (이미 상태이상 / 타입·특성 면역 / 신비의부적 / 미스트필드, 잠듦은 일렉트릭필드도 — 땅에 있을 때)
-  function statusBlocked(side: BattleSide, idx: number, st: Exclude<Status, ''>) {
+  // own: 자기 도구(화염구슬·맹독구슬) — 신비의부적으로 막히지 않음
+  function statusBlocked(side: BattleSide, idx: number, st: Exclude<Status, ''>, own = false) {
     const m = mon(side, idx)
     const r = resolveAt(side, idx)
     if (!r || m.status || m.hp <= 0) return true
@@ -256,7 +259,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     if (st === 'slp' && r.ability !== 'soundproof' && uproarOn()) return true
     if (r.species.types.includes('grass' as never) && teamAbilities.includes('flowerveil'))
       return true
-    if (state.value!.sides[side].screens.safeguard) return true
+    if (!own && state.value!.sides[side].screens.safeguard) return true
     const c = combatantOf(side, idx)
     const terrain = state.value!.terrain.key
     const grounded = !!c && isGrounded(c, fieldFor(side, idx))
@@ -383,6 +386,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
         hp,
         item: m.itemGone ? '' : undefined,
       }),
+      slowStart: active && slowStartOn(m.enteredTurn, state.value!.turn),
       floating: active && !!m.volatiles.magnetrise,
       // 대타 HP (실수치): 상대는 % 를 그 포켓몬 최대 HP 기준으로
       sub:

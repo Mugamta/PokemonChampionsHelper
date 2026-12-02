@@ -92,6 +92,41 @@ describe('diffRegulations', () => {
     )
   })
 
+  it('M-C → M-D (Ver.1.3.0): 신규 24종·메가·도구 8종·기술 변경', () => {
+    const d = diff('M-C', 'M-D')
+    const nums = new Set(d.pokemonAdded.map((id) => base.pokemon[id]!.num))
+    expect(nums.size).toBe(24)
+    expect(d.pokemonAdded).toContain('greninjabond')
+    expect(d.pokemonRemoved).toEqual([])
+    expect([...d.megasAdded].sort()).toEqual([
+      'heatranmega',
+      'latiasmega',
+      'latiosmega',
+      'tatsugiricurlymega',
+      'tatsugiridroopymega',
+      'tatsugiristretchymega',
+    ])
+    expect([...d.itemsAdded].sort()).toEqual([
+      'adrenalineorb',
+      'assaultvest',
+      'choiceband',
+      'choicespecs',
+      'flameorb',
+      'mirrorherb',
+      'toxicorb',
+      'weaknesspolicy',
+    ])
+    expect(d.moveChanges.map((c) => c.id).sort()).toEqual([
+      'frostbreath',
+      'metalsound',
+      'rockslide',
+      'screech',
+      'steelwing',
+    ])
+    expect(d.learnsetChanges.find((c) => c.id === 'emboar')!.added).toEqual(['slackoff'])
+    expect(base.pokemon.greninja!.abilities).not.toContain('battlebond')
+  })
+
   it('M-A → M-B: 로토무 폼 습득 기술은 바뀌지 않음', () => {
     const d = diff('M-A', 'M-B')
     expect(d.learnsetChanges.some((c) => c.id.startsWith('rotom'))).toBe(false)
