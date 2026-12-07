@@ -197,7 +197,8 @@
     "usageMeta": "{reg} 룰 · {month} 집계 ({battles}배틀, Pokémon Showdown 레이팅 1500 이상 가중)",
     "usageItem": "가장 많이 쓴 도구",
     "usageSpread": "가장 많은 배분 (성격 · 능력 포인트)",
-    "usageMove": "가장 많이 쓴 기술"
+    "usageMove": "가장 많이 쓴 기술",
+    "usageMetaChamp": "{reg} 룰 · {basis}"
   },
   "party": {
     "title": "파티 관리",
@@ -230,7 +231,7 @@
     "previewRank": "랭크",
     "hitsPowerHint": "결정력은 전체 타수 기준 (타수 기댓값): {dist}",
     "usageApply": "통계 추천",
-    "usageHint": "Smogon 월별 사용률 통계(Pokémon Showdown 「{format}」 {month} 자료, 사용 {count}회)에서 가장 많이 쓴 기술·배분·특성·도구로 채웁니다 (지금 입력은 덮어씀)",
+    "usageHint": "사용률 통계({src} · {month} 자료, {count})에서 가장 많이 쓴 기술·배분·특성·도구로 채웁니다 (지금 입력은 덮어씀)",
     "usageConfirm": "지금 입력한 특성·도구·성격·능력 포인트·기술을 통계 추천 배치로 바꿀까요?",
     "usageFill": "통계로 채우기",
     "usageFillHint": "빈 슬롯을 사용률 통계({format} · {month} 자료)로 채웁니다. 지금 파티의 포켓몬과 같은 파티에 자주 함께 쓰인 포켓몬을 한 마리씩 고르고, 각자 가장 많이 쓴 배치를 넣습니다. 실제로 누가 쓴 파티가 아니라 함께 쓴 빈도로 만든 조합입니다 (파티가 비어 있으면 사용률 1위부터)",
@@ -784,7 +785,9 @@
     "srcNames": "한국어·일본어 이름과 설명: PokeAPI",
     "srcSprites": "아이콘 이미지: Bulbagarden Archives",
     "srcUsage": "사용률 통계(상대 자동 배치·통계 추천): Smogon 월별 통계 — Pokémon Showdown 시뮬레이터 챔피언스 싱글, 레이팅 1500 이상 가중. 게임 내 랭크배틀 통계가 아님",
-    "usageRow": "{reg}: 「{format}」 {month} 자료 ({battles}배틀)"
+    "usageRow": "{reg}: 「{format}」 {month} 자료 ({battles}배틀)",
+    "srcUsageChamp": "사용률 통계(포챔스): 게임 내 랭크배틀 통계 — 포켓몬별 상위 10개 기술·도구·특성·성격·배분과 시즌 순위 (채용률·사용 수·대면은 없음). 시즌마다 마지막 날 자료만 씁니다 ·",
+    "usageRowChamp": "{reg}: {basis}"
   },
   "contact": {
     "title": "문의",
@@ -934,8 +937,25 @@
     "none": "현재 레귤레이션은 사용률 통계가 없어 전부 규칙(결정력·내구 비율)으로 자동 배치합니다 (추측)",
     "basisStats": "통계 {month}",
     "basisRules": "규칙 배치",
-    "basisStatsHint": "사용률 통계({month} 자료, 사용 {count}회)에서 가장 많이 쓴 기술·배분·특성·도구로 자동 배치 (추측)",
-    "basisRulesHint": "사용률 통계에 없는 포켓몬이라 결정력·내구 비율 규칙으로 자동 배치 (추측, 실사용과 차이가 클 수 있음)"
+    "basisStatsHint": "사용률 통계({month} 자료, {count})에서 가장 많이 쓴 기술·배분·특성·도구로 자동 배치 (추측)",
+    "basisRulesHint": "사용률 통계에 없는 포켓몬이라 결정력·내구 비율 규칙으로 자동 배치 (추측, 실사용과 차이가 클 수 있음)",
+    "src": {
+      "champions": "포챔스",
+      "smogon": "Smogon"
+    },
+    "srcLabel": "통계 출처",
+    "srcHint": "사용률 통계 출처 — 포챔스: 게임 내 랭크배틀 통계(Pokémon Champions Battle Data, 매일 갱신, 순위와 포켓몬별 상위 10개 목록만) / Smogon: Pokémon Showdown 월별 통계(채용률·사용 수·대면 포함). 통계를 쓰는 모든 화면에 같이 적용됩니다",
+    "srcName": {
+      "champions": "포챔스 랭크배틀 통계",
+      "smogon": "Smogon 월별 통계 (Pokémon Showdown)"
+    },
+    "champBasis": "{season} 시즌 {date}",
+    "countN": "사용 {n}회",
+    "rankN": "{n}위",
+    "credit": "Battle data provided by Pokémon Champions Battle Data",
+    "sourceChamp": "사용률 통계({kind}): 포챔스 게임 내 랭크배틀 {month} 자료 (매일 갱신, 순위와 상위 10개 목록만). 자동 배치는 추측입니다 ·",
+    "periodChamp": "통계 {season} 시즌 · {date} 기준",
+    "periodHintChamp": "{kind} 사용률 통계: 포챔스 게임 내 랭크배틀 {season} 시즌 ({date} 기준, 매일 갱신). Battle data provided by Pokémon Champions Battle Data"
   },
   "gender": {
     "M": "수컷",
@@ -1084,7 +1104,8 @@
       "opened": "개막",
       "joined": "추가",
       "left": "제외"
-    }
+    },
+    "usageRank": "{kind} · {period} {rank}위"
   },
   "vs": {
     "title": "VS 계산기",
@@ -1395,7 +1416,11 @@
     "abilities": "특성",
     "spreads": "배분 (성격 · 능력 포인트)",
     "teammates": "함께 쓴 포켓몬",
-    "trend": "월별 순위 추이"
+    "trend": "월별 순위 추이",
+    "subChamp": "포챔스 게임 내 랭크배틀의 시즌별 순위 (매일 갱신). 채용률·사용 수·대면은 자료에 없어 순위와 비율 목록만 보여 줍니다",
+    "champSeason": "{season} 시즌 · {reg}",
+    "asOf": "{date} 기준",
+    "trendChamp": "시즌별 순위 추이"
   },
   "matchup": {
     "title": "대면 통계",

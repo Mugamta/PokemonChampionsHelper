@@ -7,7 +7,7 @@
       <p>{{ t('about.body1') }}</p>
       <p>{{ t('about.body2') }}</p>
     </section>
-    <!-- 데이터 출처: 게임 데이터 / 이름·설명 / 아이콘 / 사용률 통계 (레귤레이션별 포맷·자료 월) -->
+    <!-- 데이터 출처: 게임 데이터 / 이름·설명 / 아이콘 / 사용률 통계 (Smogon: 레귤레이션별 포맷·자료 월, 포챔스: 시즌) -->
     <section class="panel panel-pad">
       <h2 class="panel-title">{{ t('about.sourcesTitle') }}</h2>
       <ul class="sources">
@@ -26,9 +26,20 @@
                   reg: u.reg,
                   format: u.format,
                   month: u.month,
-                  battles: u.battles.toLocaleString(),
+                  battles: (u.battles ?? 0).toLocaleString(),
                 })
               }}
+            </li>
+          </ul>
+        </li>
+        <li>
+          {{ t('about.srcUsageChamp') }}
+          <a href="https://championsbattledata.com/api_guide" target="_blank" rel="noopener">{{
+            t('usage.credit')
+          }}</a>
+          <ul v-if="champRows.length">
+            <li v-for="u in champRows" :key="u.key">
+              {{ t('about.usageRowChamp', { reg: u.reg, basis: u.basis }) }}
             </li>
           </ul>
         </li>
@@ -38,17 +49,30 @@
 </template>
 
 <script setup lang="ts">
+import { useUsageLabel } from '~/composables/useUsageSource'
+
 const { t } = useI18n()
 const gd = useGameData()
-// 레귤레이션별 사용률 통계 (포맷·자료 월·배틀 수)
+const label = useUsageLabel()
+// 레귤레이션별 사용률 통계 (Smogon: 포맷·자료 월·배틀 수)
 const usageRows = computed(() =>
   (['single', 'double'] as const).flatMap((kind) =>
-    Object.entries(gd.usageMeta(kind)).map(([reg, u]) => ({
+    Object.entries(gd.usageMeta(kind, 'smogon')).map(([reg, u]) => ({
       key: kind + reg,
       reg: `${reg} ${t('usage.' + kind)}`,
       format: u.format,
       month: u.month,
       battles: u.battles,
+    })),
+  ),
+)
+// 포챔스: 레귤레이션별 시즌·스냅숏 날짜
+const champRows = computed(() =>
+  (['single', 'double'] as const).flatMap((kind) =>
+    Object.entries(gd.usageMeta(kind, 'champions')).map(([reg, u]) => ({
+      key: kind + reg,
+      reg: `${reg} ${t('usage.' + kind)}`,
+      basis: label.basis(u),
     })),
   ),
 )

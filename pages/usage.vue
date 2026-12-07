@@ -1,5 +1,6 @@
 <!--
   사용률 통계: Smogon 월별 통계를 시즌(레귤레이션, 달 합산)별·월별 순위표로 정리.
+  포챔스 출처(useUsageSource)는 포챔스 시즌별 순위표 (순위만, 채용률·사용 수 없음).
   싱글/더블은 첫 화면·도감과 같은 선택(useUsageKind), 모드·기간·고른 포켓몬은 주소(?mode=&reg=&period=&id=)에 남김.
   데이터: composables/useUsageStats.ts (public/data/stats/), 계산: utils/usageStats.ts, 상세: components/usage/MonDetail.vue
 -->
@@ -8,7 +9,13 @@
     <div class="page-head">
       <div>
         <h1 class="page-title">{{ t('usageStats.title') }}</h1>
-        <p class="page-sub">
+        <p v-if="isChamp" class="page-sub">
+          {{ t('usageStats.subChamp') }} ·
+          <a href="https://championsbattledata.com/" target="_blank" rel="noopener">{{
+            t('usage.credit')
+          }}</a>
+        </p>
+        <p v-else class="page-sub">
           {{ t('usageStats.sub') }} ·
           <a href="https://www.smogon.com/stats/" target="_blank" rel="noopener">Smogon</a>
         </p>
@@ -18,9 +25,10 @@
     <UiPageLoading v-if="!gd.ready.value || index === undefined" />
     <p v-else-if="!list.length" class="panel panel-pad muted">{{ t('usageStats.none') }}</p>
     <template v-else>
-      <!-- 1줄: 시즌별/월별 · 싱글/더블 (+ 검색), 2줄: 고를 수 있는 시즌·월 -->
+      <!-- 1줄: 출처 · 시즌별/월별(Smogon 만) · 싱글/더블 (+ 검색), 2줄: 고를 수 있는 시즌·월 (포챔스는 포챔스 시즌) -->
       <div class="toolbar">
-        <div class="tab-row" role="tablist">
+        <TeamUsageSourceToggle />
+        <div v-if="!isChamp" class="tab-row" role="tablist">
           <button
             v-for="k in MODES"
             :key="k"
@@ -62,7 +70,9 @@
       <p v-if="current" class="summary muted">
         <b class="cur">{{ periodLabel(current) }}</b>
         <span class="num">{{ monthsText(current) }}</span>
-        · {{ t('usageStats.battles', { n: current.battles.toLocaleString() }) }}
+        <template v-if="current.battles != null">
+          · {{ t('usageStats.battles', { n: current.battles.toLocaleString() }) }}
+        </template>
         <template v-if="table">
           · {{ t('usageStats.count', { n: table.pokemon.length }) }}
         </template>
@@ -85,10 +95,12 @@
                     {{ t('usageStats.col.change') }}
                   </th>
                   <th>{{ t('usageStats.col.pokemon') }}</th>
-                  <th class="num-col" :title="t('usageStats.usageHint')">
-                    {{ t('usageStats.col.usage') }}
-                  </th>
-                  <th class="num-col cnt">{{ t('usageStats.col.count') }}</th>
+                  <template v-if="!isChamp">
+                    <th class="num-col" :title="t('usageStats.usageHint')">
+                      {{ t('usageStats.col.usage') }}
+                    </th>
+                    <th class="num-col cnt">{{ t('usageStats.col.count') }}</th>
+                  </template>
                 </tr>
               </thead>
               <tbody>
@@ -111,15 +123,17 @@
                       <span class="nm">{{ gd.name('pokemon', r.mon.id) }}</span>
                     </span>
                   </td>
-                  <td class="num usage-cell">
-                    <span class="usage-in">
-                      <span class="bar-wrap">
-                        <span class="bar" :style="{ width: barWidth(r.mon.usage) }" />
+                  <template v-if="!isChamp">
+                    <td class="num usage-cell">
+                      <span class="usage-in">
+                        <span class="bar-wrap">
+                          <span class="bar" :style="{ width: barWidth(r.mon.usage ?? 0) }" />
+                        </span>
+                        <span class="val">{{ pct(r.mon.usage ?? 0) }}</span>
                       </span>
-                      <span class="val">{{ pct(r.mon.usage) }}</span>
-                    </span>
-                  </td>
-                  <td class="num cnt muted">{{ r.mon.count.toLocaleString() }}</td>
+                    </td>
+                    <td class="num cnt muted">{{ (r.mon.count ?? 0).toLocaleString() }}</td>
+                  </template>
                 </tr>
               </tbody>
             </table>
@@ -144,6 +158,7 @@
 
 <script setup lang="ts">
 import { useUsageKind } from '~/composables/useUsageKind'
+import { useUsageLabel } from '~/composables/useUsageSource'
 import { useUsageStats } from '~/composables/useUsageStats'
 import {
   monthTrend,
@@ -163,6 +178,8 @@ const route = useRoute()
 const router = useRouter()
 const kind = useUsageKind()
 const stats = useUsageStats()
+// 포챔스: 기간 = 포챔스 시즌 (시즌별/월별 탭 없음), 채용률·사용 수·대면 없음
+const isChamp = computed(() => stats.source.value === 'champions')
 
 // ── 기간 ─────────────
 const MODES = ['season', 'month'] as const satisfies readonly StatsMode[]
@@ -171,7 +188,9 @@ const list = computed<StatsMeta[]>(() => index.value?.[kind.value] ?? [])
 const trend = computed(() => stats.trend(kind.value))
 
 const q = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '')
-const mode = computed<StatsMode>(() => (q('mode') === 'month' ? 'month' : 'season'))
+const mode = computed<StatsMode>(() =>
+  isChamp.value || q('mode') === 'month' ? 'month' : 'season',
+)
 const periods = computed(() => periodsOf(list.value, mode.value))
 // 주소의 기간이 없거나 목록에 없으면: 시즌 = 현재 레귤레이션(없으면 마지막), 월 = 가장 최근 달
 const current = computed<StatsMeta | undefined>(() => {
@@ -180,6 +199,8 @@ const current = computed<StatsMeta | undefined>(() => {
   if (hit) return hit
   const regId = reg.active.value?.id
   if (mode.value === 'season') return ps.find((p) => p.reg === regId) ?? ps.at(-1)
+  // 포챔스: 현재 레귤레이션의 가장 최근 시즌
+  if (isChamp.value) return ps.filter((p) => p.reg === regId).at(-1) ?? ps.at(-1)
   return ps.at(-1)
 })
 const prev = computed(() => current.value && previousPeriod(list.value, current.value))
@@ -189,12 +210,7 @@ const setMode = (m: StatsMode) =>
 const setPeriod = (p: StatsMeta) =>
   router.replace({ query: { ...route.query, reg: p.reg, period: p.period } })
 
-const periodLabel = (p: StatsMeta) =>
-  p.period === 'season'
-    ? t('usageStats.season', { reg: p.reg })
-    : t('usageStats.month', { month: p.period, reg: p.reg })
-const monthsText = (p: StatsMeta) =>
-  p.months.length > 1 ? `${p.months[0]} ~ ${p.months.at(-1)}` : (p.months[0] ?? '')
+const { periodLabel, periodRange: monthsText } = useUsageLabel()
 
 // ── 순위표 ─────────────
 const table = computed(() => stats.table(kind.value, current.value))
@@ -203,8 +219,15 @@ const ranked = computed(() =>
     .filter((m) => gd.pokemon(m.id))
     .map((mon, i) => ({
       mon,
-      rank: i + 1,
-      change: rankChange(trend.value ?? undefined, list.value, prev.value, mon.id, i + 1),
+      // 포챔스는 자료의 순위 그대로 (추이도 그 순위)
+      rank: mon.rank ?? i + 1,
+      change: rankChange(
+        trend.value ?? undefined,
+        list.value,
+        prev.value,
+        mon.id,
+        mon.rank ?? i + 1,
+      ),
     })),
 )
 const query = ref('')

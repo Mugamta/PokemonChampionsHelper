@@ -2987,6 +2987,7 @@ describe('상대 기술: 배틀에서 확정한 메가 폼의 통계', () => {
       usage: 0.1,
       moves: ['protect', 'earthpower', 'dracometeor', 'powergem'],
     }
+    useState('usage-source', () => 'smogon') // 아래 표는 Smogon 경로
     useState('gd-usage', () => ({
       [usageFile('single', 'M-C')]: {
         format: 't',

@@ -197,7 +197,8 @@
     "usageMeta": "{reg} ルール · {month} 集計 ({battles}バトル、Pokémon Showdown レート1500以上で重み付け)",
     "usageItem": "最も使われた道具",
     "usageSpread": "最も多い配分 (性格 · 能力ポイント)",
-    "usageMove": "最も使われた技"
+    "usageMove": "最も使われた技",
+    "usageMetaChamp": "{reg} ルール · {basis}"
   },
   "party": {
     "title": "パーティ管理",
@@ -230,7 +231,7 @@
     "previewRank": "ランク",
     "hitsPowerHint": "決定力は全ヒット合計 (回数の期待値): {dist}",
     "usageApply": "統計おすすめ",
-    "usageHint": "Smogon 月別使用率統計(Pokémon Showdown「{format}」{month} のデータ、使用 {count}回)で最も使われた技・配分・特性・道具で埋めます (今の入力は上書き)",
+    "usageHint": "使用率統計({src}・{month} のデータ、{count})で最も使われた技・配分・特性・道具で埋めます (今の入力は上書き)",
     "usageConfirm": "今入力している特性・道具・性格・能力ポイント・技を統計おすすめの配置に置き換えますか？",
     "usageFill": "統計で埋める",
     "usageFillHint": "空きスロットを使用率統計({format}・{month} のデータ)で埋めます。今のパーティのポケモンと同じパーティでよく一緒に使われたポケモンを1匹ずつ選び、それぞれ最も使われた配置を入れます。実際に誰かが使ったパーティではなく、一緒に使われた頻度から作った組み合わせです (パーティが空なら使用率1位から)",
@@ -784,7 +785,9 @@
     "srcNames": "韓国語・日本語の名前と説明: PokeAPI",
     "srcSprites": "アイコン画像: Bulbagarden Archives",
     "srcUsage": "使用率統計(相手の自動配置・統計おすすめ): Smogon 月別統計 — Pokémon Showdown シミュレーターのチャンピオンズ シングル、レート1500以上で重み付け。ゲーム内ランクバトルの統計ではありません",
-    "usageRow": "{reg}:「{format}」{month} のデータ ({battles}バトル)"
+    "usageRow": "{reg}:「{format}」{month} のデータ ({battles}バトル)",
+    "srcUsageChamp": "使用率統計（チャンピオンズ）: ゲーム内ランクバトルの統計 — ポケモンごとの上位10件の技・道具・特性・性格・配分とシーズン順位（採用率・使用数・対面はなし）。各シーズン最終日のデータのみ使用 ·",
+    "usageRowChamp": "{reg}: {basis}"
   },
   "contact": {
     "title": "お問い合わせ",
@@ -934,8 +937,25 @@
     "none": "現在のレギュレーションは使用率統計がないため、すべてルール(決定力・耐久比)で自動配置します (推測)",
     "basisStats": "統計 {month}",
     "basisRules": "ルール配置",
-    "basisStatsHint": "使用率統計({month} のデータ、使用 {count}回)で最も使われた技・配分・特性・道具で自動配置 (推測)",
-    "basisRulesHint": "使用率統計にないポケモンのため、決定力・耐久比のルールで自動配置 (推測、実際の型と大きく違う場合あり)"
+    "basisStatsHint": "使用率統計({month} のデータ、{count})で最も使われた技・配分・特性・道具で自動配置 (推測)",
+    "basisRulesHint": "使用率統計にないポケモンのため、決定力・耐久比のルールで自動配置 (推測、実際の型と大きく違う場合あり)",
+    "src": {
+      "champions": "チャンピオンズ",
+      "smogon": "Smogon"
+    },
+    "srcLabel": "統計の出典",
+    "srcHint": "使用率統計の出典 — チャンピオンズ: ゲーム内ランクバトルの統計（Pokémon Champions Battle Data、毎日更新、順位とポケモンごとの上位10件のみ）/ Smogon: Pokémon Showdown の月別統計（採用率・使用数・対面あり）。統計を使うすべての画面に適用されます",
+    "srcName": {
+      "champions": "ポケモンチャンピオンズ ランクバトル統計",
+      "smogon": "Smogon 月別統計 (Pokémon Showdown)"
+    },
+    "champBasis": "{season}シーズン {date}",
+    "countN": "使用 {n}回",
+    "rankN": "{n}位",
+    "credit": "Battle data provided by Pokémon Champions Battle Data",
+    "sourceChamp": "使用率統計({kind}): ポケモンチャンピオンズ ゲーム内ランクバトル {month} のデータ (毎日更新、順位と上位10件のみ)。自動配置は推測です ·",
+    "periodChamp": "統計 {season}シーズン · {date}時点",
+    "periodHintChamp": "{kind}使用率統計: ポケモンチャンピオンズ ゲーム内ランクバトル {season}シーズン ({date}時点、毎日更新)。Battle data provided by Pokémon Champions Battle Data"
   },
   "gender": {
     "M": "オス",
@@ -1084,7 +1104,8 @@
       "opened": "開幕",
       "joined": "追加",
       "left": "除外"
-    }
+    },
+    "usageRank": "{kind} · {period} {rank}位"
   },
   "vs": {
     "title": "VS 計算機",
@@ -1398,7 +1419,11 @@
     "abilities": "特性",
     "spreads": "配分（性格 · 能力ポイント）",
     "teammates": "一緒に使われたポケモン",
-    "trend": "月別順位の推移"
+    "trend": "月別順位の推移",
+    "subChamp": "ポケモンチャンピオンズ ゲーム内ランクバトルのシーズン別順位（毎日更新）。採用率・使用数・対面はデータにないため、順位と割合の一覧のみ表示します",
+    "champSeason": "{season}シーズン · {reg}",
+    "asOf": "{date}時点",
+    "trendChamp": "シーズン別順位の推移"
   },
   "matchup": {
     "title": "対面統計",

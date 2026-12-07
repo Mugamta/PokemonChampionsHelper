@@ -65,6 +65,7 @@
         {{ t('dex.mv.learners') }}
         <span class="spacer" />
         <TeamUsageKindToggle />
+        <TeamUsageSourceToggle />
         <DexPeriodSelect />
       </h3>
       <DexPeriodLine>· {{ t('dex.mv.count', { n: learnerRows.length }) }}</DexPeriodLine>

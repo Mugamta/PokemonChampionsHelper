@@ -32,7 +32,7 @@
               usage
                 ? t('usage.basisStatsHint', {
                     month: usage.month,
-                    count: usage.count.toLocaleString(),
+                    count: usage.amount,
                   })
                 : t('usage.basisRulesHint')
             "
@@ -47,9 +47,9 @@
             class="btn btn-sm usage-btn"
             :title="
               t('party.usageHint', {
-                format: auto.source.value?.format ?? '',
+                src: auto.source.value ? t('usage.srcName.' + auto.source.value.source) : '',
                 month: usage.month,
-                count: usage.count.toLocaleString(),
+                count: usage.amount,
               })
             "
             @click="applyUsage"

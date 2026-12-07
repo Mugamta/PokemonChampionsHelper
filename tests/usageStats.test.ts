@@ -86,7 +86,7 @@ describe('생성된 데이터 (public/data/stats)', () => {
         expect(t.battles).toBe(meta.battles)
         // 채용률 높은 순, 비율은 0~1
         for (let i = 1; i < t.pokemon.length; i++)
-          expect(t.pokemon[i - 1]!.usage).toBeGreaterThanOrEqual(t.pokemon[i]!.usage)
+          expect(t.pokemon[i - 1]!.usage!).toBeGreaterThanOrEqual(t.pokemon[i]!.usage!)
         for (const p of t.pokemon.slice(0, 20))
           for (const [, v] of [...p.moves, ...p.items, ...p.abilities])
             expect(v).toBeGreaterThanOrEqual(0)
@@ -98,7 +98,7 @@ describe('생성된 데이터 (public/data/stats)', () => {
       for (const s of periodsOf(index[kind], 'season')) {
         const sum = periodsOf(index[kind], 'month')
           .filter((x) => x.reg === s.reg)
-          .reduce((a, x) => a + x.battles, 0)
+          .reduce((a, x) => a + (x.battles ?? 0), 0)
         expect(s.battles).toBe(sum)
       }
   })

@@ -4,13 +4,22 @@
     <div class="ut-head">
       <span class="section-label">{{ t('home.usageTitle', { n: top.length }) }}</span>
       <TeamUsageKindToggle />
-      <span class="ut-meta">
+      <TeamUsageSourceToggle />
+      <span v-if="picked!.table.season" class="ut-meta">
+        {{ t('usage.' + kind) }} ·
+        {{ t('home.usageMetaChamp', { reg: picked!.reg, basis: label.basis(picked!.table) }) }}
+        ·
+        <a href="https://championsbattledata.com/" target="_blank" rel="noopener">{{
+          t('usage.credit')
+        }}</a>
+      </span>
+      <span v-else class="ut-meta">
         {{ t('usage.' + kind) }} ·
         {{
           t('home.usageMeta', {
             reg: picked!.reg,
             month: picked!.table.month,
-            battles: picked!.table.battles.toLocaleString(),
+            battles: (picked!.table.battles ?? 0).toLocaleString(),
           })
         }}
         · <a href="https://www.smogon.com/stats/" target="_blank" rel="noopener">Smogon</a>
@@ -29,7 +38,7 @@
         <span class="ut-name">
           <span class="ut-rank num">{{ i + 1 }}</span> {{ gd.name('pokemon', u.id) }}
         </span>
-        <span class="ut-usage num">{{ pctText(u.usage) }}</span>
+        <span v-if="u.usage != null" class="ut-usage num">{{ pctText(u.usage) }}</span>
 
         <span v-if="u.item" class="ut-row" :title="t('home.usageItem')">
           <UiItemIcon :id="u.item" :size="18" />
@@ -61,6 +70,7 @@
 
 <script setup lang="ts">
 import { useUsageKind } from '~/composables/useUsageKind'
+import { useUsageLabel } from '~/composables/useUsageSource'
 import { pickUsageTable, topUsage } from '~/utils/autoSet'
 import { bulkIndex } from '~/utils/perfTable'
 import { effectiveSpeed } from '~/utils/stats'
@@ -70,6 +80,7 @@ const { t } = useI18n()
 const gd = useGameData()
 const reg = useRegulation()
 const calc = useTeamCalc()
+const label = useUsageLabel()
 
 // 현재 레귤레이션의 통계, 없으면 가장 최근 달 자료
 const kind = useUsageKind()
@@ -85,9 +96,15 @@ const top = computed(() => {
   return topUsage(p.table, 6)
     .filter((u) => gd.pokemon(u.id))
     .map((u) => {
-      const form = gd.pokemon(u.id)!
+      // 포챔스는 메가 폼을 따로 세지 않음 → 도구 1위가 메가스톤이면 메가 폼으로 보여 줌
+      const megaId =
+        u.count == null && !gd.pokemon(u.id)!.mega
+          ? gd.pokemon(u.id)!.megas?.find((m) => gd.pokemon(m)?.mega?.item === u.items[0])
+          : undefined
+      const id = megaId ?? u.id
+      const form = gd.pokemon(id)!
       // 슬롯은 원종 id + 메가스톤 (메가 폼은 도구로 결정), 배틀 폼(블레이드폼 등)도 원종으로
-      const species = form.mega?.from ?? form.battleForm?.from ?? u.id
+      const species = form.mega?.from ?? form.battleForm?.from ?? id
       const item = form.mega?.item ?? u.items[0] ?? ''
       const move = u.moves[0] ?? ''
       const sp = u.sp ?? []
@@ -105,7 +122,7 @@ const top = computed(() => {
       const scarf = item === 'choicescarf'
       const vest = item === 'assaultvest'
       return {
-        id: u.id,
+        id,
         usage: u.usage,
         item: u.items[0] ?? '',
         itemShare: u.itemShare?.[0],

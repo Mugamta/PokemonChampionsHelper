@@ -42,7 +42,8 @@
             <b class="num right-c">{{ speed.right }}</b>
             <span class="speed-order">{{ orderText }}</span>
           </p>
-          <div v-if="pair" class="matchup">
+          <!-- 대면은 Smogon 자료에만 있음 (포챔스 출처면 숨김) -->
+          <div v-if="pair && stats.source.value === 'smogon'" class="matchup">
             <div class="mu-head">
               <span class="section-label">{{ t('matchup.title') }}</span>
               <TeamUsageKindToggle />
@@ -169,10 +170,12 @@ const reg = useRegulation()
 const kind = useUsageKind()
 const stats = useUsageStats()
 const season = computed(() => {
-  const list = (stats.index()?.[kind.value] ?? []).filter((m) => m.period === 'season')
+  const list = (stats.index('smogon')?.[kind.value] ?? []).filter((m) => m.period === 'season')
   return list.find((m) => m.reg === reg.active.value?.id) ?? list.at(-1)
 })
-const vsStats = computed(() => stats.vs(kind.value, season.value))
+const vsStats = computed(() =>
+  stats.source.value === 'smogon' ? stats.vs(kind.value, season.value) : null,
+)
 // 지금 폼 (메가진화를 켜면 메가 폼) 양쪽 다 있을 때만
 const pair = computed(() => {
   const a = vs.resolved('left')?.species.id

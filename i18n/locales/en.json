@@ -197,7 +197,8 @@
     "usageMeta": "{reg} rules · {month} stats ({battles} battles, Pokémon Showdown, weighted for rating 1500+)",
     "usageItem": "Most used item",
     "usageSpread": "Most common spread (nature · stat points)",
-    "usageMove": "Most used move"
+    "usageMove": "Most used move",
+    "usageMetaChamp": "{reg} rules · {basis}"
   },
   "party": {
     "title": "Party Builder",
@@ -230,7 +231,7 @@
     "previewRank": "Stages",
     "hitsPowerHint": "Power index covers all hits (expected hit count): {dist}",
     "usageApply": "Usage set",
-    "usageHint": "Fill with the most used moves, spread, ability and item from Smogon monthly usage stats (Pokémon Showdown \"{format}\", {month} data, used {count} times). Overwrites current input",
+    "usageHint": "Fill with the most used moves, spread, ability and item from usage stats ({src}, {month} data, {count}). Overwrites current input",
     "usageConfirm": "Replace the current ability, item, nature, stat points and moves with the usage-based set?",
     "usageFill": "Fill from usage",
     "usageFillHint": "Fill empty slots from usage stats ({format}, {month} data). Picks Pokémon most often used on the same team as your current members one at a time, each with its most used set. This is a combination built from teammate frequency, not an actual team someone used (starts from the #1 Pokémon if your party is empty)",
@@ -784,7 +785,9 @@
     "srcNames": "Korean/Japanese names and descriptions: PokeAPI",
     "srcSprites": "Icons: Bulbagarden Archives",
     "srcUsage": "Usage stats (opponent auto-fill, stats suggestion): Smogon monthly stats — Pokémon Showdown simulator Champions singles, weighted for rating 1500+. Not in-game ranked stats",
-    "usageRow": "{reg}: \"{format}\", {month} data ({battles} battles)"
+    "usageRow": "{reg}: \"{format}\", {month} data ({battles} battles)",
+    "srcUsageChamp": "Usage stats (Champions): in-game ranked battle stats — top-10 moves, items, Abilities, natures and spreads per Pokémon plus season ranks (no usage %, counts or matchups). Only the last day of each season is used ·",
+    "usageRowChamp": "{reg}: {basis}"
   },
   "contact": {
     "title": "Contact",
@@ -934,8 +937,25 @@
     "none": "No usage stats for the current regulation, so everything is auto-filled by rules (power/bulk ratio) — a guess",
     "basisStats": "Stats {month}",
     "basisRules": "Rule-based",
-    "basisStatsHint": "Auto-filled with the most used moves, spread, ability and item from usage stats ({month} data, used {count} times) — a guess",
-    "basisRulesHint": "Not in the usage stats, so auto-filled by power/bulk ratio rules — a guess that may differ a lot from real sets"
+    "basisStatsHint": "Auto-filled with the most used moves, spread, ability and item from usage stats ({month} data, {count}) — a guess",
+    "basisRulesHint": "Not in the usage stats, so auto-filled by power/bulk ratio rules — a guess that may differ a lot from real sets",
+    "src": {
+      "champions": "Champions",
+      "smogon": "Smogon"
+    },
+    "srcLabel": "Stats source",
+    "srcHint": "Usage stats source — Champions: in-game ranked battle stats (Pokémon Champions Battle Data, updated daily, ranks and top-10 lists per Pokémon only) / Smogon: Pokémon Showdown monthly stats (with usage %, counts and matchups). Applies to every screen that uses stats",
+    "srcName": {
+      "champions": "Pokémon Champions ranked battle stats",
+      "smogon": "Smogon monthly stats (Pokémon Showdown)"
+    },
+    "champBasis": "season {season} {date}",
+    "countN": "used {n} times",
+    "rankN": "#{n}",
+    "credit": "Battle data provided by Pokémon Champions Battle Data",
+    "sourceChamp": "Usage stats ({kind}): Pokémon Champions in-game ranked battles, {month} data (updated daily, ranks and top-10 lists only). Auto-fill is a guess ·",
+    "periodChamp": "Stats: season {season} · as of {date}",
+    "periodHintChamp": "{kind} usage stats: Pokémon Champions in-game ranked battles, season {season} (as of {date}, updated daily). Battle data provided by Pokémon Champions Battle Data"
   },
   "gender": {
     "M": "Male",
@@ -1084,7 +1104,8 @@
       "opened": "Launch",
       "joined": "Added",
       "left": "Removed"
-    }
+    },
+    "usageRank": "{kind} · {period} #{rank}"
   },
   "vs": {
     "title": "VS Calculator",
@@ -1398,7 +1419,11 @@
     "abilities": "Abilities",
     "spreads": "Spreads (nature · stat points)",
     "teammates": "Teammates",
-    "trend": "Monthly rank trend"
+    "trend": "Monthly rank trend",
+    "subChamp": "Season ranks from Pokémon Champions in-game ranked battles (updated daily). The data has no usage %, counts or matchups, so only ranks and share lists are shown",
+    "champSeason": "Season {season} · {reg}",
+    "asOf": "as of {date}",
+    "trendChamp": "Rank by season"
   },
   "matchup": {
     "title": "Matchup stats",

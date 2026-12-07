@@ -102,6 +102,7 @@
 <script setup lang="ts">
 import { THEME_MODES, useThemeMode } from '~/composables/useThemeMode'
 import { useUsageKind } from '~/composables/useUsageKind'
+import { useUsageLabel } from '~/composables/useUsageSource'
 import { usageMonthRange } from '~/utils/autoSet'
 
 const { t, locale, locales, setLocale } = useI18n()
@@ -111,6 +112,7 @@ const reg = useRegulation()
 const mine = useTeam('mine')
 const themeMode = useThemeMode()
 const usageKind = useUsageKind()
+const usageLabel = useUsageLabel()
 
 const links = [
   { to: '/party', label: 'nav.party' },
@@ -134,17 +136,25 @@ const clock = computed(() => {
 })
 const regPeriod = (r: { start: string; end: string }) =>
   t('regulation.period', { start: r.start, end: r.end })
-// 현재 레귤레이션 통계의 수집 기간 (Smogon 월별 통계 = 그 달 전체). 통계가 없으면 표시 안 함
+// 현재 레귤레이션 통계의 수집 기간 (고른 출처: Smogon 월별 통계 = 그 달 전체, 포챔스 = 시즌 · 스냅숏 날짜).
+// 통계가 없으면 표시 안 함
 const usagePeriod = computed(() => {
   const id = reg.active.value?.id
   const meta = id ? gd.usageMeta(usageKind.value)[id] : undefined
   if (!meta) return null
+  if (meta.season) {
+    const args = { season: meta.season, date: meta.date ? usageLabel.mmdd(meta.date) : '' }
+    return {
+      label: t('usage.periodChamp', args),
+      hint: t('usage.periodHintChamp', { kind: t('usage.' + usageKind.value), ...args }),
+    }
+  }
   return {
     label: t('usage.period', { period: regPeriod(usageMonthRange(meta.month)) }),
     hint: t('usage.periodHint', {
       kind: t('usage.' + usageKind.value),
       format: meta.format,
-      battles: meta.battles.toLocaleString(),
+      battles: (meta.battles ?? 0).toLocaleString(),
     }),
   }
 })

@@ -3,7 +3,9 @@
   <p v-if="cur" class="period-line muted">
     <b>{{ p.periodLabel(cur) }}</b>
     <span class="num">{{ p.monthsText(cur) }}</span>
-    · {{ t('usageStats.battles', { n: cur.battles.toLocaleString() }) }}
+    <template v-if="cur.battles != null">
+      · {{ t('usageStats.battles', { n: cur.battles.toLocaleString() }) }}
+    </template>
     <slot />
   </p>
 </template>

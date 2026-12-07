@@ -5,7 +5,16 @@
 // data 는 상단에서 고른 레귤레이션을 덮어쓴 데이터 (utils/regulationData.ts). 파일 그대로의 데이터는 base
 
 import type { GameData, NameTable, TextTable, Pokemon, Move } from '~/utils/types'
-import { usageFile, type UsageIndex, type UsageKind, type UsageTable } from '~/utils/autoSet'
+import {
+  USAGE_SOURCES,
+  usageDir,
+  usageFile,
+  type UsageIndex,
+  type UsageKind,
+  type UsageSource,
+  type UsageTable,
+} from '~/utils/autoSet'
+import { useUsageSource } from '~/composables/useUsageSource'
 import { applyRegulation } from '~/utils/regulationData'
 
 type Kind = keyof NameTable
@@ -30,9 +39,14 @@ export function useGameData() {
   const names = useState<Record<string, NameTable>>('gd-names', () => ({}))
   const texts = useState<Record<string, TextTable>>('gd-texts', () => ({}))
   const loading = useState('gd-loading', () => false)
-  const usageIndex = useState<UsageIndex | null>('gd-usage-index', () => null)
+  // 출처별 사용률 통계 목록
+  const usageIndex = useState<Partial<Record<UsageSource, UsageIndex>>>(
+    'gd-usage-index',
+    () => ({}),
+  )
   const usageTables = useState<Record<string, UsageTable | null>>('gd-usage', () => ({}))
   const { locale } = useI18n()
+  const source = useUsageSource()
   const { asset } = usePublicAsset()
   const buildId = useRuntimeConfig().public.buildId as string | undefined
 
@@ -63,14 +77,23 @@ export function useGameData() {
       if (data.value) loadLocale(lang)
     })
     try {
-      const [parts, index] = await Promise.all([
+      const [parts, indexes] = await Promise.all([
         Promise.all(CORE_FILES.map((f) => fetchJson(`${f}.json`))),
-        // 사용률 통계 목록 (작은 파일). 없어도 동작 (자동 배치가 규칙만 씀). 표는 usageTable 이 필요할 때 받는다
-        fetchJson<UsageIndex>('usage/index.json').catch(
-          (): UsageIndex => ({ single: {}, double: {} }),
+        // 출처별 사용률 통계 목록 (작은 파일). 없어도 동작 (자동 배치가 규칙만 씀). 표는 usageTable 이 필요할 때 받는다
+        Promise.all(
+          USAGE_SOURCES.map((s) =>
+            fetchJson<UsageIndex>(`${usageDir(s)}/index.json`).catch(
+              (): UsageIndex => ({ single: {}, double: {} }),
+            ),
+          ),
         ),
       ])
-      usageIndex.value = markRaw({ single: index.single ?? {}, double: index.double ?? {} })
+      usageIndex.value = Object.fromEntries(
+        USAGE_SOURCES.map((s, i) => [
+          s,
+          markRaw({ single: indexes[i]!.single ?? {}, double: indexes[i]!.double ?? {} }),
+        ]),
+      )
       const core = Object.fromEntries(
         CORE_FILES.map((f, i) => [f, parts[i]]),
       ) as unknown as GameData
@@ -99,11 +122,17 @@ export function useGameData() {
 
   // ── 사용률 통계 ─────────────
   // 표는 종류(싱글/더블) × 레귤레이션마다 따로 받는다 (전부 합치면 1MB 넘음). usageTable 은 아직 없으면 받기 시작하고
-  // undefined 를 돌려주며, 받으면 다시 계산된다 (usageTables 가 반응형). null = 받기 실패 / 파일 없음
-  const usageMeta = (kind: UsageKind) => usageIndex.value?.[kind] ?? {}
-  const loadUsage = (kind: UsageKind, reg: string | null | undefined) => {
-    if (!reg || !usageIndex.value?.[kind]?.[reg]) return Promise.resolve(undefined)
-    const key = usageFile(kind, reg)
+  // undefined 를 돌려주며, 받으면 다시 계산된다 (usageTables 가 반응형). null = 받기 실패 / 파일 없음.
+  // 출처(src)를 안 주면 지금 고른 출처 (useUsageSource) — 출처를 바꾸면 호출한 계산이 다시 돈다
+  const usageMeta = (kind: UsageKind, src: UsageSource = source.value) =>
+    usageIndex.value[src]?.[kind] ?? {}
+  const loadUsage = (
+    kind: UsageKind,
+    reg: string | null | undefined,
+    src: UsageSource = source.value,
+  ) => {
+    if (!reg || !usageIndex.value[src]?.[kind]?.[reg]) return Promise.resolve(undefined)
+    const key = usageFile(kind, reg, src)
     if (key in usageTables.value) return Promise.resolve(usageTables.value[key] ?? undefined)
     let p = usageLoading.get(key)
     if (!p) {
@@ -119,10 +148,14 @@ export function useGameData() {
     }
     return p
   }
-  const usageTable = (kind: UsageKind, reg: string | null | undefined) => {
+  const usageTable = (
+    kind: UsageKind,
+    reg: string | null | undefined,
+    src: UsageSource = source.value,
+  ) => {
     if (!reg) return undefined
-    const t = usageTables.value[usageFile(kind, reg)]
-    if (t === undefined) void loadUsage(kind, reg)
+    const t = usageTables.value[usageFile(kind, reg, src)]
+    if (t === undefined) void loadUsage(kind, reg, src)
     return t ?? undefined
   }
 

@@ -1,5 +1,6 @@
 <!--
   사용률 통계 화면의 포켓몬 상세: 고른 기간의 순위·채용률, 기술·도구·특성·배분·함께 쓴 포켓몬 비율, 월별 순위 추이,
+  (포챔스: 순위만, 성격·배분 따로, 함께 쓴 포켓몬은 순서만, 추이는 포챔스 시즌별 순위, 대면 없음)
   대면(상대하기 어려운/쉬운 상대, A vs B — components/usage/MatchupList.vue).
   함께 쓴 포켓몬을 누르면 그 포켓몬으로 (select). 데이터 형식: utils/usageStats.ts
 -->
@@ -15,11 +16,15 @@
         <p class="meta num">
           <b class="rank">{{ t('usageStats.rank', { n: rank }) }}</b>
           <span v-if="changeLabel" class="chg" :class="changeCls">{{ changeLabel }}</span>
-          ·
-          <span :title="t('usageStats.usageHint')"
-            >{{ t('usageStats.col.usage') }} <b>{{ pct(mon.usage) }}</b></span
-          >
-          · {{ t('usageStats.col.count') }} {{ mon.count.toLocaleString() }}
+          <template v-if="mon.usage != null">
+            ·
+            <span :title="t('usageStats.usageHint')"
+              >{{ t('usageStats.col.usage') }} <b>{{ pct(mon.usage) }}</b></span
+            >
+          </template>
+          <template v-if="mon.count != null">
+            · {{ t('usageStats.col.count') }} {{ mon.count.toLocaleString() }}
+          </template>
         </p>
       </div>
       <NuxtLink :to="{ path: '/dex', query: { id: mon.id } }" class="btn btn-sm">
@@ -63,8 +68,36 @@
           </span>
           <span class="val num">{{ pct(v) }}</span>
         </div>
-        <p v-if="!mon.spreads.length" class="muted small">—</p>
+        <!-- 포챔스: 성격과 능력 포인트 배분이 따로 집계됨 -->
+        <div v-for="[k, v] in mon.natures ?? []" :key="'n' + k" class="share">
+          <span class="lbl"
+            ><b>{{ gd.name('natures', k) }}</b></span
+          >
+          <span class="val num">{{ pct(v) }}</span>
+        </div>
+        <div v-for="[k, v] in mon.sps ?? []" :key="'s' + k" class="share">
+          <span class="lbl num sp">{{ spText(k.split('/').map(Number)) }}</span>
+          <span class="val num">{{ pct(v) }}</span>
+        </div>
+        <p
+          v-if="!mon.spreads.length && !mon.natures?.length && !mon.sps?.length"
+          class="muted small"
+        >
+          —
+        </p>
         <h3 class="section-label sub">{{ t('usageStats.teammates') }}</h3>
+        <!-- 포챔스: 함께 쓴 포켓몬 순서만 (비율 없음) -->
+        <button
+          v-for="(k, i) in mon.teammateOrder ?? []"
+          :key="'o' + k"
+          type="button"
+          class="share mate"
+          @click="emit('select', k)"
+        >
+          <UiPokeSprite :id="k" :size="28" />
+          <span class="lbl">{{ gd.name('pokemon', k) }}</span>
+          <span class="val num muted">{{ i + 1 }}</span>
+        </button>
         <button
           v-for="[k, v] in mon.teammates"
           :key="k"
@@ -79,24 +112,31 @@
       </div>
 
       <div class="block">
-        <h3 class="section-label">{{ t('usageStats.trend') }}</h3>
+        <h3 class="section-label">
+          {{ t(current.date ? 'usageStats.trendChamp' : 'usageStats.trend') }}
+        </h3>
         <div
           v-for="p in trend"
           :key="p.reg + p.period"
           class="share trend-row"
-          :class="{ cur: current.months.includes(p.period) && current.reg === p.reg }"
+          :class="{
+            cur:
+              (current.months.includes(p.period) || current.period === p.period) &&
+              current.reg === p.reg,
+          }"
         >
           <span class="lbl num"
             >{{ p.period }} <span class="muted">{{ p.reg }}</span></span
           >
           <span class="rk num">{{ p.rank ? t('usageStats.rank', { n: p.rank }) : '—' }}</span>
           <span class="bar-wrap"><span class="bar" :style="{ width: trendWidth(p.usage) }" /></span>
-          <span class="val num">{{ p.rank ? pct(p.usage) : '' }}</span>
+          <span class="val num">{{ p.rank && p.usage ? pct(p.usage) : '' }}</span>
         </div>
       </div>
     </div>
 
-    <UsageMatchupList :mon-id="mon.id" :current="current" />
+    <!-- 대면은 Smogon 자료에만 있음 (포챔스 기간이면 숨김) -->
+    <UsageMatchupList v-if="!current.date" :mon-id="mon.id" :current="current" />
   </section>
 </template>
 

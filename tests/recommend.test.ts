@@ -657,6 +657,7 @@ describe('useRecommend', () => {
           },
         },
       }
+      useState('usage-source', () => 'smogon') // 아래 표는 Smogon 경로
       useState('gd-usage', () => ({ [usageFile('single', 'M-C')]: table }))
       const b = setup(
         [slot('garchomp', { moves: moves('earthquake', 'dragonclaw') })],

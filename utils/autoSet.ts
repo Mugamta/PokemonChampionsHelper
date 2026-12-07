@@ -439,21 +439,25 @@ export function autoSet(input: AutoSetInput): AutoSet {
 // public/data/usage/ (scripts/build-data.mjs 가 Smogon 월별 통계에서 생성): index.json = 종류·레귤레이션별 출처(UsageIndex),
 // {종류}-{레귤레이션}.json = 표(UsageTable). 표는 필요할 때 받는다 (useGameData usageTable)
 export interface UsageSet {
-  count: number // 사용 수
-  usage?: number // 팀 채용률 (0~1, 레이팅 가중)
+  count?: number // 사용 수 (Smogon 만)
+  usage?: number // 팀 채용률 (0~1, 레이팅 가중, Smogon 만)
+  rank?: number // 순위 (포챔스만 — 포챔스 자료에는 채용률·사용 수가 없음)
   moves: string[] // 많이 쓴 순 (최대 4개, 배우는 기술만)
   moveShare?: number[] // moves 와 같은 순서, 각 기술 채용률 (0~1)
   moveUsage?: Record<string, number> // 기술별 채용률 전체 (0.5% 이상, 0~1)
   nature?: string
   sp?: number[] // H A B C D S
   spreadShare?: number // 이 배분(성격 + 능력 포인트)의 비율 (0~1)
-  spreads?: [string, number][] // 많이 쓴 배분 상위 3개 ['성격id:H/A/B/C/D/S', 비율 0~1] (VS 통계 배분)
+  spreads?: [string, number][] // 많이 쓴 배분 상위 3개 ['성격id:H/A/B/C/D/S', 비율 0~1] (VS 통계 배분, Smogon)
+  natures?: [string, number][] // 포챔스: 성격 상위 3개 [성격 id, 비율] (배분과 따로 집계됨)
+  sps?: [string, number][] // 포챔스: 능력 포인트 배분 상위 3개 ['H/A/B/C/D/S', 비율]
   ability: string
   abilityUsage?: Record<string, number> // 특성별 비율 (0~1)
   items: string[] // 많이 쓴 순 (최대 3개)
   itemShare?: number[] // items 와 같은 순서, 각 도구 채용률 (0~1)
   itemUsage?: Record<string, number> // 도구별 채용률 전체 (0.5% 이상, 0~1)
-  teammates?: Record<string, number> // 같은 파티에 함께 쓴 비율 (폼 id → 0~1, 많은 순 20개)
+  teammates?: Record<string, number> // 같은 파티에 함께 쓴 비율 (폼 id → 0~1, 많은 순 20개, Smogon)
+  teammateOrder?: string[] // 포챔스: 함께 쓴 포켓몬 많은 순 (비율 없음)
   // 싱글만: 이 포켓몬이 그 상대(폼 id)를 만났을 때 교체로 물러나는 정도 ÷ 자기 평균 (0.5~2, 1 과 비슷하면 없음)
   switchVs?: Record<string, number>
 }
@@ -462,15 +466,24 @@ export type UsageKind = 'single' | 'double'
 export type UsageData = Record<UsageKind, Record<string, UsageTable>>
 export interface UsageTable {
   format: string
-  month: string
-  battles: number
+  month: string // 자료 달 'YYYY-MM' (포챔스는 스냅숏 날짜의 달)
+  battles?: number // 배틀 수 (Smogon 만)
+  season?: string // 포챔스 시즌 ('M9')
+  date?: string // 포챔스 스냅숏 날짜 'YYYY-MM-DD'
   pokemon: Record<string, UsageSet> // 폼 id (메가 폼은 메가 id)
 }
 // 표 없이 출처 정보만 (index.json)
 export type UsageMeta = Omit<UsageTable, 'pokemon'>
 export type UsageIndex = Record<UsageKind, Record<string, UsageMeta>>
+// 통계 출처: 포챔스(Pokémon Champions Battle Data, 실제 게임) / Smogon(Pokémon Showdown). composables/useUsageSource.ts
+export type UsageSource = 'champions' | 'smogon'
+export const USAGE_SOURCES: readonly UsageSource[] = ['champions', 'smogon']
+// 출처 폴더 (Smogon 은 예전 경로 그대로)
+export const usageDir = (source: UsageSource) =>
+  source === 'champions' ? 'usage/champions' : 'usage'
 // 표 파일 (public/data 기준 경로)
-export const usageFile = (kind: UsageKind, reg: string) => `usage/${kind}-${reg}.json`
+export const usageFile = (kind: UsageKind, reg: string, source: UsageSource = 'smogon') =>
+  `${usageDir(source)}/${kind}-${reg}.json`
 
 // 월별 통계의 수집 기간 ('2026-10' → 2026/10/01 ~ 2026/10/31, 그 달 전체)
 export function usageMonthRange(month: string): { start: string; end: string } {
@@ -480,7 +493,8 @@ export function usageMonthRange(month: string): { start: string; end: string } {
 }
 
 // 원종 + 메가 폼을 합친 도구별 채용률 (통계는 메가 폼을 따로 세서 원종 표에는 메가스톤이 없다).
-// 폼별 사용 수로 가중 평균 → 메가스톤 비율 = 메가 폼 사용 수 / 전체. 통계가 없으면 undefined
+// 폼별 사용 수로 가중 평균 → 메가스톤 비율 = 메가 폼 사용 수 / 전체. 통계가 없으면 undefined.
+// 포챔스는 메가 폼을 따로 세지 않고 원종 도구에 메가스톤이 들어 있다 (사용 수 없음 → 원종 표 그대로)
 export function formItemUsage(
   base: Pokemon,
   table: UsageTable | undefined,
@@ -488,12 +502,13 @@ export function formItemUsage(
   const forms = [base.id, ...(base.megas ?? [])]
     .map((id) => table?.pokemon[id])
     .filter((u): u is UsageSet => !!u)
-  const total = forms.reduce((a, u) => a + u.count, 0)
+  const weight = (u: UsageSet) => u.count ?? 1
+  const total = forms.reduce((a, u) => a + weight(u), 0)
   if (!total) return undefined
   const out: Record<string, number> = {}
   for (const u of forms)
     for (const [item, v] of Object.entries(u.itemUsage ?? {}))
-      out[item] = (out[item] ?? 0) + (v * u.count) / total
+      out[item] = (out[item] ?? 0) + (v * weight(u)) / total
   return out
 }
 
@@ -501,6 +516,7 @@ export function formItemUsage(
 // 기술이 4개가 안 되면 규칙 배치(fallback)로 채운다. 통계가 없으면 null.
 // taken: 같은 파티의 다른 포켓몬이 지닌 도구 (도구 중복 금지 → 다음으로 많이 쓴 도구)
 // form: 이 폼으로 배치 (통계에 있을 때만, 파티 채우기에서 고른 폼 — 메가 폼이면 메가스톤)
+// 포챔스 표는 메가 폼 항목이 없다 → 원종 통계를 쓰고, 고른 폼이 메가거나 도구 1위가 그 포켓몬의 메가스톤이면 메가 폼
 export function usageSet(
   base: Pokemon,
   table: UsageTable | undefined,
@@ -511,12 +527,18 @@ export function usageSet(
 ): AutoSet | null {
   if (!table) return null
   const forms = [base.id, ...(base.megas ?? [])].filter((id) => table.pokemon[id])
-  const formId =
+  let formId =
     form && forms.includes(form)
       ? form
-      : forms.sort((a, b) => table.pokemon[b]!.count - table.pokemon[a]!.count)[0]
+      : forms.sort((a, b) => (table.pokemon[b]!.count ?? 0) - (table.pokemon[a]!.count ?? 0))[0]
   if (!formId) return null
   const u = table.pokemon[formId]!
+  if (formId === base.id && u.count == null) {
+    const megas = base.megas ?? []
+    const stoneMega = megas.find((m) => pokemon[m]?.mega?.item === u.items[0])
+    const pickMega = form ? (megas.includes(form) ? form : undefined) : stoneMega
+    if (pickMega) formId = pickMega
+  }
   const mega = pokemon[formId]?.mega
   const item = mega ? mega.item : (u.items.find((i) => !taken.includes(i)) ?? '')
   // 메가진화면 슬롯에는 원종 특성 (원종 통계의 특성 → 첫 특성)
@@ -545,6 +567,34 @@ export function usageSet(
 }
 
 // ── 사용률 상위 (첫 화면) ─────────────
+// 많이 쓴 순 비교: 채용률 → 사용 수 → 순위 (포챔스는 채용률·사용 수가 없고 순위만)
+export function compareUsage(a: UsageSet, b: UsageSet): number {
+  return (
+    (b.usage ?? 0) - (a.usage ?? 0) ||
+    (b.count ?? 0) - (a.count ?? 0) ||
+    (a.rank ?? 1e9) - (b.rank ?? 1e9)
+  )
+}
+/** 순위를 채용률 대신 쓸 때의 점수 (1위 1 → 낮을수록 작게, 0~1). 내부 정렬·가중치용 — 화면에 수치로 보이지 않음 */
+export const rankScore = (rank: number | undefined) => (rank ? 1 / Math.sqrt(rank) : 0)
+/** 많이 쓴 정도 (Smogon = 팀 채용률, 포챔스 = rankScore). 통계에 없으면 0 */
+export const usageScore = (u: UsageSet | undefined) => u?.usage ?? rankScore(u?.rank)
+/**
+ * m 과 같은 파티에 c 를 함께 쓴 정도 (0~1). Smogon = 함께 쓴 비율,
+ * 포챔스 = 동료 순서 점수 (1번째 1 → 10번째 0.1, 비율이 없어 순서로 대신 — 화면에 % 로 보이지 않게)
+ */
+export function mateScore(u: UsageSet | undefined, c: string): number {
+  if (!u) return 0
+  if (u.teammates) return u.teammates[c] ?? 0
+  const i = u.teammateOrder?.indexOf(c) ?? -1
+  return i < 0 ? 0 : (10 - Math.min(i, 9)) / 10
+}
+/** 동료 목록 [폼 id, mateScore] (많은 순) */
+export const mateList = (u: UsageSet | undefined): [string, number][] =>
+  u?.teammates
+    ? Object.entries(u.teammates).sort((a, b) => b[1] - a[1])
+    : (u?.teammateOrder ?? []).map((c) => [c, mateScore(u, c)])
+
 // 보여 줄 통계 표: 지정한 레귤레이션(현재)의 표, 없으면 자료 월이 가장 최근인 표 (같으면 뒤에 있는 레귤레이션)
 // (표 대신 출처 정보 목록 UsageIndex[kind] 을 넘겨 레귤레이션만 고를 수도 있다)
 export function pickUsageTable<T extends { month: string }>(
@@ -562,10 +612,10 @@ export function pickUsageTable<T extends { month: string }>(
   return pick ? { reg: pick[0], table: pick[1] } : null
 }
 
-// 채용률 높은 순 n개 (폼별 — 메가 폼은 원종과 따로). 채용률이 없는 예전 자료는 사용 수 순
+// 채용률 높은 순 n개 (폼별 — 메가 폼은 원종과 따로). 채용률이 없는 예전 자료는 사용 수 순, 포챔스는 순위 순
 export function topUsage(table: UsageTable, n: number): (UsageSet & { id: string })[] {
   return Object.entries(table.pokemon)
-    .sort((a, b) => (b[1].usage ?? 0) - (a[1].usage ?? 0) || b[1].count - a[1].count)
+    .sort((a, b) => compareUsage(a[1], b[1]))
     .slice(0, n)
     .map(([id, u]) => ({ id, ...u }))
 }

@@ -1,17 +1,17 @@
 <!--
   도감 사용률 통계 기간 고르기 — 레귤레이션 칩(M-A · M-B · M-C) + 그 레귤레이션의 시즌 전체 / 월 칩.
-  useDexPeriod 공유 상태 (포켓몬·기술·도구 탭이 같은 기간)
+  useDexPeriod 공유 상태 (포켓몬·기술·도구 탭이 같은 기간). 포챔스 출처는 레귤레이션 칩 + 그 레귤레이션의 포챔스 시즌 칩
 -->
 <template>
   <span
-    v-if="p.seasons.value.length"
+    v-if="p.regChips.value.length"
     class="period"
     role="group"
     :aria-label="t('usageStats.period')"
   >
     <span class="grp">
       <button
-        v-for="s in p.seasons.value"
+        v-for="s in p.regChips.value"
         :key="s.reg"
         type="button"
         class="chip"
@@ -25,6 +25,7 @@
     </span>
     <span v-if="cur" class="grp sub">
       <button
+        v-if="seasonOf(cur.reg)"
         type="button"
         class="chip"
         :class="{ active: cur.period === 'season' }"

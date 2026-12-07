@@ -26,6 +26,7 @@
       <div class="head-actions">
         <span class="muted small" :title="t('usage.kindHint')">{{ t('usage.kind') }}</span>
         <TeamUsageKindToggle />
+        <TeamUsageSourceToggle />
         <!-- 빈 슬롯을 사용률 통계(함께 쓴 비율)로 채움 -->
         <button
           type="button"
@@ -33,7 +34,7 @@
           :disabled="!auto.source.value || mine.filled.value >= 6"
           :title="
             t('party.usageFillHint', {
-              format: auto.source.value?.format ?? '',
+              format: auto.source.value ? t('usage.srcName.' + auto.source.value.source) : '',
               month: auto.source.value?.month ?? '',
             })
           "

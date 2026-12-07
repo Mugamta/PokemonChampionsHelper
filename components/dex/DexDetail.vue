@@ -28,16 +28,23 @@
         </div>
         <div class="kind-row">
           <TeamUsageKindToggle />
+          <TeamUsageSourceToggle />
           <DexPeriodSelect />
         </div>
         <p v-if="usage" class="usage-line">
           {{
-            t('dex.usage', {
-              kind: t('usage.' + period.kind.value),
-              period: period.current.value ? period.periodLabel(period.current.value) : '',
-              rank: usage.rank,
-              pct: pct(usage.mon.usage),
-            })
+            usage.mon.usage != null
+              ? t('dex.usage', {
+                  kind: t('usage.' + period.kind.value),
+                  period: period.current.value ? period.periodLabel(period.current.value) : '',
+                  rank: usage.rank,
+                  pct: pct(usage.mon.usage),
+                })
+              : t('dex.usageRank', {
+                  kind: t('usage.' + period.kind.value),
+                  period: period.current.value ? period.periodLabel(period.current.value) : '',
+                  rank: usage.rank,
+                })
           }}
         </p>
         <p v-else-if="!period.loading.value" class="usage-line muted">{{ t('dex.noUsage') }}</p>

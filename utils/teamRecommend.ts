@@ -17,7 +17,7 @@
 // 같은 종(전국도감 번호)은 한 마리, 메가 폼은 settings.maxMega 마리까지. 점수가 같으면 채용률 높은 순
 // 대면 자료: stats/*-vs.json (Smogon "Checks and Counters", utils/usageStats.ts). 없으면 함께 쓴 비율만으로 고른다.
 
-import type { UsageTable } from './autoSet'
+import { mateList, mateScore, usageScore, type UsageTable } from './autoSet'
 import { slotSpecies } from './teamSuggest'
 import type { Pokemon } from './types'
 import { VS_RANK_MIN, type StatsVs, type VsRow } from './usageStats'
@@ -128,8 +128,9 @@ function context(base: RecBase) {
   const { table, vs, pokemon, allowed } = base
   const settings = base.settings ?? REC_DEFAULTS
   const exclude = new Set(base.exclude ?? [])
-  const usage = (id: string) => table.pokemon[id]?.usage ?? 0
-  const mate = (m: string, c: string) => table.pokemon[m]?.teammates?.[c] ?? 0
+  // 포챔스 표는 채용률·동료 비율이 없어 순위·동료 순서 점수로 대신 (autoSet.ts usageScore·mateScore)
+  const usage = (id: string) => usageScore(table.pokemon[id])
+  const mate = (m: string, c: string) => mateScore(table.pokemon[m], c)
   const cache = new Map<string, VsOf>()
   const rec = (id: string) => {
     let v = cache.get(id)
@@ -355,9 +356,7 @@ export function memberInfo(
 ): MemberInfo {
   const { table, vs, id } = input
   const limit = input.limit ?? 6
-  const mates = Object.entries(table.pokemon[id]?.teammates ?? {})
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
+  const mates = mateList(table.pokemon[id]).slice(0, limit)
   const own = reliable(vs?.[id])
   const mean = vsOf(vs, id).mean
   const threats = own

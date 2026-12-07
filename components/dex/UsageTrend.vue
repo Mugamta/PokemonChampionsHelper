@@ -9,7 +9,7 @@
     <div class="trend-head">
       <span class="section-label">{{ t('dex.trend.title') }}</span>
       <span class="spacer" />
-      <span class="modes" role="group" :aria-label="t('dex.trend.title')">
+      <span v-if="!champ" class="modes" role="group" :aria-label="t('dex.trend.title')">
         <button
           v-for="m in MODES"
           :key="m"
@@ -45,12 +45,16 @@
           class="band"
         />
         <!-- 칸 이름 + 눈금 -->
-        <text :x="0" :y="U_TOP - 8" class="ttl">{{ t('usageStats.col.usage') }}</text>
+        <text v-if="!champ" :x="0" :y="U_TOP - 8" class="ttl">
+          {{ t('usageStats.col.usage') }}
+        </text>
         <text :x="0" :y="R_TOP - 8" class="ttl">{{ t('usageStats.col.rank') }}</text>
         <line :x1="L" :x2="W - R" :y1="U_TOP" :y2="U_TOP" class="grid" />
         <line :x1="L" :x2="W - R" :y1="U_BOT" :y2="U_BOT" class="axis" />
-        <text :x="L - 4" :y="U_TOP + 3" class="tick end">{{ pctTick(uMax) }}</text>
-        <text :x="L - 4" :y="U_BOT + 3" class="tick end">0%</text>
+        <template v-if="!champ">
+          <text :x="L - 4" :y="U_TOP + 3" class="tick end">{{ pctTick(uMax) }}</text>
+          <text :x="L - 4" :y="U_BOT + 3" class="tick end">0%</text>
+        </template>
         <line :x1="L" :x2="W - R" :y1="R_TOP" :y2="R_TOP" class="grid" />
         <line :x1="L" :x2="W - R" :y1="R_BOT" :y2="R_BOT" class="grid" />
         <text :x="L - 4" :y="R_TOP + 3" class="tick end">1</text>
@@ -83,14 +87,15 @@
           class="cross"
         />
         <!-- 선 -->
-        <path :d="path((v) => uy(v[1]))" class="line" />
+        <path v-if="!champ" :d="path((v) => uy(v[1] ?? 0))" class="line" />
         <path :d="path((v) => ry(v[0]))" class="line" />
         <!-- 점 -->
         <template v-for="(pt, i) in pts" :key="'p' + i">
           <template v-if="pt.v">
             <circle
+              v-if="!champ"
               :cx="xs[i]"
-              :cy="uy(pt.v[1])"
+              :cy="uy(pt.v[1] ?? 0)"
               :r="isCur(pt.meta) || hover === i ? 5 : 4"
               class="dot"
               :class="{ cur: isCur(pt.meta) }"
@@ -114,7 +119,7 @@
         <b>{{ period.periodLabel(pts[hover]!.meta) }}</b>
         <template v-if="pts[hover]!.v">
           <span class="num">{{ t('usageStats.rank', { n: pts[hover]!.v![0] }) }}</span>
-          <span class="num">{{ pct(pts[hover]!.v![1]) }}</span>
+          <span v-if="pts[hover]!.v![1] != null" class="num">{{ pct(pts[hover]!.v![1]!) }}</span>
         </template>
         <span v-else class="muted">{{ t('dex.trend.none') }}</span>
       </div>
@@ -133,7 +138,13 @@ const period = useDexPeriod()
 const stats = useUsageStats()
 
 const MODES = ['month', 'season'] as const
-const mode = useState<(typeof MODES)[number]>('dex-trend-mode', () => 'month')
+const picked = useState<(typeof MODES)[number]>('dex-trend-mode', () => 'month')
+// 포챔스: 포챔스 시즌별 순위만 (합산 시즌·채용률 없음 → 모드 없이 순위 칸만 그림)
+const champ = computed(() => stats.source.value === 'champions')
+const mode = computed({
+  get: () => (champ.value ? 'month' : picked.value),
+  set: (v: (typeof MODES)[number]) => (picked.value = v),
+})
 
 // ── 자료 ─────────────
 const trend = computed(() => stats.trend(period.kind.value))
@@ -172,7 +183,7 @@ const uy = (u: number) => U_BOT - (u / uMax.value) * (U_BOT - U_TOP)
 const ry = (r: number) => R_TOP + ((r - 1) / (rMax.value - 1)) * (R_BOT - R_TOP)
 
 // 순위표에 없는 기간에서는 선을 끊는다
-const path = (y: (v: [number, number]) => number) => {
+const path = (y: (v: [number, number?]) => number) => {
   let d = ''
   let open = false
   pts.value.forEach((pt, i) => {
@@ -241,7 +252,9 @@ const ariaLabel = computed(() =>
     .map(
       (pt) =>
         `${period.periodLabel(pt.meta)}: ${
-          pt.v ? `${t('usageStats.rank', { n: pt.v[0] })} ${pct(pt.v[1])}` : '—'
+          pt.v
+            ? `${t('usageStats.rank', { n: pt.v[0] })}${pt.v[1] != null ? ' ' + pct(pt.v[1]) : ''}`
+            : '—'
         }`,
     )
     .join(', '),

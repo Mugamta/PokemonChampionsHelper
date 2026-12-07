@@ -7,7 +7,15 @@
 
 import { toValue, type MaybeRefOrGetter } from 'vue'
 import { useUsageKind } from '~/composables/useUsageKind'
-import { autoSet, exclusiveMoves, usageSet, type UsageKind } from '~/utils/autoSet'
+import { useUsageLabel, useUsageSource } from '~/composables/useUsageSource'
+import {
+  autoSet,
+  compareUsage,
+  exclusiveMoves,
+  usageSet,
+  type UsageKind,
+  type UsageSource,
+} from '~/utils/autoSet'
 import { slotSpecies, suggestTeam } from '~/utils/teamSuggest'
 import { emptySlot, type Move, type TeamSlot } from '~/utils/types'
 
@@ -17,6 +25,8 @@ export function useAutoSet(kind?: MaybeRefOrGetter<UsageKind | undefined>) {
   const gd = useGameData()
   const calc = useTeamCalc()
   const reg = useRegulation()
+  const usageSource = useUsageSource()
+  const label = useUsageLabel()
   // 전용기 (종 → 그 종만 배우는 기술). 데이터가 바뀔 때만 다시 계산
   const exclusive = computed(() =>
     gd.data.value ? exclusiveMoves(gd.data.value.pokemon) : new Map<string, Set<string>>(),
@@ -26,27 +36,38 @@ export function useAutoSet(kind?: MaybeRefOrGetter<UsageKind | undefined>) {
   const table = computed(() => gd.usageTable(usageKind.value, reg.active.value?.id))
   // 표를 다 받을 때까지 기다림 (통계가 없으면 바로). 자동 배치 전에 — 받기 전에 배치하면 규칙 배치가 들어감
   const ready = () => gd.loadUsage(usageKind.value, reg.active.value?.id).then(() => undefined)
-  // 통계 출처·시점 (Smogon 월별 통계, Pokémon Showdown 챔피언스 싱글/더블 포맷). 통계가 없으면 null
+  // 통계 출처·시점 (포챔스 랭크배틀 / Smogon 월별 통계). month = 화면용 자료 시점 (Smogon 'YYYY-MM', 포챔스 'M9 시즌 12/07').
+  // 통계가 없으면 null
   const source = computed(() => {
     const t = reg.active.value ? gd.usageMeta(usageKind.value)[reg.active.value.id] : undefined
+    const src: UsageSource = usageSource.value
     return t
       ? {
           kind: usageKind.value,
+          source: src,
           format: t.format,
-          month: t.month,
+          month: label.basis(t),
           battles: t.battles,
-          url: `https://www.smogon.com/stats/${t.month}/`,
+          url:
+            src === 'champions'
+              ? 'https://championsbattledata.com/'
+              : `https://www.smogon.com/stats/${t.month}/`,
         }
       : null
   })
-  // 통계 정보 (원종·메가 폼 중 많이 쓴 쪽). 통계가 없으면 null
+  // 통계 정보 (원종·메가 폼 중 많이 쓴 쪽). amount = '사용 N회'(Smogon) / 'N위'(포챔스). 통계가 없으면 null
   const usageInfo = (speciesId: string) => {
     const base = gd.pokemon(speciesId)
     const t = table.value
     if (!base || !t) return null
-    const counts = [base.id, ...(base.megas ?? [])].map((id) => t.pokemon[id]?.count ?? 0)
-    const count = Math.max(...counts)
-    return count ? { count, month: t.month } : null
+    const forms = [base.id, ...(base.megas ?? [])].map((id) => t.pokemon[id]).filter((u) => !!u)
+    if (!forms.length) return null
+    const count = Math.max(0, ...forms.map((u) => u.count ?? 0))
+    const rank = Math.min(...forms.map((u) => u.rank ?? Infinity))
+    const amount = label.amount(
+      count ? { count } : { rank: Number.isFinite(rank) ? rank : undefined },
+    )
+    return { amount, month: label.basis(t) }
   }
 
   // 포켓몬 하나의 자동 배치 결과 (데이터가 없으면 null). taken: 같은 파티의 다른 포켓몬 도구
@@ -136,7 +157,7 @@ export function useAutoSet(kind?: MaybeRefOrGetter<UsageKind | undefined>) {
         return (
           forms
             .filter((id) => t.pokemon[id])
-            .sort((a, b) => t.pokemon[b]!.count - t.pokemon[a]!.count)[0] ?? form
+            .sort((a, b) => compareUsage(t.pokemon[a]!, t.pokemon[b]!))[0] ?? form
         )
       })
   }

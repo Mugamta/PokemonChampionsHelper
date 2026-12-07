@@ -36,6 +36,7 @@
         {{ t('dex.it.users') }}
         <span class="spacer" />
         <TeamUsageKindToggle />
+        <TeamUsageSourceToggle />
         <DexPeriodSelect />
       </h3>
       <DexPeriodLine>· {{ t('dex.mv.count', { n: users.length }) }}</DexPeriodLine>

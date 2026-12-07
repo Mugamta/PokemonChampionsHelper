@@ -68,7 +68,7 @@
                 v-for="m in next.mates"
                 :id="m.id"
                 :key="m.id"
-                :ratio="m.share"
+                :ratio="champ ? undefined : m.share"
                 @add="add"
               />
               <span v-if="!next.mates.length" class="muted small">{{ t('party.rec.none') }}</span>
@@ -111,7 +111,7 @@
                     v-for="[id, v] in m.info.mates"
                     :id="id"
                     :key="id"
-                    :ratio="v"
+                    :ratio="champ ? undefined : v"
                     :disabled="!canAdd(id)"
                     @add="add"
                   />
@@ -176,6 +176,7 @@
 </template>
 
 <script setup lang="ts">
+import { useUsageSource } from '~/composables/useUsageSource'
 import { useTeamRecommend } from '~/composables/useTeamRecommend'
 import { memberInfo, recommendTeam, suggestNext } from '~/utils/teamRecommend'
 
@@ -183,6 +184,9 @@ const props = defineProps<{ party: string[] }>()
 const emit = defineEmits<{ apply: [forms: string[]] }>()
 const { t } = useI18n()
 const gd = useGameData()
+// 포챔스는 동료 비율이 없어 순서 점수로 고름 → 비율(%)은 보여 주지 않음
+const usageSource = useUsageSource()
+const champ = computed(() => usageSource.value === 'champions')
 const rec = useTeamRecommend()
 
 // 표에 없는 폼은 뺌 (통계 종류를 바꾼 경우)

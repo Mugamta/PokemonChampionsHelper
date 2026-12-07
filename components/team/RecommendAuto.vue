@@ -39,7 +39,7 @@
                 <span v-if="p.mates.length" class="reason mate">
                   {{ t('party.rec.mate') }}
                   <span v-for="[m, v] in p.mates" :key="m" class="ref"
-                    >{{ gd.name('pokemon', m) }} {{ pct(v) }}</span
+                    >{{ gd.name('pokemon', m) }} {{ champ ? '' : pct(v) }}</span
                   >
                 </span>
                 <span v-if="p.counters.length" class="reason counter">
@@ -108,12 +108,16 @@
 </template>
 
 <script setup lang="ts">
+import { useUsageSource } from '~/composables/useUsageSource'
 import { useTeamRecommend } from '~/composables/useTeamRecommend'
 import { recommendTeam } from '~/utils/teamRecommend'
 
 const emit = defineEmits<{ apply: [forms: string[]] }>()
 const { t } = useI18n()
 const gd = useGameData()
+// 포챔스는 동료 비율이 없어 순서 점수로 고름 → 비율(%)은 보여 주지 않음
+const usageSource = useUsageSource()
+const champ = computed(() => usageSource.value === 'champions')
 const rec = useTeamRecommend()
 
 watch(rec.lead, () => (rec.excluded.value = []))

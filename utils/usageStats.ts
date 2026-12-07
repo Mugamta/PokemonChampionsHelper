@@ -2,45 +2,62 @@
 // 시즌별·월별 사용률 정리 (통계 화면). 데이터: public/data/stats/ (scripts/build-data.mjs "6.6")
 // 시즌 = 레귤레이션 (그 포맷의 모든 달을 배틀 수 가중으로 합산), 월 = Smogon 월별 통계 한 달 치.
 
-import type { UsageKind } from './autoSet'
+import type { UsageKind, UsageSource } from './autoSet'
 
 // ── 형식 ─────────────
 export interface StatsMeta {
   reg: string
   /** 'season' 또는 'YYYY-MM' */
   period: string
-  battles: number
-  /** 이 기간에 들어간 달 */
+  /** 배틀 수 (Smogon 만) */
+  battles?: number
+  /** 이 기간에 들어간 달 (포챔스는 빈 목록) */
   months: string[]
+  /** 포챔스 스냅숏 날짜 'YYYY-MM-DD' (포챔스는 period = 시즌 'M8') */
+  date?: string
 }
 export type StatsIndex = Record<UsageKind, StatsMeta[]>
 /** [id, 비율 0~1] */
 export type Share = [string, number]
 export interface StatsMon {
   id: string
-  count: number
-  /** 팀 채용률 0~1 */
-  usage: number
+  /** 사용 수 (Smogon 만) */
+  count?: number
+  /** 팀 채용률 0~1 (Smogon 만) */
+  usage?: number
+  /** 순위 (포챔스만 — 자료에 채용률이 없음) */
+  rank?: number
   moves: Share[]
   items: Share[]
   abilities: Share[]
   /** ['성격 id:H/A/B/C/D/S', 비율] */
   spreads: Share[]
+  /** 포챔스: 성격·능력 포인트 배분을 따로 ('H/A/B/C/D/S') */
+  natures?: Share[]
+  sps?: Share[]
   teammates: Share[]
+  /** 포챔스: 함께 쓴 포켓몬 많은 순 (비율 없음) */
+  teammateOrder?: string[]
 }
 export interface StatsTable extends StatsMeta {
   /** 채용률 높은 순 (순위 = 인덱스 + 1) */
   pokemon: StatsMon[]
 }
-/** 포켓몬마다 index 목록 순서대로 [순위, 채용률] (그 기간 순위표에 없으면 0) */
-export type StatsTrend = Record<string, ([number, number] | 0)[]>
+/** 포켓몬마다 index 목록 순서대로 [순위, 채용률] (그 기간 순위표에 없으면 0, 포챔스는 [순위]) */
+export type StatsTrend = Record<string, ([number, number?] | 0)[]>
 
 export type StatsMode = 'season' | 'month'
 
 export const isSeason = (m: StatsMeta) => m.period === 'season'
 export const statsKey = (m: Pick<StatsMeta, 'reg' | 'period'>) => `${m.reg}-${m.period}`
-export const statsFile = (kind: UsageKind, m: Pick<StatsMeta, 'reg' | 'period'>) =>
-  `stats/${kind}-${statsKey(m)}.json`
+// 출처 폴더 (Smogon 은 예전 경로 그대로, 포챔스는 stats/champions/)
+export const statsDir = (source: UsageSource) =>
+  source === 'champions' ? 'stats/champions' : 'stats'
+export const statsFile = (
+  kind: UsageKind,
+  m: Pick<StatsMeta, 'reg' | 'period'>,
+  source: UsageSource = 'smogon',
+) => `${statsDir(source)}/${kind}-${statsKey(m)}.json`
 
 /** 모드별 기간 목록 (index 순서 = 시간 순) */
 export const periodsOf = (list: StatsMeta[], mode: StatsMode) =>
@@ -56,6 +73,11 @@ export function previousPeriod(list: StatsMeta[], cur: StatsMeta): StatsMeta | u
     return i > 0 ? seasons[i - 1] : undefined
   }
   if (isSeason(cur)) return prevSeason()
+  // 포챔스(합산 시즌 없이 포챔스 시즌만): 바로 앞 시즌
+  if (!seasons.length) {
+    const j = list.findIndex((m) => statsKey(m) === statsKey(cur))
+    return j > 0 ? list[j - 1] : undefined
+  }
   const same = periodsOf(list, 'month').filter((m) => m.reg === cur.reg)
   const i = same.findIndex((m) => m.period === cur.period)
   return i > 0 ? same[i - 1] : prevSeason()
@@ -87,7 +109,7 @@ export function monthTrend(trend: StatsTrend | undefined, list: StatsMeta[], id:
       reg: x.meta.reg,
       period: x.meta.period,
       rank: x.at ? x.at[0] : 0,
-      usage: x.at ? x.at[1] : 0,
+      usage: x.at ? (x.at[1] ?? 0) : 0,
     }))
 }
 
@@ -103,6 +125,7 @@ export function parseSpread(s: string): { nature: string; sp: number[] } {
 export type VsRow = [string, number, number, number?, number?]
 /** 포켓몬 id → 맞대결 많은 순 */
 export type StatsVs = Record<string, VsRow[]>
+/** 대면은 Smogon 만 */
 export const statsVsFile = (kind: UsageKind, m: Pick<StatsMeta, 'reg' | 'period'>) =>
   `stats/${kind}-${statsKey(m)}-vs.json`
 

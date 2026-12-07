@@ -1,0 +1,12 @@
+{
+  "_comment": "포챔스 랭크배틀 시즌 → 레귤레이션 (championsbattledata.com). 시즌 = 랭크 티어 초기화 단위 (배틀패스 시즌과 같은 기간)라 한 레귤레이션에 시즌이 여러 개 있다. 여기 없는 새 시즌은 시즌 첫 날이 들어가는 레귤레이션 기간(scripts/sources/regulation/*.json 의 period)으로 자동 판단 — 새 레귤레이션이 나오면 그 파일만 추가하면 됨. 판단이 틀릴 때만 여기 적는다. 기간 출처: https://www.serebii.net/pokemonchampions/rankedbattle.shtml",
+  "M1": "M-A",
+  "M2": "M-A",
+  "M3": "M-B",
+  "M4": "M-B",
+  "M5": "M-B",
+  "M6": "M-C",
+  "M7": "M-C",
+  "M8": "M-C",
+  "M9": "M-D"
+}

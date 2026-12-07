@@ -8,6 +8,7 @@
 import { useTeamCalc, type ResolvedSlot } from '~/composables/useTeamCalc'
 import { useRegulation } from '~/composables/useRegulation'
 import { PICK_COUNT, type BattleMode } from '~/composables/useEntry'
+import { usageScore } from '~/utils/autoSet'
 import { duelValue } from '~/utils/recommend'
 import { recommendPicks, type PickPlan } from '~/utils/pickRecommend'
 import type { FieldState } from '~/utils/damage'
@@ -82,7 +83,8 @@ export function usePickRecommend(mode: BattleMode) {
       if (!o) return 0
       if (!table) return 1
       const ids = [o.base.id, o.species.id, o.megaId].filter(Boolean) as string[]
-      const u = Math.max(0, ...ids.map((id) => table.pokemon[id]?.usage ?? 0))
+      // 포챔스 표는 채용률이 없어 순위 점수 (usageScore)
+      const u = Math.max(0, ...ids.map((id) => usageScore(table.pokemon[id])))
       return u || NO_USAGE
     })
     const plans = recommendPicks(value, oppWeight, PICK_COUNT[mode], LEAD_COUNT[mode]).map((p) => ({
