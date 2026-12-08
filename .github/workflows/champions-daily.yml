@@ -1,0 +1,55 @@
+# 포챔스 랭크배틀 사용률 매일 갱신 (scripts/build-champions.mjs)
+# 진행 중인 시즌을 다시 받아 public/data/usage/champions/·stats/champions/ 가 바뀌었으면 main 에 커밋하고 배포를 실행한다.
+# 끝난 시즌 원본은 Actions 캐시(scripts/.cache/champions/, 레포에는 안 올라감)에 두고 다시 받지 않는다.
+# GITHUB_TOKEN 으로 한 push 는 push 이벤트 워크플로를 실행하지 않으므로 deploy.yml 을 직접 실행한다.
+name: Update Champions usage
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # 매일 03:00 UTC (한국 12:00)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: 'champions-daily'
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - uses: actions/cache@v4
+        with:
+          path: scripts/.cache/champions
+          key: champions-${{ github.run_id }}
+          restore-keys: champions-
+      - run: node scripts/build-champions.mjs
+      - name: 바뀐 것 확인
+        id: diff
+        run: |
+          git add public/data/usage/champions public/data/stats/champions
+          if git diff --cached --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.diff.outputs.changed == 'true'
+        run: npx vitest run tests/championsUsage.test.ts
+      - if: steps.diff.outputs.changed == 'true'
+        name: 커밋 · push · 배포
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          date=$(node -p "require('./public/data/stats/champions/index.json').single.at(-1).date")
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "포챔스 사용률 자동 갱신 ($date)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          gh workflow run deploy.yml --ref main

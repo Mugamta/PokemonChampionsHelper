@@ -6,7 +6,13 @@
 npm run build:data            # 데이터만 (소스는 scripts/.cache 에 캐시)
 npm run build:data:sprites    # + 스프라이트 다운로드 (이미 있는 파일은 건너뜀)
 node scripts/build-data.mjs --refresh   # 캐시 무시하고 소스 다시 받기 (Showdown/PokeAPI 업데이트 반영)
+npm run build:champions       # 포챔스 사용률만 (진행 중인 시즌 다시 받기, 게임 데이터는 public/data 그대로 사용)
 ```
+
+포챔스 사용률은 GitHub Actions `.github/workflows/champions-daily.yml` 이 매일 03:00 UTC 에 `build:champions` 를 돌려,
+바뀌었으면 main 에 커밋(`github-actions[bot]`, "포챔스 사용률 자동 갱신 (날짜)")하고 `deploy.yml` 을 실행한다.
+끝난 시즌 원본은 Actions 캐시에만 두고(레포에는 안 올라감) 다시 받지 않는다. 받기에 실패하면 그날은 커밋하지 않는다.
+로컬에서 작업 전에는 `git pull` 로 자동 커밋을 먼저 받을 것.
 
 ## 소스
 

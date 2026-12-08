@@ -9,6 +9,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "build:data": "node scripts/build-data.mjs",
+    "build:champions": "node scripts/build-champions.mjs",
     "build:data:sprites": "node scripts/build-data.mjs --sprites",
     "test": "vitest run",
     "lint": "eslint .",
