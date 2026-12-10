@@ -133,7 +133,12 @@
                   }}
                 </p>
                 <p
-                  v-if="r.mode === 'turn' && x.worstAgainst >= 0 && r.opp.length > 1"
+                  v-if="
+                    r.mode === 'turn' &&
+                    x.worstAgainst >= 0 &&
+                    r.opp.length > 1 &&
+                    x.worst < x.expected - 0.005
+                  "
                   class="detail worst"
                 >
                   {{
