@@ -75,6 +75,7 @@
           :power="
             calc.power(r, mon.slot.moves[0], field, mon.status, mon.boosts, {
               timesHit: mon.timesHit,
+              faintedAllies: mon.faintedAllies,
             })
           "
           :hits="calc.hits(r, mon.slot.moves[0])"
@@ -93,6 +94,29 @@
             </button>
             <span class="rank-val num">{{ mon.timesHit }}</span>
             <button type="button" class="rb" :disabled="mon.timesHit >= 6" @click="mon.timesHit++">
+              +
+            </button>
+          </span>
+        </div>
+        <!-- 성묘(위력 +50씩) · 총대장(위력 +10%씩): 쓰러진 같은 편 수 (최대 5) -->
+        <div v-if="usesFainted" class="times-hit">
+          <span class="section-label">{{ t('vs.faintedAllies') }}</span>
+          <span class="rank" :class="{ on: mon.faintedAllies > 0 }">
+            <button
+              type="button"
+              class="rb"
+              :disabled="mon.faintedAllies <= 0"
+              @click="mon.faintedAllies--"
+            >
+              −
+            </button>
+            <span class="rank-val num">{{ mon.faintedAllies }}</span>
+            <button
+              type="button"
+              class="rb"
+              :disabled="mon.faintedAllies >= 5"
+              @click="mon.faintedAllies++"
+            >
               +
             </button>
           </span>
@@ -287,6 +311,13 @@ const moveUsage = computed(() => {
   const shown = (cur.isMega ? table.pokemon[cur.species.id] : null) ?? table.pokemon[cur.base.id]
   return shown?.moveUsage ?? null
 })
+// 쓰러진 같은 편 수 입력이 필요한 경우 (성묘, 총대장)
+const usesFainted = computed(
+  () =>
+    !!r.value &&
+    (mon.value.slot.moves[0] === 'lastrespects' ||
+      calc.attackForm(r.value).ability === 'supremeoverlord'),
+)
 const spValid = computed(() => isSpValid(mon.value.slot.sp))
 const step = (k: BoostKey, d: number) => {
   mon.value.boosts[k] = clampBoost(mon.value.boosts[k] + d)

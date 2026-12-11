@@ -108,6 +108,7 @@ export function useVs() {
     m.boosts = fresh.boosts
     m.hpPct = 100
     m.timesHit = 0
+    m.faintedAllies = 0
     if (!species) {
       m.slot.nature = 'serious'
       for (const k of STAT_KEYS) m.slot.sp[k] = 0
@@ -146,6 +147,7 @@ export function useVs() {
     const opts = {
       crit: mf.crit,
       timesHit: mf.timesHit,
+      faintedAllies: mf.faintedAllies,
       helpingHand: state.value.field.doubles && mf.helpingHand,
       spread: state.value.field.doubles && isSpreadMove(move, { attacker: atk, field }),
     }

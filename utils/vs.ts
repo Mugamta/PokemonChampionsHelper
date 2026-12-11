@@ -23,6 +23,7 @@ export interface VsMon {
   hpPct: number // 현재 HP (%)
   crit: boolean // 이 포켓몬의 공격을 급소로 계산
   timesHit: number // 지금까지 공격을 맞은 횟수 (분노의주먹 위력)
+  faintedAllies: number // 쓰러진 같은 편 수 (성묘 위력, 총대장)
   // 이 포켓몬 쪽 진영 상태
   reflect: boolean
   lightScreen: boolean
@@ -56,6 +57,7 @@ export const emptyVsMon = (): VsMon => ({
   hpPct: 100,
   crit: false,
   timesHit: 0,
+  faintedAllies: 0,
   reflect: false,
   lightScreen: false,
   auroraVeil: false,
