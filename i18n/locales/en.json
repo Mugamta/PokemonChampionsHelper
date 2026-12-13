@@ -18,6 +18,7 @@
     "stats": "Stats",
     "usage": "Usage",
     "vs": "VS",
+    "tune": "Tuning",
     "teams": "Top Teams",
     "dex": "Pokédex",
     "patch": "Patch Notes",
@@ -1135,6 +1136,44 @@
       "spread": "Spread",
       "note": "Click to apply · share of teams using this Pokémon ({reg} · {month} stats)"
     }
+  },
+  "tune": {
+    "title": "Tuning",
+    "sub": "Compare one of your Pokémon against the top {n} by usage (their most common sets). Offense = how many hits your moves need to KO them; Bulk = how many hits you take from their main moves (attacks used by {share}%+). Results update as you change spreads, nature or item. No field effects, Lv. 50",
+    "fromParty": "Load from party",
+    "saveBack": "Save to party slot {n}",
+    "tab": {
+      "attack": "Offense (my moves → them)",
+      "defense": "Bulk (their main moves → me)"
+    },
+    "search": "Search Pokémon",
+    "summary": {
+      "attack": "By my best move",
+      "defense": "By their strongest main move"
+    },
+    "bucket": {
+      "sure1": "Guaranteed OHKO",
+      "chance1": "Possible OHKO",
+      "sure2": "Guaranteed 2HKO",
+      "chance2": "Possible 2HKO",
+      "more": "3–4 hits"
+    },
+    "none": {
+      "attack": "No KO within 4 hits",
+      "defense": "Survives 4+ hits"
+    },
+    "sort": {
+      "label": "Sort",
+      "rank": "By usage",
+      "result": "By result"
+    },
+    "opp": "Opponent (usage set)",
+    "mainMoves": "Main moves → me",
+    "noMain": "No commonly used attacks",
+    "empty": "Pick a Pokémon on the left or load one from your party.",
+    "noMoves": "No attacking moves. Add moves on the left.",
+    "noStats": "No usage stats for this regulation.",
+    "noMatch": "No matching Pokémon."
   },
   "patch": {
     "title": "Patch Notes",

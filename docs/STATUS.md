@@ -10,6 +10,7 @@
 - **2026-12-03 레귤레이션 M-D 반영**: 2026/12/02 11:00 ~ 2027/03/03 10:59, Ver.1.3.0. 신규 24종(폼까지 26), 메가 6(히드런·라티아스·라티오스·싸리용 3폼),
   도구 8종(구애머리띠·구애안경 등), 명중·풀죽음 변경 5기술, 습득 기술 추가 34폼. M-C 는 Showdown `75b873f` 로 고정.
   새 특성·도구·기술 계산 반영, 개굴닌자에서 유대변화 제거(별도 폼 `greninjabond`). 남은 것은 KNOWN_ISSUES. `npm test` 602개 통과
+- **2026-12-14 세부조정 화면(`/tune`)**: 내 포켓몬 하나를 사용률 상위 100마리(가장 많이 쓴 배치)와 견주어 공격(내 기술 → 몇 타) / 내구(상대 주력기 = 채용률 33% 이상 공격기 → 몇 번 버팀)를 표·요약으로 (ARCHITECTURE.md). 필드 조건은 없음 (날씨·랭크 등은 아직 안 넣음)
 - **2026-12-09 포챔스 사용률 매일 자동 갱신**: 포챔스 부분을 `scripts/champions.mjs` 로 분리, `scripts/build-champions.mjs`(`npm run build:champions`) 로 포챔스만 갱신.
   `.github/workflows/champions-daily.yml` 이 매일 돌려 바뀌면 커밋·배포 (DATA.md). 전체 빌드 결과와 같음 확인
 - **2026-12-07 사용률 통계 출처 전환 (포챔스 / Smogon)**: championsbattledata.com 의 게임 내 랭크배틀 통계를 추가하고 앱 전체에서 출처를 전환 (기본 = 포챔스). 데이터 `usage/champions/`·`stats/champions/` (DATA.md), 상태 `useUsageSource` (ARCHITECTURE.md). 포챔스는 순위·상위 10개 목록만 있어 채용률·사용 수·대면 칸은 숨김. 남은 것은 KNOWN_ISSUES. `npm test` 617개 통과

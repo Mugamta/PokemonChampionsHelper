@@ -1,0 +1,120 @@
+// tests/tune.test.ts — 세부조정 화면 (utils/tune.ts 주력기·KO 분류·집계)
+
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import {
+  compareKo,
+  countBuckets,
+  koBucket,
+  koClass,
+  mainMoves,
+  strongest,
+  type KoCell,
+} from '../utils/tune'
+import type { UsageSet } from '../utils/autoSet'
+import type { Move } from '../utils/types'
+
+const moves = JSON.parse(
+  readFileSync(new URL('../public/data/moves.json', import.meta.url), 'utf8'),
+) as Record<string, Move>
+
+const set = (u: Partial<UsageSet>): UsageSet => ({ moves: [], ability: '', items: [], ...u })
+const single = (hits: number, guaranteed: boolean, percent = 100, pctMax = 50): KoCell => ({
+  ko: { hits, guaranteed, percent },
+  koHit: null,
+  hits: null,
+  koReal: null,
+  koRealUses: hits,
+  immune: false,
+  pctMax,
+})
+
+describe('mainMoves', () => {
+  it('채용률 33% 이상 공격기만, 많이 쓴 순', () => {
+    const u = set({
+      moveUsage: { earthquake: 0.73, stealthrock: 0.9, outrage: 0.34, flamethrower: 0.28 },
+    })
+    expect(mainMoves(u, moves)).toEqual([
+      { id: 'earthquake', share: 0.73 },
+      { id: 'outrage', share: 0.34 },
+    ])
+  })
+
+  it('moveUsage 가 없으면 moves + moveShare', () => {
+    const u = set({ moves: ['moonblast', 'calmmind', 'surf'], moveShare: [0.9, 0.8, 0.1] })
+    expect(mainMoves(u, moves).map((m) => m.id)).toEqual(['moonblast'])
+  })
+
+  it('통계가 없으면 빈 목록', () => {
+    expect(mainMoves(undefined, moves)).toEqual([])
+  })
+})
+
+describe('koClass / koBucket', () => {
+  it('단타: 확정/난수 N타', () => {
+    expect(koBucket(single(1, true))).toBe('sure1')
+    expect(koBucket(single(1, false, 43))).toBe('chance1')
+    expect(koBucket(single(2, true))).toBe('sure2')
+    expect(koBucket(single(2, false, 10))).toBe('chance2')
+    expect(koBucket(single(3, true))).toBe('more')
+    expect(koBucket({ ...single(1, true), ko: null })).toBe('none')
+    expect(koBucket({ ...single(1, true), immune: true })).toBe('none')
+    expect(koBucket(null)).toBe('none')
+  })
+
+  it('연속기: 최소 타수·최소 난수로도 쓰러지면 확정 1타', () => {
+    const multi = (min: number, worst: number | null): KoCell => ({
+      ko: null,
+      koHit: { best: 2, worst },
+      hits: { min, max: 5 },
+      koReal: 80,
+      koRealUses: 1,
+      immune: false,
+      pctMax: 120,
+    })
+    expect(koClass(multi(2, 2))).toEqual({ hits: 1, sure: true, percent: 100 })
+    // 2~5회인데 최소 난수로는 3타째 → 2회만 맞으면 못 쓰러뜨림
+    expect(koClass(multi(2, 3))).toEqual({ hits: 1, sure: false, percent: 80 })
+    expect(koClass(multi(2, null))).toEqual({ hits: 1, sure: false, percent: 80 })
+  })
+
+  it('연속기가 한 번에 못 쓰러뜨리면 koRealUses 번 난수', () => {
+    const c: KoCell = {
+      ko: null,
+      koHit: null,
+      hits: { min: 2, max: 5 },
+      koReal: 64,
+      koRealUses: 2,
+      immune: false,
+      pctMax: 70,
+    }
+    expect(koClass(c)).toEqual({ hits: 2, sure: false, percent: 64 })
+    expect(koBucket(c)).toBe('chance2')
+    expect(koBucket({ ...c, koReal: null })).toBe('none')
+  })
+})
+
+describe('compareKo / strongest / countBuckets', () => {
+  it('적은 횟수 → 확정 → 확률 → 데미지 순으로 강하다', () => {
+    const a = single(1, false, 30)
+    const b = single(1, false, 60)
+    const c = single(2, true)
+    const d = single(2, true, 100, 90)
+    const e = { ...single(1, true), ko: null, pctMax: 40 }
+    const sorted = [e, c, a, d, b].sort(compareKo)
+    expect(sorted).toEqual([b, a, d, c, e])
+    expect(strongest([null, c, a, e])).toBe(a)
+    expect(strongest([null, undefined])).toBeNull()
+  })
+
+  it('결과별 수', () => {
+    expect(countBuckets([single(1, true), single(1, true), single(2, false, 5), null])).toEqual({
+      sure1: 2,
+      chance1: 0,
+      sure2: 0,
+      chance2: 1,
+      more: 0,
+      none: 1,
+    })
+  })
+})

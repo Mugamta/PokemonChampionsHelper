@@ -1,0 +1,410 @@
+<!--
+  세부조정: 내 포켓몬 하나를 사용률 상위 포켓몬들(가장 많이 쓴 배치)과 견주어 본다.
+  공격 = 내 기술 → 상대 (몇 타에 잡히나), 내구 = 상대 주력기(채용률 33% 이상 공격기) → 나 (몇 번 버티나).
+  배분·성격·도구를 고치면 바로 다시 계산. 상태·계산: composables/useTune.ts, 분류: utils/tune.ts
+-->
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">{{ t('tune.title') }}</h1>
+        <p class="page-sub">
+          {{ t('tune.sub', { n: TUNE_TOP_N, share: Math.round(MAIN_MOVE_SHARE * 100) }) }}
+        </p>
+      </div>
+    </div>
+
+    <div class="tune-layout">
+      <!-- 왼쪽: 내 포켓몬 -->
+      <aside class="left fit-scroll">
+        <section v-if="party.length" class="panel panel-pad load">
+          <span class="section-label">{{ t('tune.fromParty') }}</span>
+          <div class="chip-row">
+            <button
+              v-for="p in party"
+              :key="p.i"
+              type="button"
+              class="chip party-chip"
+              :class="{ active: state.from === p.i }"
+              :title="gd.name('pokemon', p.species)"
+              @click="tune.load(p.i)"
+            >
+              <UiPokeSprite :id="p.species" :size="28" />
+            </button>
+          </div>
+          <button
+            v-if="state.from != null && mine.slots.value[state.from]?.species"
+            type="button"
+            class="btn btn-sm"
+            @click="tune.saveBack()"
+          >
+            {{ t('tune.saveBack', { n: state.from + 1 }) }}
+          </button>
+        </section>
+        <TeamSlotEditor
+          v-model:slot="state.slot"
+          v-model:mega-on="state.megaOn"
+          v-model:alt-on="state.altOn"
+          :index="0"
+          :species-ids="reg.selectableSpecies.value"
+        />
+      </aside>
+
+      <!-- 오른쪽: 사용률 상위와 견준 결과 -->
+      <section class="right fit-scroll">
+        <div class="toolbar">
+          <div class="tab-row" role="tablist">
+            <button
+              v-for="k in TABS"
+              :key="k"
+              type="button"
+              role="tab"
+              class="tab-btn"
+              :aria-selected="tab === k"
+              :class="{ active: tab === k }"
+              @click="tab = k"
+            >
+              {{ t('tune.tab.' + k) }}
+            </button>
+          </div>
+          <TeamUsageKindToggle />
+          <input
+            v-model="query"
+            type="search"
+            class="field-input search"
+            :placeholder="t('tune.search')"
+            :aria-label="t('tune.search')"
+          />
+        </div>
+        <TeamUsageSource />
+
+        <UiPageLoading v-if="tune.opps.value === undefined" />
+        <p v-else-if="!tune.opps.value" class="muted note">{{ t('tune.noStats') }}</p>
+        <p v-else-if="!tune.me.value" class="muted note">{{ t('tune.empty') }}</p>
+        <p v-else-if="tab === 'attack' && !tune.myMoves.value.length" class="muted note">
+          {{ t('tune.noMoves') }}
+        </p>
+        <template v-else>
+          <!-- 요약: 상대마다 가장 강한 칸 기준. 누르면 그 결과만 -->
+          <div class="summary">
+            <span class="section-label">{{ t('tune.summary.' + tab) }}</span>
+            <div class="chip-row">
+              <button
+                v-for="b in KO_BUCKETS"
+                :key="b"
+                type="button"
+                class="chip bucket"
+                :class="[b, { active: bucket === b }]"
+                :aria-pressed="bucket === b"
+                @click="bucket = bucket === b ? null : b"
+              >
+                {{ bucketLabel(b) }} <b class="num">{{ counts[b] }}</b>
+              </button>
+            </div>
+          </div>
+          <div class="sort-row">
+            <span class="section-label">{{ t('tune.sort.label') }}</span>
+            <button
+              v-for="s in SORTS"
+              :key="s"
+              type="button"
+              class="chip"
+              :class="{ active: sort === s }"
+              @click="sort = s"
+            >
+              {{ t('tune.sort.' + s) }}
+            </button>
+          </div>
+
+          <div class="table-wrap panel">
+            <table class="tune-table">
+              <thead>
+                <tr>
+                  <th class="num">#</th>
+                  <th>{{ t('tune.opp') }}</th>
+                  <template v-if="tab === 'attack'">
+                    <th v-for="m in tune.myMoves.value" :key="m">
+                      <span class="move-head">
+                        <UiTypeBadge :type="gd.move(m)!.type" small />
+                        {{ gd.name('moves', m) }}
+                      </span>
+                    </th>
+                  </template>
+                  <th v-else>{{ t('tune.mainMoves') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in visible" :key="row.row.opp.id">
+                  <td class="num rank">{{ row.row.opp.rank }}</td>
+                  <td class="opp">
+                    <div class="opp-head">
+                      <UiPokeSprite :id="row.row.opp.r.species.id" :size="32" />
+                      <div class="opp-text">
+                        <span class="opp-name">{{
+                          gd.name('pokemon', row.row.opp.r.species.id)
+                        }}</span>
+                        <span class="opp-set muted">
+                          <UiItemIcon
+                            v-if="row.row.opp.slot.item"
+                            :id="row.row.opp.slot.item"
+                            :size="16"
+                          />
+                          {{ setText(row.row.opp) }}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+                  <template v-if="tab === 'attack'">
+                    <td
+                      v-for="(c, k) in row.row.attack"
+                      :key="k"
+                      :class="{ best: c && c === row.best }"
+                    >
+                      <UiDamageCell :cell="c" brief />
+                    </td>
+                  </template>
+                  <td v-else class="def-cell">
+                    <span v-if="!row.row.defense.length" class="muted">{{ t('tune.noMain') }}</span>
+                    <div
+                      v-for="d in row.row.defense"
+                      :key="d.move.id"
+                      class="def-move"
+                      :class="{ best: d.cell && d.cell === row.best }"
+                    >
+                      <span class="def-name">
+                        <UiTypeBadge :type="gd.move(d.move.id)!.type" small />
+                        {{ gd.name('moves', d.move.id) }}
+                        <span class="muted share num">{{ Math.round(d.move.share * 100) }}%</span>
+                      </span>
+                      <UiDamageCell :cell="d.cell" brief />
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div ref="sentinel" />
+            <p v-if="!shown.length" class="muted note">{{ t('tune.noMatch') }}</p>
+          </div>
+        </template>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { useIncremental } from '~/composables/useIncremental'
+import { useTune, type TuneOpp, type TuneRow } from '~/composables/useTune'
+import {
+  compareKo,
+  countBuckets,
+  koBucket,
+  KO_BUCKETS,
+  MAIN_MOVE_SHARE,
+  strongest,
+  TUNE_TOP_N,
+  type KoBucket,
+} from '~/utils/tune'
+import type { Cell } from '~/composables/useTeamCalc'
+
+definePageMeta({ fit: true })
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const gd = useGameData()
+const reg = useRegulation()
+const mine = useTeam('mine')
+const tune = useTune()
+const state = tune.state
+
+// 파티의 포켓몬 (불러오기 칩)
+const party = computed(() =>
+  mine.slots.value.flatMap((s, i) => (s.species ? [{ i, species: s.species }] : [])),
+)
+
+const TABS = ['attack', 'defense'] as const
+type Tab = (typeof TABS)[number]
+const tab = computed<Tab>({
+  get: () => (TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'attack'),
+  set: (v) => router.replace({ query: { ...route.query, tab: v } }),
+})
+const SORTS = ['rank', 'result'] as const
+const sort = ref<(typeof SORTS)[number]>('rank')
+const query = ref('')
+const bucket = ref<KoBucket | null>(null)
+watch(tab, () => (bucket.value = null))
+
+// 상대마다 가장 강한 칸 (공격 = 내 기술 중 가장 잘 잡는 것, 내구 = 상대 주력기 중 가장 아픈 것)
+const withBest = computed(() =>
+  tune.rows.value.map((row: TuneRow) => ({
+    row,
+    best: strongest<Cell>(tab.value === 'attack' ? row.attack : row.defense.map((d) => d.cell)),
+  })),
+)
+const counts = computed(() => countBuckets(withBest.value.map((r) => r.best)))
+const shown = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  const list = withBest.value.filter(
+    (r) =>
+      (!bucket.value || koBucket(r.best) === bucket.value) &&
+      (!q ||
+        gd.name('pokemon', r.row.opp.r.species.id).toLowerCase().includes(q) ||
+        r.row.opp.id.includes(q)),
+  )
+  return sort.value === 'result' ? [...list].sort((a, b) => compareKo(a.best, b.best)) : list
+})
+const { visible, sentinel } = useIncremental(shown, 40)
+
+const bucketLabel = (b: KoBucket) =>
+  b === 'none' ? t('tune.none.' + tab.value) : t('tune.bucket.' + b)
+
+// 상대 배치 한 줄: 특성 · 성격 · 능력 포인트
+const setText = (o: TuneOpp) =>
+  [
+    gd.name('abilities', o.r.ability),
+    gd.name('natures', o.slot.nature),
+    (['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const).map((s) => o.slot.sp[s]).join('/'),
+  ].join(' · ')
+</script>
+
+<style scoped>
+.tune-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.load {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.party-chip {
+  padding: 2px 4px;
+}
+.right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.search {
+  width: min(240px, 100%);
+  margin-left: auto;
+}
+.summary,
+.sort-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bucket b {
+  margin-left: 4px;
+}
+.note {
+  margin: 12px 0;
+}
+.table-wrap {
+  overflow-x: auto;
+  padding: 4px;
+}
+.tune-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.tune-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 6px;
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.tune-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: middle;
+}
+.rank {
+  color: var(--text-3);
+  width: 2.5em;
+}
+.move-head,
+.def-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.opp {
+  min-width: 180px;
+}
+.opp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.opp-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.opp-name {
+  font-weight: 600;
+}
+.opp-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
+td.best,
+.def-move.best {
+  background: var(--hover);
+}
+.def-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.def-move {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.share {
+  font-size: 11px;
+}
+@media (max-width: 900px) {
+  .tune-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 1400px) and (min-height: 700px) {
+  .tune-layout {
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+  }
+}
+</style>
