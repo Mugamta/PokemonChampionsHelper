@@ -294,7 +294,7 @@
         </template>
       </section>
     </div>
-    <TuneOppEditor :id="editId" v-model:open="editOpen" />
+    <TuneOppEditor :id="editId" v-model:open="editOpen" :tab="tab" />
   </div>
 </template>
 
@@ -429,13 +429,17 @@ const openEdit = (opp: TuneOpp) => {
   editOpen.value = true
 }
 
-// 상대 배치 한 줄: 특성 · 성격 · 능력 포인트
+// 상대 배치 한 줄: 특성 · 성격 · 능력 포인트 (+ 이 상대만 따로 정한 랭크·상태이상)
 const setText = (o: TuneOpp) =>
   [
     gd.name('abilities', o.r.ability),
     gd.name('natures', o.slot.nature),
     (['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const).map((s) => o.slot.sp[s]).join('/'),
-  ].join(' · ')
+    o.edited?.ranks && rankText(o.edited.ranks, (k) => t('stat.' + k)),
+    o.edited?.status && t('status.' + o.edited.status),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 </script>
 
 <style scoped>

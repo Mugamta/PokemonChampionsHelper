@@ -1195,10 +1195,14 @@
       "button": "Edit",
       "edited": "Edited",
       "title": "Edit {name}",
-      "hint": "Set this opponent's set yourself. The Bulk tab uses the attacking moves here (starting with its main moves).",
+      "hint": "Set this opponent's set yourself. Applies to both the Offense and Bulk tabs; the Bulk tab uses the attacking moves here (starting with its main moves).",
       "own": "Separate stat stages and status for this opponent",
       "reset": "Back to usage set",
-      "done": "Done"
+      "done": "Done",
+      "preview": {
+        "attack": "My moves → this opponent",
+        "defense": "Its moves → me"
+      }
     }
   },
   "patch": {

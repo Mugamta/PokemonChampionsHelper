@@ -1,7 +1,8 @@
 <!--
   세부조정: 상대 하나 직접 조정 (VS 화면처럼). 특성·도구·성격·능력P·기술·메가 (TeamSlotEditor, 포켓몬은 고정)
   + 이 상대만의 랭크·상태이상 (끄면 계산 조건의 상대 진영 값). 고치면 바로 표에 반영, "통계 배치로" = 조정 취소.
-  내구 계산 기술 = 여기 기술 칸의 공격기 (처음엔 주력기). 상태: useTune().state.overrides[id]
+  공격·내구 탭 모두 반영 (내구 계산 기술 = 여기 기술 칸의 공격기, 처음엔 주력기).
+  아래쪽 = 지금 탭의 이 상대 결과 미리보기 (다이얼로그가 표를 가리므로). 상태: useTune().state.overrides[id]
 -->
 <template>
   <v-dialog v-model="open" max-width="520" scrollable>
@@ -37,6 +38,29 @@
           @update:status="ov.status = $event"
         />
       </div>
+      <!-- 지금 탭의 이 상대 결과 (고치면 바로 바뀜) -->
+      <div v-if="row" class="result-pv">
+        <span class="section-label">{{ t('tune.edit.preview.' + tab) }}</span>
+        <div class="pv-list">
+          <template v-if="tab === 'attack'">
+            <div v-for="(c, k) in row.attack" :key="k" class="pv-item">
+              <span class="pv-name">{{ gd.name('moves', myMoves[k] ?? '') }}</span>
+              <UiDamageCell :cell="c" brief />
+            </div>
+          </template>
+          <template v-else>
+            <div v-for="d in row.defense" :key="d.move.id" class="pv-item">
+              <span class="pv-name">{{ gd.name('moves', d.move.id) }}</span>
+              <UiDamageCell :cell="d.cell" brief />
+            </div>
+            <span v-if="row.immune.length" class="muted pv-name">{{
+              t('tune.immuneMoves', {
+                moves: row.immune.map((m) => gd.name('moves', m.id)).join(', '),
+              })
+            }}</span>
+          </template>
+        </div>
+      </div>
       <div class="actions">
         <button type="button" class="btn btn-sm" @click="reset">{{ t('tune.edit.reset') }}</button>
         <button type="button" class="btn btn-sm btn-primary" @click="open = false">
@@ -50,13 +74,15 @@
 <script setup lang="ts">
 import { useTune } from '~/composables/useTune'
 
-const props = defineProps<{ id: string | null }>()
+const props = defineProps<{ id: string | null; tab: 'attack' | 'defense' }>()
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
 const gd = useGameData()
 const tune = useTune()
 
 const ov = computed(() => (props.id ? tune.state.value.overrides[props.id] : undefined))
+const row = computed(() => tune.rows.value.find((r) => r.opp.id === props.id))
+const myMoves = computed(() => tune.myMoves.value)
 
 // 이 상대만의 랭크·상태이상: 켜면 지금 공통 조건을 복사해서 시작
 const toggleOwn = () => {
@@ -107,6 +133,29 @@ const reset = () => {
   gap: 6px;
   font-size: 13px;
   margin-top: 4px;
+}
+.result-pv {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pv-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+}
+.pv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pv-name {
+  font-size: 11px;
+  color: var(--text-2);
 }
 .actions {
   display: flex;
