@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest'
 import {
   compareKo,
   countBuckets,
+  emptyTuneField,
+  restoreTuneField,
+  tuneFieldState,
+  unavoidableOhko,
   koBucket,
   koClass,
   mainMoves,
@@ -116,5 +120,46 @@ describe('compareKo / strongest / countBuckets', () => {
       more: 0,
       none: 1,
     })
+  })
+})
+
+describe('계산 조건', () => {
+  it('벽은 맞는 쪽 진영 것만', () => {
+    const f = emptyTuneField()
+    f.weather = 'rain'
+    f.terrain = 'psychic'
+    f.rooms.wonderroom = true
+    f.mine.reflect = true
+    f.opp.lightscreen = true
+    expect(tuneFieldState(f, 'mine', false)).toMatchObject({
+      weather: 'rain',
+      terrain: 'psychic',
+      wonderRoom: true,
+      reflect: true,
+      lightScreen: false,
+      doubles: false,
+    })
+    expect(tuneFieldState(f, 'opp', true)).toMatchObject({
+      reflect: false,
+      lightScreen: true,
+      doubles: true,
+    })
+  })
+
+  it('저장분에 없는 키는 기본값', () => {
+    const f = restoreTuneField({ weather: 'sun', mine: { reflect: true } as never })
+    expect(f.weather).toBe('sun')
+    expect(f.mine).toEqual({ reflect: true, lightscreen: false, auroraveil: false })
+    expect(f.rooms.gravity).toBe(false)
+    expect(restoreTuneField(undefined)).toEqual(emptyTuneField())
+  })
+})
+
+describe('unavoidableOhko', () => {
+  it('가장 단단한 배분 전부에서 확정 1타일 때만', () => {
+    expect(unavoidableOhko([single(1, true), single(1, true)])).toBe(true)
+    expect(unavoidableOhko([single(1, true), single(1, false, 90)])).toBe(false)
+    expect(unavoidableOhko([single(1, true), null])).toBe(false)
+    expect(unavoidableOhko([])).toBe(false)
   })
 })

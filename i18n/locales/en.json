@@ -1139,7 +1139,7 @@
   },
   "tune": {
     "title": "Tuning",
-    "sub": "Compare one of your Pokémon against the top {n} by usage (their most common sets). Offense = how many hits your moves need to KO them; Bulk = how many hits you take from their main moves (attacks used by {share}%+). Results update as you change spreads, nature or item. No field effects, Lv. 50",
+    "sub": "Compare one of your Pokémon against the top {n} by usage (their most common sets). Offense = how many hits your moves need to KO them; Bulk = how many hits you take from their main moves (attacks used by {share}%+). Results update as you change spreads, nature or item. Lv. 50",
     "fromParty": "Load from party",
     "saveBack": "Save to party slot {n}",
     "tab": {
@@ -1173,7 +1173,20 @@
     "empty": "Pick a Pokémon on the left or load one from your party.",
     "noMoves": "No attacking moves. Add moves on the left.",
     "noStats": "No usage stats for this regulation.",
-    "noMatch": "No matching Pokémon."
+    "noMatch": "No matching Pokémon.",
+    "cond": {
+      "title": "Conditions",
+      "none": "None",
+      "mine": "My side",
+      "opp": "Their side"
+    },
+    "immuneMoves": "No effect: {moves}",
+    "excluded": {
+      "meaningless": "No spread helps: {n}",
+      "meaninglessHint": "Excluded from the counts: a main move still guarantees an OHKO even with 32 SP in HP and Defense (or Sp. Def) and a nature boosting it (current ability and item kept).",
+      "noThreat": "No main moves to take: {n}",
+      "noThreatHint": "Excluded from the counts: no main moves, or all of them have no effect on you."
+    }
   },
   "patch": {
     "title": "Patch Notes",

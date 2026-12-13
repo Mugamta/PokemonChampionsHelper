@@ -3,8 +3,9 @@
 // 여기서는 상대의 주력기 고르기, 데미지 칸의 KO 판정 분류·비교·집계만 (데미지 계산은 useTeamCalc().cell)
 
 import type { UsageSet } from './autoSet'
+import type { FieldState } from './damage'
 import type { KoInfo } from './ko'
-import type { Move } from './types'
+import type { Move, StatTable, Terrain, Weather } from './types'
 
 // ── 기준 ─────────────
 export const TUNE_TOP_N = 100 // 사용률 상위 몇 마리와 견주나
@@ -106,3 +107,66 @@ export function countBuckets(
   for (const c of cells) out[koBucket(c)]++
   return out
 }
+
+// ── 계산 조건 ─────────────
+// 양쪽 공용(날씨·필드·공간) + 진영별 벽. 트릭룸은 데미지와 무관해서 없음
+export const TUNE_ROOMS = ['magicroom', 'wonderroom', 'gravity'] as const
+export const TUNE_SCREENS = ['reflect', 'lightscreen', 'auroraveil'] as const
+export type TuneRoom = (typeof TUNE_ROOMS)[number]
+export type TuneScreen = (typeof TUNE_SCREENS)[number]
+export interface TuneField {
+  weather: Weather
+  terrain: Terrain
+  rooms: Record<TuneRoom, boolean>
+  mine: Record<TuneScreen, boolean> // 내 진영 벽 (내가 맞을 때)
+  opp: Record<TuneScreen, boolean> // 상대 진영 벽 (내가 때릴 때)
+}
+const noScreens = (): Record<TuneScreen, boolean> => ({
+  reflect: false,
+  lightscreen: false,
+  auroraveil: false,
+})
+export const emptyTuneField = (): TuneField => ({
+  weather: '',
+  terrain: '',
+  rooms: { magicroom: false, wonderroom: false, gravity: false },
+  mine: noScreens(),
+  opp: noScreens(),
+})
+// 저장분 복원 (빠진 키는 기본값)
+export const restoreTuneField = (saved: Partial<TuneField> | undefined): TuneField => {
+  const e = emptyTuneField()
+  return {
+    ...e,
+    ...saved,
+    rooms: { ...e.rooms, ...saved?.rooms },
+    mine: { ...e.mine, ...saved?.mine },
+    opp: { ...e.opp, ...saved?.opp },
+  }
+}
+// 데미지 계산용 필드. defender = 맞는 쪽 진영 ('mine' = 내가 맞음)
+export const tuneFieldState = (
+  f: TuneField,
+  defender: 'mine' | 'opp',
+  doubles: boolean,
+): FieldState => ({
+  weather: f.weather,
+  terrain: f.terrain,
+  doubles,
+  gravity: f.rooms.gravity,
+  wonderRoom: f.rooms.wonderroom,
+  magicRoom: f.rooms.magicroom,
+  reflect: f[defender].reflect,
+  lightScreen: f[defender].lightscreen,
+  auroraVeil: f[defender].auroraveil,
+})
+
+// ── 조정 무의미 ─────────────
+// 배분·성격으로 가장 단단하게: HP 32 + 방어(또는 특방) 32 + 그 능력 ↑ 성격. 특성·도구는 그대로
+export const MAX_BULK: readonly { sp: Partial<StatTable>; nature: string }[] = [
+  { sp: { hp: 32, def: 32 }, nature: 'bold' },
+  { sp: { hp: 32, spd: 32 }, nature: 'calm' },
+]
+// 어떤 배분으로도 확정 1타를 못 피함: MAX_BULK 의 모든 배분에서 확정 1타 (하나라도 피하면 false, 칸이 없으면 false)
+export const unavoidableOhko = (maxed: readonly (KoCell | null | undefined)[]) =>
+  maxed.length > 0 && maxed.every((c) => koBucket(c) === 'sure1')

@@ -78,6 +78,74 @@
         </div>
         <TeamUsageSource />
 
+        <!-- 계산 조건: 날씨·필드·공간 (양쪽) + 진영별 벽 -->
+        <details class="panel panel-pad cond">
+          <summary>
+            <span class="section-label">{{ t('tune.cond.title') }}</span>
+            <span class="cond-now muted">{{ condText || t('tune.cond.none') }}</span>
+          </summary>
+          <div class="cond-row">
+            <span class="section-label">{{ t('weather.label') }}</span>
+            <div class="chip-row">
+              <button
+                v-for="w in WEATHERS"
+                :key="w"
+                type="button"
+                class="chip"
+                :class="{ active: field.weather === w }"
+                @click="field.weather = field.weather === w ? '' : w"
+              >
+                {{ t('weather.' + w) }}
+              </button>
+            </div>
+          </div>
+          <div class="cond-row">
+            <span class="section-label">{{ t('terrain.label') }}</span>
+            <div class="chip-row">
+              <button
+                v-for="tr in TERRAINS"
+                :key="tr"
+                type="button"
+                class="chip"
+                :class="{ active: field.terrain === tr }"
+                @click="field.terrain = field.terrain === tr ? '' : tr"
+              >
+                {{ t('terrain.' + tr) }}
+              </button>
+            </div>
+          </div>
+          <div class="cond-row">
+            <span class="section-label">{{ t('room.label') }}</span>
+            <div class="chip-row">
+              <button
+                v-for="rm in TUNE_ROOMS"
+                :key="rm"
+                type="button"
+                class="chip"
+                :class="{ active: field.rooms[rm] }"
+                @click="field.rooms[rm] = !field.rooms[rm]"
+              >
+                {{ t('room.' + rm) }}
+              </button>
+            </div>
+          </div>
+          <div v-for="sd in SIDES" :key="sd" class="cond-row">
+            <span class="section-label">{{ t('tune.cond.' + sd) }}</span>
+            <div class="chip-row">
+              <button
+                v-for="sc in TUNE_SCREENS"
+                :key="sc"
+                type="button"
+                class="chip"
+                :class="{ active: field[sd][sc] }"
+                @click="field[sd][sc] = !field[sd][sc]"
+              >
+                {{ t('side.' + sc) }}
+              </button>
+            </div>
+          </div>
+        </details>
+
         <UiPageLoading v-if="tune.opps.value === undefined" />
         <p v-else-if="!tune.opps.value" class="muted note">{{ t('tune.noStats') }}</p>
         <p v-else-if="!tune.me.value" class="muted note">{{ t('tune.empty') }}</p>
@@ -164,7 +232,6 @@
                     </td>
                   </template>
                   <td v-else class="def-cell">
-                    <span v-if="!row.row.defense.length" class="muted">{{ t('tune.noMain') }}</span>
                     <div
                       v-for="d in row.row.defense"
                       :key="d.move.id"
@@ -178,6 +245,9 @@
                       </span>
                       <UiDamageCell :cell="d.cell" brief />
                     </div>
+                    <span v-if="row.row.immune.length" class="muted immune-note">{{
+                      t('tune.immuneMoves', { moves: moveNames(row.row.immune) })
+                    }}</span>
                   </td>
                 </tr>
               </tbody>
@@ -185,6 +255,23 @@
             <div ref="sentinel" />
             <p v-if="!shown.length" class="muted note">{{ t('tune.noMatch') }}</p>
           </div>
+
+          <!-- 내구: 계산에서 뺀 상대 (조정 무의미 / 받을 주력기 없음) -->
+          <template v-if="tab === 'defense'">
+            <section v-for="g in excludedGroups" :key="g.key" class="panel panel-pad excluded">
+              <h3 class="section-label">
+                {{ t('tune.excluded.' + g.key, { n: g.rows.length }) }}
+              </h3>
+              <p class="muted ex-hint">{{ t('tune.excluded.' + g.key + 'Hint') }}</p>
+              <ul class="ex-list">
+                <li v-for="r in g.rows" :key="r.opp.id" class="ex-item">
+                  <UiPokeSprite :id="r.opp.r.species.id" :size="28" />
+                  <span class="opp-name">{{ gd.name('pokemon', r.opp.r.species.id) }}</span>
+                  <span class="muted">{{ excludedMoves(g.key, r) }}</span>
+                </li>
+              </ul>
+            </section>
+          </template>
         </template>
       </section>
     </div>
@@ -194,7 +281,11 @@
 <script setup lang="ts">
 import { useIncremental } from '~/composables/useIncremental'
 import { useTune, type TuneOpp, type TuneRow } from '~/composables/useTune'
+import type { Terrain, Weather } from '~/utils/types'
 import {
+  TUNE_ROOMS,
+  TUNE_SCREENS,
+  type MainMove,
   compareKo,
   countBuckets,
   koBucket,
@@ -216,6 +307,29 @@ const reg = useRegulation()
 const mine = useTeam('mine')
 const tune = useTune()
 const state = tune.state
+const field = computed(() => state.value.field)
+
+// ── 계산 조건 ─────────────
+const WEATHERS: Weather[] = ['sun', 'rain', 'sand', 'snow', 'harshsun', 'heavyrain', 'strongwinds']
+const TERRAINS: Terrain[] = ['electric', 'grassy', 'misty', 'psychic']
+const SIDES = ['mine', 'opp'] as const
+// 켜진 조건 한 줄 (접었을 때)
+const condText = computed(() => {
+  const f = field.value
+  const sideText = (sd: (typeof SIDES)[number]) => {
+    const on = TUNE_SCREENS.filter((sc) => f[sd][sc]).map((sc) => t('side.' + sc))
+    return on.length ? `${t('tune.cond.' + sd)}: ${on.join('·')}` : ''
+  }
+  return [
+    f.weather && t('weather.' + f.weather),
+    f.terrain && t('terrain.' + f.terrain),
+    ...TUNE_ROOMS.filter((rm) => f.rooms[rm]).map((rm) => t('room.' + rm)),
+    sideText('mine'),
+    sideText('opp'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
 
 // 파티의 포켓몬 (불러오기 칩)
 const party = computed(() =>
@@ -234,9 +348,32 @@ const query = ref('')
 const bucket = ref<KoBucket | null>(null)
 watch(tab, () => (bucket.value = null))
 
+// 내구에서 계산에서 빼는 상대: 어떤 배분으로도 확정 1타인 주력기가 있음(조정 무의미) /
+// 받을 주력기가 없음(주력기 없음·전부 나에게 무효)
+const isMeaningless = (row: TuneRow) => row.defense.some((d) => d.unavoidable)
+const isNoThreat = (row: TuneRow) => !row.defense.length
+const excludedGroups = computed(() =>
+  [
+    { key: 'meaningless', rows: tune.rows.value.filter(isMeaningless) },
+    { key: 'noThreat', rows: tune.rows.value.filter(isNoThreat) },
+  ].filter((g) => g.rows.length),
+)
+const counted = computed(() =>
+  tab.value === 'attack'
+    ? tune.rows.value
+    : tune.rows.value.filter((r) => !isMeaningless(r) && !isNoThreat(r)),
+)
+const moveNames = (ms: readonly MainMove[]) => ms.map((m) => gd.name('moves', m.id)).join(', ')
+const excludedMoves = (key: string, r: TuneRow) =>
+  key === 'meaningless'
+    ? moveNames(r.defense.filter((d) => d.unavoidable).map((d) => d.move))
+    : r.immune.length
+      ? t('tune.immuneMoves', { moves: moveNames(r.immune) })
+      : t('tune.noMain')
+
 // 상대마다 가장 강한 칸 (공격 = 내 기술 중 가장 잘 잡는 것, 내구 = 상대 주력기 중 가장 아픈 것)
 const withBest = computed(() =>
-  tune.rows.value.map((row: TuneRow) => ({
+  counted.value.map((row: TuneRow) => ({
     row,
     best: strongest<Cell>(tab.value === 'attack' ? row.attack : row.defense.map((d) => d.cell)),
   })),
@@ -321,6 +458,55 @@ const setText = (o: TuneOpp) =>
 }
 .note {
   margin: 12px 0;
+}
+.cond summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.cond-now {
+  font-size: 12px;
+}
+.cond-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+}
+.cond-row > .section-label {
+  min-width: 5em;
+}
+.immune-note {
+  align-self: center;
+  font-size: 11px;
+}
+.excluded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.excluded h3 {
+  margin: 0;
+}
+.ex-hint {
+  margin: 0;
+  font-size: 11px;
+}
+.ex-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+}
+.ex-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .table-wrap {
   overflow-x: auto;
