@@ -1227,6 +1227,7 @@
       "priority": "Priority",
       "target": "Target changed",
       "effects": "Effect / property changed",
+      "chance": "{text} chance",
       "types": "Type",
       "abilities": "Ability",
       "weight": "Weight"

@@ -106,12 +106,12 @@
                 gd.name('moves', c.id)
               }}</NuxtLink>
               <div class="changes">
-                <span v-for="f in c.changes" :key="f.key" class="change">
+                <span v-for="(f, i) in c.changes" :key="i" class="change">
                   <template v-if="f.key === 'effects' || f.key === 'target'">{{
                     t('patch.field.' + f.key)
                   }}</template>
                   <template v-else>
-                    {{ t('patch.field.' + f.key) }}
+                    {{ moveLabel(f) }}
                     <span class="num">{{ moveValue(f.key, f.from) }}</span>
                     →
                     <b class="num">{{ moveValue(f.key, f.to) }}</b>
@@ -244,7 +244,7 @@ const itemLink = (id: string) => ({ path: '/dex', query: { tab: 'items', item: i
 const byNum = <T extends { id: string }>(list: T[]) =>
   [...list].sort((a, b) => (gd.pokemon(a.id)?.num ?? 0) - (gd.pokemon(b.id)?.num ?? 0))
 
-const { moveValue, pokemonLabel, pokemonValue } = history
+const { moveValue, moveLabel, pokemonLabel, pokemonValue } = history
 </script>
 
 <style scoped>

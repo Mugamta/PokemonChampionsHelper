@@ -36,12 +36,12 @@
         <div v-if="kind === 'moves' && h.changes.length" class="line">
           <span class="lbl">{{ t('patch.moveChanges') }}</span>
           <div class="vals">
-            <span v-for="f in h.changes" :key="f.key" class="change">
+            <span v-for="(f, i) in h.changes" :key="i" class="change">
               <template v-if="f.key === 'effects' || f.key === 'target'">{{
                 t('patch.field.' + f.key)
               }}</template>
               <template v-else>
-                {{ t('patch.field.' + f.key) }}
+                {{ p.moveLabel(f) }}
                 <span class="num">{{ p.moveValue(f.key, f.from) }}</span>
                 →
                 <b class="num">{{ p.moveValue(f.key, f.to) }}</b>
@@ -76,12 +76,12 @@
               gd.name('moves', c.id)
             }}</NuxtLink>
             <div class="vals">
-              <span v-for="f in c.changes" :key="f.key" class="change">
+              <span v-for="(f, i) in c.changes" :key="i" class="change">
                 <template v-if="f.key === 'effects' || f.key === 'target'">{{
                   t('patch.field.' + f.key)
                 }}</template>
                 <template v-else>
-                  {{ t('patch.field.' + f.key) }}
+                  {{ p.moveLabel(f) }}
                   <span class="num">{{ p.moveValue(f.key, f.from) }}</span>
                   →
                   <b class="num">{{ p.moveValue(f.key, f.to) }}</b>

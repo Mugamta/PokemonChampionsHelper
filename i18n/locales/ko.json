@@ -1227,6 +1227,7 @@
       "priority": "우선도",
       "target": "대상 변경",
       "effects": "부가효과·성질 변경",
+      "chance": "{text} 확률",
       "types": "타입",
       "abilities": "특성",
       "weight": "무게"

@@ -3,7 +3,7 @@
 // patch(기본과 다른 부분)만 갖고 있어서, 고른 레귤레이션의 patch 를 덮어쓴 데이터를 만들어 앱 전체가 그것을 쓴다.
 // 패치 내역 화면은 이웃한 두 레귤레이션의 데이터를 비교해서 만든다 (diffRegulations).
 
-import type { GameData, Item, Move, Pokemon, Regulation } from './types'
+import type { GameData, Item, Move, MoveEffect, Pokemon, Regulation } from './types'
 
 // ── 데이터 덮어쓰기 ─────────────
 // 같은 기본 데이터·레귤레이션이면 같은 객체를 돌려준다 (화면마다 다시 만들지 않게)
@@ -57,9 +57,10 @@ export function learnableMoves(d: GameData, reg: Regulation): Set<string> {
 
 // ── 패치 내역 (두 레귤레이션 비교) ─────────────
 export interface FieldChange {
-  key: string // 기술: power accuracy pp type category priority target effects / 포켓몬: types abilities hp..spe weight
+  key: string // 기술: power accuracy pp type category priority target chance effects / 포켓몬: types abilities hp..spe weight
   from: unknown
   to: unknown
+  effect?: MoveEffect // key 'chance' 일 때 확률이 바뀐 부가효과 (새 레귤레이션 쪽)
 }
 export interface RegulationDiff {
   pokemonAdded: string[]
@@ -85,9 +86,31 @@ function moveFieldChanges(a: Move, b: Move): FieldChange[] {
     from: a[k],
     to: b[k],
   }))
-  // 부가효과·분류(접촉 등)는 수치로 보여 주기 어려워서 바뀌었다는 것만
-  if (!same(a.effects, b.effects) || !same(a.flags, b.flags))
+  if (!same(a.effects, b.effects)) {
+    const chances = chanceChanges(a.effects, b.effects)
+    // 효과 구성이 바뀐 것은 수치로 보여 주기 어려워서 바뀌었다는 것만
+    if (chances) out.push(...chances)
+    else out.push({ key: 'effects', from: null, to: null })
+  }
+  // 분류(접촉 등) 변경도 바뀌었다는 것만
+  if (!same(a.flags, b.flags) && !out.some((c) => c.key === 'effects'))
     out.push({ key: 'effects', from: null, to: null })
+  return out
+}
+
+// 부가효과가 확률만 바뀌었으면 효과마다 확률 변경 (확률 없음 = 100%). 구성이 바뀌었으면 null
+const withoutChance = (e: MoveEffect) => ({ ...e, chance: undefined })
+function chanceChanges(a: MoveEffect[], b: MoveEffect[]): FieldChange[] | null {
+  if (a.length !== b.length) return null
+  const out: FieldChange[] = []
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!
+    const y = b[i]!
+    if (!same(withoutChance(x), withoutChance(y))) return null
+    const from = 'chance' in x ? (x.chance ?? 100) : 100
+    const to = 'chance' in y ? (y.chance ?? 100) : 100
+    if (from !== to) out.push({ key: 'chance', from, to, effect: y })
+  }
   return out
 }
 

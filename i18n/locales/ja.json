@@ -1227,6 +1227,7 @@
       "priority": "優先度",
       "target": "対象の変更",
       "effects": "追加効果・性質の変更",
+      "chance": "{text} 確率",
       "types": "タイプ",
       "abilities": "特性",
       "weight": "重さ"

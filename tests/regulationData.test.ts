@@ -123,6 +123,10 @@ describe('diffRegulations', () => {
       'screech',
       'steelwing',
     ])
+    // 스톤샤워: 명중 + 풀죽음 확률만 바뀜 → '부가효과 변경' 대신 확률 변경으로
+    const rockslide = d.moveChanges.find((c) => c.id === 'rockslide')!.changes
+    expect(rockslide.map((c) => c.key)).toEqual(['accuracy', 'chance'])
+    expect(rockslide[1]).toMatchObject({ from: 30, to: 20, effect: { status: 'flinch' } })
     expect(d.learnsetChanges.find((c) => c.id === 'emboar')!.added).toEqual(['slackoff'])
     expect(base.pokemon.greninja!.abilities).not.toContain('battlebond')
   })
