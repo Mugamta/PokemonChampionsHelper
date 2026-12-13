@@ -1178,7 +1178,11 @@
       "title": "Conditions",
       "none": "None",
       "mine": "My side",
-      "opp": "Their side"
+      "opp": "Their side",
+      "screens": "Screens",
+      "rank": "Stat stages",
+      "status": "Status",
+      "oppStatusHint": "Applied to every opponent, except those that can't get it because of their type or ability (e.g. Fire types and burn)."
     },
     "immuneMoves": "No effect: {moves}",
     "excluded": {
@@ -1186,6 +1190,15 @@
       "meaninglessHint": "Excluded from the counts: a main move still guarantees an OHKO even with 32 SP in HP and Defense (or Sp. Def) and a nature boosting it (current ability and item kept).",
       "noThreat": "No main moves to take: {n}",
       "noThreatHint": "Excluded from the counts: no main moves, or all of them have no effect on you."
+    },
+    "edit": {
+      "button": "Edit",
+      "edited": "Edited",
+      "title": "Edit {name}",
+      "hint": "Set this opponent's set yourself. The Bulk tab uses the attacking moves here (starting with its main moves).",
+      "own": "Separate stat stages and status for this opponent",
+      "reset": "Back to usage set",
+      "done": "Done"
     }
   },
   "patch": {

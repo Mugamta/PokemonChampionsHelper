@@ -129,20 +129,28 @@
               </button>
             </div>
           </div>
-          <div v-for="sd in SIDES" :key="sd" class="cond-row">
-            <span class="section-label">{{ t('tune.cond.' + sd) }}</span>
-            <div class="chip-row">
-              <button
-                v-for="sc in TUNE_SCREENS"
-                :key="sc"
-                type="button"
-                class="chip"
-                :class="{ active: field[sd][sc] }"
-                @click="field[sd][sc] = !field[sd][sc]"
-              >
-                {{ t('side.' + sc) }}
-              </button>
+          <!-- 진영별: 벽 · 랭크 · 상태이상 (상대 쪽은 상대 전원에게) -->
+          <div v-for="sd in SIDES" :key="sd" class="side-block">
+            <h4 class="side-title">{{ t('tune.cond.' + sd) }}</h4>
+            <div class="cond-row">
+              <span class="section-label">{{ t('tune.cond.screens') }}</span>
+              <div class="chip-row">
+                <button
+                  v-for="sc in TUNE_SCREENS"
+                  :key="sc"
+                  type="button"
+                  class="chip"
+                  :class="{ active: field[sd][sc] }"
+                  @click="field[sd][sc] = !field[sd][sc]"
+                >
+                  {{ t('side.' + sc) }}
+                </button>
+              </div>
             </div>
+            <TuneRankStatus v-model:ranks="field.ranks[sd]" v-model:status="field.status[sd]" />
+            <p v-if="sd === 'opp' && field.status.opp" class="muted cond-hint">
+              {{ t('tune.cond.oppStatusHint') }}
+            </p>
           </div>
         </details>
 
@@ -208,9 +216,12 @@
                     <div class="opp-head">
                       <UiPokeSprite :id="row.row.opp.r.species.id" :size="32" />
                       <div class="opp-text">
-                        <span class="opp-name">{{
-                          gd.name('pokemon', row.row.opp.r.species.id)
-                        }}</span>
+                        <span class="opp-name"
+                          >{{ gd.name('pokemon', row.row.opp.r.species.id) }}
+                          <span v-if="row.row.opp.edited" class="edited">{{
+                            t('tune.edit.edited')
+                          }}</span></span
+                        >
                         <span class="opp-set muted">
                           <UiItemIcon
                             v-if="row.row.opp.slot.item"
@@ -220,6 +231,14 @@
                           {{ setText(row.row.opp) }}
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        class="btn btn-sm edit-btn"
+                        :title="t('tune.edit.button')"
+                        @click="openEdit(row.row.opp)"
+                      >
+                        {{ t('tune.edit.button') }}
+                      </button>
                     </div>
                   </td>
                   <template v-if="tab === 'attack'">
@@ -275,6 +294,7 @@
         </template>
       </section>
     </div>
+    <TuneOppEditor :id="editId" v-model:open="editOpen" />
   </div>
 </template>
 
@@ -283,6 +303,7 @@ import { useIncremental } from '~/composables/useIncremental'
 import { useTune, type TuneOpp, type TuneRow } from '~/composables/useTune'
 import type { Terrain, Weather } from '~/utils/types'
 import {
+  rankText,
   TUNE_ROOMS,
   TUNE_SCREENS,
   type MainMove,
@@ -317,7 +338,11 @@ const SIDES = ['mine', 'opp'] as const
 const condText = computed(() => {
   const f = field.value
   const sideText = (sd: (typeof SIDES)[number]) => {
-    const on = TUNE_SCREENS.filter((sc) => f[sd][sc]).map((sc) => t('side.' + sc))
+    const on = [
+      ...TUNE_SCREENS.filter((sc) => f[sd][sc]).map((sc) => t('side.' + sc)),
+      rankText(f.ranks[sd], (k) => t('stat.' + k)),
+      f.status[sd] && t('status.' + f.status[sd]),
+    ].filter(Boolean)
     return on.length ? `${t('tune.cond.' + sd)}: ${on.join('·')}` : ''
   }
   return [
@@ -395,6 +420,15 @@ const { visible, sentinel } = useIncremental(shown, 40)
 const bucketLabel = (b: KoBucket) =>
   b === 'none' ? t('tune.none.' + tab.value) : t('tune.bucket.' + b)
 
+// ── 상대 조정 (다이얼로그) ─────────────
+const editOpen = ref(false)
+const editId = ref<string | null>(null)
+const openEdit = (opp: TuneOpp) => {
+  tune.editOpp(opp)
+  editId.value = opp.id
+  editOpen.value = true
+}
+
 // 상대 배치 한 줄: 특성 · 성격 · 능력 포인트
 const setText = (o: TuneOpp) =>
   [
@@ -407,7 +441,8 @@ const setText = (o: TuneOpp) =>
 <style scoped>
 .tune-layout {
   display: grid;
-  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  /* 왼쪽(내 포켓몬 입력)은 1, 오른쪽(표)은 2 — 넓은 화면에서 왼쪽이 고정 폭으로 남지 않게 */
+  grid-template-columns: minmax(360px, 1fr) minmax(0, 2fr);
   gap: 12px;
   align-items: start;
 }
@@ -478,6 +513,20 @@ const setText = (o: TuneOpp) =>
 .cond-row > .section-label {
   min-width: 5em;
 }
+.side-block {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.side-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cond-hint {
+  margin: 4px 0 0;
+  font-size: 11px;
+}
 .immune-note {
   align-self: center;
   font-size: 11px;
@@ -541,7 +590,20 @@ const setText = (o: TuneOpp) =>
   gap: 4px;
 }
 .opp {
-  min-width: 180px;
+  /* 내용만큼만 (남는 폭은 기술 칸으로) */
+  width: 1%;
+  white-space: nowrap;
+}
+.edited {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.edit-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 .opp-head {
   display: flex;

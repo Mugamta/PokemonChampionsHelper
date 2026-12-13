@@ -1,9 +1,11 @@
 // composables/useTune.ts
 // 세부조정 화면(/tune): 내 포켓몬 하나 ↔ 사용률 상위 TUNE_TOP_N 마리(가장 많이 쓴 배치 = 통계 자동 배치).
 // 공격 = 내 기술 → 상대, 내구 = 상대 주력기(채용률 MAIN_MOVE_SHARE 이상 공격기) → 나. 레벨 50.
-// 계산 조건(날씨·필드·공간·양쪽 벽)은 state.field. 내구에서 나에게 무효인 주력기는 빼고(immune),
+// 계산 조건(날씨·필드·공간·양쪽 벽·랭크·상태이상)은 state.field. 내구에서 나에게 무효인 주력기는 빼고(immune),
 // 남은 주력기 중 어떤 배분·성격(MAX_BULK)으로도 확정 1타인 것은 unavoidable (화면에서 "조정 무의미" 로 따로).
-// 내 포켓몬은 localStorage 'pch-tune-v1' 에 자동 저장 (파티에서 불러오거나 파티 슬롯에 반영). 분류·집계는 utils/tune.ts
+// 상대는 하나씩 직접 조정할 수 있다 (overrides: 통계 항목 id → 슬롯·메가·랭크·상태이상, null 이면 공통 조건).
+// 조정한 상대의 내구 계산은 그 슬롯의 공격기로 (처음엔 주력기를 넣어 둠).
+// 내 포켓몬·조건·조정한 상대는 localStorage 'pch-tune-v1' 에 자동 저장 (파티에서 불러오거나 파티 슬롯에 반영). 분류·집계는 utils/tune.ts
 
 import { useAutoSet } from '~/composables/useAutoSet'
 import { useUsageKind } from '~/composables/useUsageKind'
@@ -12,17 +14,21 @@ import { topUsage, type UsageSet } from '~/utils/autoSet'
 import { isSpreadMove } from '~/utils/damage'
 import { slotSpecies } from '~/utils/teamSuggest'
 import {
+  editMoves,
   mainMoves,
+  slotMoves,
   MAX_BULK,
   restoreTuneField,
   TUNE_TOP_N,
   tuneFieldState,
+  tuneStatus,
   unavoidableOhko,
   emptyTuneField,
   type MainMove,
+  type TuneBoost,
   type TuneField,
 } from '~/utils/tune'
-import { emptySlot, type TeamSlot } from '~/utils/types'
+import { emptySlot, type Status, type TeamSlot } from '~/utils/types'
 
 const STORAGE_KEY = 'pch-tune-v1'
 
@@ -32,6 +38,13 @@ export interface TuneState {
   altOn: boolean | null
   from: number | null // 불러온 파티 슬롯 (반영 버튼용)
   field: TuneField
+  overrides: Record<string, TuneOverride> // 직접 조정한 상대 (통계 항목 id)
+}
+export interface TuneOverride {
+  slot: TeamSlot
+  megaOn: boolean
+  ranks: Record<TuneBoost, number> | null // null = 공통 조건 (상대 쪽 랭크)
+  status: Status | null // null = 공통 조건
 }
 const emptyTune = (): TuneState => ({
   slot: emptySlot(),
@@ -39,6 +52,7 @@ const emptyTune = (): TuneState => ({
   altOn: null,
   from: null,
   field: emptyTuneField(),
+  overrides: {},
 })
 
 // 견줄 상대 하나 (통계 배치)
@@ -46,9 +60,11 @@ export interface TuneOpp {
   id: string // 통계 항목 id (폼)
   rank: number // 사용률 순위 (이 목록에서의 순서, 1부터)
   usage: UsageSet
-  slot: TeamSlot
+  slot: TeamSlot // 계산에 쓰는 슬롯 (조정했으면 조정한 것)
+  statSlot: TeamSlot // 통계 배치
   r: ResolvedSlot // 계산 폼 (메가스톤이면 메가)
-  main: MainMove[] // 주력기
+  main: MainMove[] // 내구 계산 기술: 주력기 (조정했으면 그 슬롯의 공격기)
+  edited: TuneOverride | null
 }
 export interface TuneDefense {
   move: MainMove
@@ -83,6 +99,7 @@ export function useTune() {
           ...saved,
           slot: { ...e.slot, ...saved.slot, sp: { ...e.slot.sp, ...saved.slot?.sp } },
           field: restoreTuneField(saved.field),
+          overrides: saved.overrides ?? {},
         }
       }
     } catch {
@@ -146,7 +163,7 @@ export function useTune() {
       if (!reg.isAllowed(species)) continue
       const set = auto.build(species, [], true, u.id)
       if (!set) continue
-      const slot: TeamSlot = {
+      const statSlot: TeamSlot = {
         ...emptySlot(),
         species,
         ability: set.ability,
@@ -155,7 +172,9 @@ export function useTune() {
         sp: { ...set.sp },
         moves: [...set.moves],
       }
-      const r = calc.resolve(slot, true)
+      const ov = state.value.overrides[u.id] ?? null
+      const slot = ov?.slot ?? statSlot
+      const r = calc.resolve(slot, ov?.megaOn ?? true)
       // 계산 폼이 이미 있으면 건너뜀 (유대개굴닌자 통계의 도구 1위가 개굴닌자나이트라 메가개굴닌자로 겹치는 경우 등)
       if (!r || out.some((o) => o.r.species.id === r.species.id)) continue
       out.push({
@@ -163,8 +182,12 @@ export function useTune() {
         rank: out.length + 1,
         usage: u,
         slot,
+        statSlot,
         r,
-        main: mainMoves(t.pokemon[u.id], data.moves),
+        main: ov
+          ? slotMoves(ov.slot.moves, t.pokemon[u.id], data.moves)
+          : mainMoves(t.pokemon[u.id], data.moves),
+        edited: ov,
       })
     }
     return out
@@ -182,15 +205,21 @@ export function useTune() {
     const f = state.value.field
     const atkField = tuneFieldState(f, 'opp', doubles)
     const defField = tuneFieldState(f, 'mine', doubles)
-    const myAtk = calc.combatant(calc.attackForm(r))
-    const myDef = calc.combatant(r)
+    // 랭크·상태이상 (상태이상은 걸릴 수 있는 포켓몬만)
+    // 조정한 상대는 따로 정한 랭크·상태이상이 있으면 그것
+    const mon = (x: ResolvedSlot, side: 'mine' | 'opp', ov?: TuneOverride | null) => ({
+      boosts: ov?.ranks ?? f.ranks[side],
+      status: tuneStatus(ov?.status ?? f.status[side], x.species.types, x.ability),
+    })
+    const myAtk = calc.combatant(calc.attackForm(r), mon(r, 'mine'))
+    const myDef = calc.combatant(r, mon(r, 'mine'))
     // 가장 단단한 배분들 (조정 무의미 판정용, 지금 폼·특성·도구 그대로)
     const maxed = MAX_BULK.map((b) =>
-      calc.combatant(r, { stats: calc.statsWith(r, b.sp, b.nature) }),
+      calc.combatant(r, { ...mon(r, 'mine'), stats: calc.statsWith(r, b.sp, b.nature) }),
     )
     return list.map((opp) => {
-      const oppDef = calc.combatant(opp.r)
-      const oppAtk = calc.combatant(calc.attackForm(opp.r))
+      const oppDef = calc.combatant(opp.r, mon(opp.r, 'opp', opp.edited))
+      const oppAtk = calc.combatant(calc.attackForm(opp.r), mon(opp.r, 'opp', opp.edited))
       const defense: TuneDefense[] = []
       const immune: MainMove[] = []
       for (const move of opp.main) {
@@ -217,5 +246,21 @@ export function useTune() {
     })
   })
 
-  return { state, me, myMoves, opps, rows, load, saveBack, kind }
+  // 상대 조정 시작 (이미 조정 중이면 그대로) / 통계 배치로 되돌리기
+  const editOpp = (opp: TuneOpp) => {
+    if (state.value.overrides[opp.id]) return
+    state.value.overrides[opp.id] = {
+      slot: { ...JSON.parse(JSON.stringify(opp.statSlot)), moves: editMoves(opp.main) },
+      megaOn: true,
+      ranks: null,
+      status: null,
+    }
+  }
+  const resetOpp = (id: string) => {
+    state.value.overrides = Object.fromEntries(
+      Object.entries(state.value.overrides).filter(([k]) => k !== id),
+    )
+  }
+
+  return { state, me, myMoves, opps, rows, load, saveBack, kind, editOpp, resetOpp }
 }

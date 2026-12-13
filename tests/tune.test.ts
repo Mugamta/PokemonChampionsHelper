@@ -9,6 +9,9 @@ import {
   restoreTuneField,
   tuneFieldState,
   unavoidableOhko,
+  editMoves,
+  slotMoves,
+  tuneStatus,
   koBucket,
   koClass,
   mainMoves,
@@ -161,5 +164,36 @@ describe('unavoidableOhko', () => {
     expect(unavoidableOhko([single(1, true), single(1, false, 90)])).toBe(false)
     expect(unavoidableOhko([single(1, true), null])).toBe(false)
     expect(unavoidableOhko([])).toBe(false)
+  })
+})
+
+describe('랭크·상태이상 조건', () => {
+  it('타입·특성으로 걸릴 수 없는 상태이상은 빼고', () => {
+    expect(tuneStatus('brn', ['fire'], 'blaze')).toBe('')
+    expect(tuneStatus('brn', ['water'], 'waterveil')).toBe('')
+    expect(tuneStatus('brn', ['dragon', 'ground'], 'roughskin')).toBe('brn')
+    expect(tuneStatus('tox', ['steel'], '')).toBe('')
+    expect(tuneStatus('', ['normal'], '')).toBe('')
+  })
+
+  it('저장분에 랭크·상태이상이 없으면 기본값', () => {
+    const f = restoreTuneField({ ranks: { opp: { atk: -1 } } as never })
+    expect(f.ranks.opp).toEqual({ atk: -1, def: 0, spa: 0, spd: 0 })
+    expect(f.ranks.mine).toEqual({ atk: 0, def: 0, spa: 0, spd: 0 })
+    expect(f.status).toEqual({ mine: '', opp: '' })
+  })
+})
+
+describe('상대 조정', () => {
+  it('조정을 시작하면 기술 칸 = 주력기 (최대 4개)', () => {
+    expect(editMoves([{ id: 'earthquake', share: 0.7 }])).toEqual(['earthquake', '', '', ''])
+  })
+
+  it('조정한 상대의 기술 = 슬롯의 공격기, 채용률은 통계에서', () => {
+    const u = set({ moveUsage: { earthquake: 0.73 } })
+    expect(slotMoves(['earthquake', 'swordsdance', 'stoneedge', 'earthquake'], u, moves)).toEqual([
+      { id: 'earthquake', share: 0.73 },
+      { id: 'stoneedge', share: 0 },
+    ])
   })
 })

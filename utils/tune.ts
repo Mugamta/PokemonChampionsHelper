@@ -3,9 +3,10 @@
 // 여기서는 상대의 주력기 고르기, 데미지 칸의 KO 판정 분류·비교·집계만 (데미지 계산은 useTeamCalc().cell)
 
 import type { UsageSet } from './autoSet'
+import { STATUS_ABILITY_IMMUNE, STATUS_TYPE_IMMUNE } from './battleState'
 import type { FieldState } from './damage'
 import type { KoInfo } from './ko'
-import type { Move, StatTable, Terrain, Weather } from './types'
+import type { Move, StatTable, Status, Terrain, Weather } from './types'
 
 // ── 기준 ─────────────
 export const TUNE_TOP_N = 100 // 사용률 상위 몇 마리와 견주나
@@ -31,6 +32,22 @@ export function mainMoves(
     .filter(([id, v]) => v >= threshold && moves[id] && moves[id].category !== 'status')
     .sort((a, b) => b[1] - a[1])
     .map(([id, share]) => ({ id, share }))
+}
+
+// 직접 조정한 상대의 기술: 슬롯의 공격기 (채용률은 통계에 있으면 그 값, 없으면 0), 겹치면 하나
+export function slotMoves(
+  ids: readonly string[],
+  u: UsageSet | undefined,
+  moves: Record<string, Move>,
+): MainMove[] {
+  return [...new Set(ids)]
+    .filter((id) => id && moves[id] && moves[id].category !== 'status')
+    .map((id) => ({ id, share: u?.moveUsage?.[id] ?? 0 }))
+}
+// 조정을 시작할 때 슬롯에 넣을 기술 4칸: 주력기 (그대로 두면 결과가 바뀌지 않음)
+export const editMoves = (main: readonly MainMove[]): [string, string, string, string] => {
+  const ids = main.slice(0, 4).map((m) => m.id)
+  return [ids[0] ?? '', ids[1] ?? '', ids[2] ?? '', ids[3] ?? '']
 }
 
 // ── KO 판정 ─────────────
@@ -109,7 +126,11 @@ export function countBuckets(
 }
 
 // ── 계산 조건 ─────────────
-// 양쪽 공용(날씨·필드·공간) + 진영별 벽. 트릭룸은 데미지와 무관해서 없음
+// 양쪽 공용(날씨·필드·공간) + 진영별 벽·랭크·상태이상. 트릭룸·스피드 랭크는 데미지와 무관해서 없음.
+// 상대 쪽 랭크·상태이상은 상대 전원에게 같이 적용 (상태이상은 걸릴 수 없는 포켓몬이면 무시 — tuneStatus)
+export const TUNE_BOOSTS = ['atk', 'def', 'spa', 'spd'] as const
+export type TuneBoost = (typeof TUNE_BOOSTS)[number]
+export const TUNE_STATUSES = ['brn', 'par', 'psn', 'tox', 'slp', 'frz'] as const
 export const TUNE_ROOMS = ['magicroom', 'wonderroom', 'gravity'] as const
 export const TUNE_SCREENS = ['reflect', 'lightscreen', 'auroraveil'] as const
 export type TuneRoom = (typeof TUNE_ROOMS)[number]
@@ -120,7 +141,10 @@ export interface TuneField {
   rooms: Record<TuneRoom, boolean>
   mine: Record<TuneScreen, boolean> // 내 진영 벽 (내가 맞을 때)
   opp: Record<TuneScreen, boolean> // 상대 진영 벽 (내가 때릴 때)
+  ranks: Record<'mine' | 'opp', Record<TuneBoost, number>> // 랭크 (-6~+6)
+  status: Record<'mine' | 'opp', Status>
 }
+const noRanks = (): Record<TuneBoost, number> => ({ atk: 0, def: 0, spa: 0, spd: 0 })
 const noScreens = (): Record<TuneScreen, boolean> => ({
   reflect: false,
   lightscreen: false,
@@ -132,6 +156,8 @@ export const emptyTuneField = (): TuneField => ({
   rooms: { magicroom: false, wonderroom: false, gravity: false },
   mine: noScreens(),
   opp: noScreens(),
+  ranks: { mine: noRanks(), opp: noRanks() },
+  status: { mine: '', opp: '' },
 })
 // 저장분 복원 (빠진 키는 기본값)
 export const restoreTuneField = (saved: Partial<TuneField> | undefined): TuneField => {
@@ -142,6 +168,11 @@ export const restoreTuneField = (saved: Partial<TuneField> | undefined): TuneFie
     rooms: { ...e.rooms, ...saved?.rooms },
     mine: { ...e.mine, ...saved?.mine },
     opp: { ...e.opp, ...saved?.opp },
+    ranks: {
+      mine: { ...e.ranks.mine, ...saved?.ranks?.mine },
+      opp: { ...e.ranks.opp, ...saved?.ranks?.opp },
+    },
+    status: { ...e.status, ...saved?.status },
   }
 }
 // 데미지 계산용 필드. defender = 맞는 쪽 진영 ('mine' = 내가 맞음)
@@ -160,6 +191,20 @@ export const tuneFieldState = (
   lightScreen: f[defender].lightscreen,
   auroraVeil: f[defender].auroraveil,
 })
+
+// 이 포켓몬에게 실제로 걸리는 상태이상: 타입·특성으로 걸릴 수 없으면 '' (불꽃 → 화상 등)
+export function tuneStatus(st: Status, types: readonly string[], ability: string): Status {
+  if (!st) return ''
+  if (STATUS_TYPE_IMMUNE[st]?.some((t) => types.includes(t))) return ''
+  if ([...(STATUS_ABILITY_IMMUNE[st] ?? []), 'comatose', 'purifyingsalt'].includes(ability))
+    return ''
+  return st
+}
+// 랭크가 하나라도 있는가 (조건 한 줄 표시용)
+export const rankText = (r: Record<TuneBoost, number>, label: (k: TuneBoost) => string) =>
+  TUNE_BOOSTS.filter((k) => r[k])
+    .map((k) => `${label(k)}${r[k] > 0 ? '+' : ''}${r[k]}`)
+    .join(' ')
 
 // ── 조정 무의미 ─────────────
 // 배분·성격으로 가장 단단하게: HP 32 + 방어(또는 특방) 32 + 그 능력 ↑ 성격. 특성·도구는 그대로
