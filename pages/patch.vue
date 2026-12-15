@@ -216,7 +216,7 @@ const moveOrder = (data: GameData) => {
   }
 }
 
-// 습득 기술 변경을 기술별로 묶기 (추가 먼저, 많이 배우는 기술 먼저, 같으면 게임 기술 순서)
+// 습득 기술 변경을 기술별로 묶기 (추가 먼저, 그 안에서 게임 기술 순서)
 const groupLearn = (d: RegulationDiff, order: (a: string, b: string) => number): LearnRow[] => {
   const rows = new Map<string, LearnRow>()
   for (const c of d.learnsetChanges)
@@ -230,8 +230,7 @@ const groupLearn = (d: RegulationDiff, order: (a: string, b: string) => number):
         rows.get(key)!.mons.push(c.id)
       }
   return [...rows.values()].sort(
-    (a, b) =>
-      Number(b.added) - Number(a.added) || b.mons.length - a.mons.length || order(a.move, b.move),
+    (a, b) => Number(b.added) - Number(a.added) || order(a.move, b.move),
   )
 }
 
