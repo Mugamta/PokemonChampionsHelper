@@ -99,9 +99,9 @@
             </div>
           </div>
 
-          <div v-if="e.diff.moveChanges.length" class="group">
+          <div v-if="e.moveChanges.length" class="group">
             <h3 class="section-label">{{ t('patch.moveChanges') }}</h3>
-            <div v-for="c in e.diff.moveChanges" :key="c.id" class="row">
+            <div v-for="c in e.moveChanges" :key="c.id" class="row">
               <NuxtLink class="move-name link" :to="moveLink(c.id)">{{
                 gd.name('moves', c.id)
               }}</NuxtLink>
@@ -127,7 +127,7 @@
               <span class="mark good-text">+{{ e.diff.movesAdded.length }}</span>
               <div class="mons">
                 <NuxtLink
-                  v-for="id in e.diff.movesAdded"
+                  v-for="id in e.movesAdded"
                   :key="id"
                   class="mon link"
                   :to="moveLink(id)"
@@ -139,7 +139,7 @@
               <span class="mark bad-text">−{{ e.diff.movesRemoved.length }}</span>
               <div class="mons">
                 <NuxtLink
-                  v-for="id in e.diff.movesRemoved"
+                  v-for="id in e.movesRemoved"
                   :key="id"
                   class="mon link"
                   :to="moveLink(id)"
@@ -189,9 +189,11 @@
 
 <script setup lang="ts">
 import { usePatchHistory } from '~/composables/usePatchHistory'
+import { compareGameMoveOrder } from '~/utils/dex'
 import { availableMegas, isEmptyDiff, type RegulationDiff } from '~/utils/regulationData'
+import type { GameData } from '~/utils/types'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const gd = useGameData()
 const reg = useRegulation()
 
@@ -200,8 +202,22 @@ interface LearnRow {
   added: boolean
   mons: string[]
 }
-// 습득 기술 변경을 기술별로 묶기 (추가 먼저, 많이 배우는 기술 먼저)
-const groupLearn = (d: RegulationDiff): LearnRow[] => {
+// 기술 목록은 게임 기술 순서 (같으면 이름순). 빠진 기술은 그 레귤레이션 데이터에 없을 수 있어
+// 지금 고른 레귤레이션 데이터로도 찾고, 끝내 없으면 맨 뒤
+const moveOrder = (data: GameData) => {
+  const of = (id: string) => data.moves[id] ?? gd.move(id)
+  return (a: string, b: string) => {
+    const x = of(a)
+    const y = of(b)
+    return (
+      (x && y ? compareGameMoveOrder(x, y) : Number(!x) - Number(!y)) ||
+      gd.name('moves', a).localeCompare(gd.name('moves', b), locale.value)
+    )
+  }
+}
+
+// 습득 기술 변경을 기술별로 묶기 (추가 먼저, 많이 배우는 기술 먼저, 같으면 게임 기술 순서)
+const groupLearn = (d: RegulationDiff, order: (a: string, b: string) => number): LearnRow[] => {
   const rows = new Map<string, LearnRow>()
   for (const c of d.learnsetChanges)
     for (const [list, added] of [
@@ -214,7 +230,8 @@ const groupLearn = (d: RegulationDiff): LearnRow[] => {
         rows.get(key)!.mons.push(c.id)
       }
   return [...rows.values()].sort(
-    (a, b) => Number(b.added) - Number(a.added) || b.mons.length - a.mons.length,
+    (a, b) =>
+      Number(b.added) - Number(a.added) || b.mons.length - a.mons.length || order(a.move, b.move),
   )
 }
 
@@ -224,12 +241,16 @@ const entries = computed(() =>
   history.entries.value
     .map((h) => {
       const r = reg.list.value.find((x) => x.id === h.reg)!
+      const order = moveOrder(h.data)
       return {
         reg: r,
         first: h.first,
         diff: h.diff,
         empty: isEmptyDiff(h.diff),
-        learn: groupLearn(h.diff),
+        learn: groupLearn(h.diff, order),
+        moveChanges: [...h.diff.moveChanges].sort((a, b) => order(a.id, b.id)),
+        movesAdded: [...h.diff.movesAdded].sort(order),
+        movesRemoved: [...h.diff.movesRemoved].sort(order),
         megas: availableMegas(h.data, r).length,
         items: Object.values(h.data.items).filter((it) => !it.megaStone).length,
       }
