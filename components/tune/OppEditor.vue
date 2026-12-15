@@ -9,6 +9,7 @@
     <section v-if="open && ov" class="panel panel-pad opp-editor">
       <h3 class="panel-title">
         {{ t('tune.edit.title', { name: gd.name('pokemon', ov.slot.species) }) }}
+        <TuneSpeedBadge v-if="row" :speed="row.speed" :mine="tune.mySpeed.value" />
         <span class="spacer" />
         <button
           type="button"

@@ -24,6 +24,8 @@
   --bad: #ff5c7a;
   --nature-up: #ff7a8a;
   --nature-down: #6fb3ff;
+  --speed-faster: #ff5c7a; /* 세부조정: 상대가 나보다 빠름 (사용자가 바꿀 수 있음) */
+  --speed-slower: #4c9dff; /* 상대가 나보다 느림 */
   --mine: #4cc9f0;
   --opp: #ff7a5c;
   --accent-text: var(--accent); /* 강조색 글자 (낮 테마에서는 노랑이 안 보여서 따로) */
@@ -96,6 +98,8 @@
   --bad: #db2f4d;
   --nature-up: #d93a52;
   --nature-down: #2a72d4;
+  --speed-faster: #db2f4d;
+  --speed-slower: #1f66d1;
   --mine: #1aa3d4;
   --opp: #e8562f;
   --shadow: 0 6px 18px rgba(30, 45, 100, 0.1);

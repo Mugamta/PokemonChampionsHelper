@@ -5,7 +5,8 @@
 // 남은 주력기 중 어떤 배분·성격(MAX_BULK)으로도 확정 1타인 것은 unavoidable (화면에서 "조정 무의미" 로 따로).
 // 상대는 하나씩 직접 조정할 수 있다 (overrides: 통계 항목 id → 슬롯·메가·랭크·상태이상, null 이면 공통 조건).
 // 조정한 상대의 내구 계산은 그 슬롯의 공격기로 (처음엔 주력기를 넣어 둠).
-// 내 포켓몬·조건·조정한 상대는 localStorage 'pch-tune-v1' 에 자동 저장 (파티에서 불러오거나 파티 슬롯에 반영). 분류·집계는 utils/tune.ts
+// 상대마다 실전 스피드(speed)를 내 스피드(mySpeed)와 견줘 색으로 (색은 speedColors, null = 테마 기본색).
+// 내 포켓몬·조건·조정한 상대·스피드 색은 localStorage 'pch-tune-v1' 에 자동 저장 (파티에서 불러오거나 파티 슬롯에 반영). 분류·집계는 utils/tune.ts
 
 import { useAutoSet } from '~/composables/useAutoSet'
 import { useUsageKind } from '~/composables/useUsageKind'
@@ -18,9 +19,11 @@ import {
   mainMoves,
   slotMoves,
   MAX_BULK,
+  restoreRanks,
   restoreTuneField,
   TUNE_TOP_N,
   tuneFieldState,
+  tuneSpeed,
   tuneStatus,
   unavoidableOhko,
   emptyTuneField,
@@ -39,6 +42,12 @@ export interface TuneState {
   from: number | null // 불러온 파티 슬롯 (반영 버튼용)
   field: TuneField
   overrides: Record<string, TuneOverride> // 직접 조정한 상대 (통계 항목 id)
+  speedColors: TuneSpeedColors
+}
+// 스피드 색 (#rrggbb, null = 테마 기본색)
+export interface TuneSpeedColors {
+  faster: string | null // 상대가 나보다 빠름
+  slower: string | null // 상대가 나보다 느림
 }
 export interface TuneOverride {
   slot: TeamSlot
@@ -53,6 +62,7 @@ const emptyTune = (): TuneState => ({
   from: null,
   field: emptyTuneField(),
   overrides: {},
+  speedColors: { faster: null, slower: null },
 })
 
 // 견줄 상대 하나 (통계 배치)
@@ -76,6 +86,7 @@ export interface TuneRow {
   attack: (Cell | null)[] // 내 기술 칸 (myMoves 순서)
   defense: TuneDefense[] // 상대 주력기 → 나 (나에게 무효인 기술은 뺌)
   immune: MainMove[] // 나에게 무효라서 뺀 주력기
+  speed: number // 상대 실전 스피드
 }
 
 let hydrated = false
@@ -99,7 +110,13 @@ export function useTune() {
           ...saved,
           slot: { ...e.slot, ...saved.slot, sp: { ...e.slot.sp, ...saved.slot?.sp } },
           field: restoreTuneField(saved.field),
-          overrides: saved.overrides ?? {},
+          // 예전 저장분(스피드 랭크 없음)도 랭크 키를 채움
+          overrides: Object.fromEntries(
+            Object.entries((saved.overrides ?? {}) as Record<string, TuneOverride>).map(
+              ([k, o]) => [k, { ...o, ranks: o.ranks ? restoreRanks(o.ranks) : null }],
+            ),
+          ),
+          speedColors: { ...e.speedColors, ...saved.speedColors },
         }
       }
     } catch {
@@ -193,6 +210,23 @@ export function useTune() {
     return out
   })
 
+  // 실전 스피드 (계산 조건의 날씨·필드·매직룸·상태이상, 조정한 상대는 따로 정한 상태이상)
+  const speedOf = (x: ResolvedSlot, side: 'mine' | 'opp', ov?: TuneOverride | null) => {
+    const f = state.value.field
+    return tuneSpeed(
+      {
+        spe: x.stats.spe,
+        ability: x.ability,
+        item: x.slot.item,
+        status: tuneStatus(ov?.status ?? f.status[side], x.species.types, x.ability),
+        boost: (ov?.ranks ?? f.ranks[side]).spe,
+        tailwind: f.tailwind[side],
+      },
+      f,
+    )
+  }
+  const mySpeed = computed(() => (me.value ? speedOf(me.value, 'mine') : null))
+
   // 더블이면 광역기 0.75배
   const optsFor = (moveId: string) =>
     kind.value === 'double' && isSpreadMove(gd.move(moveId)) ? { spread: true } : {}
@@ -242,6 +276,7 @@ export function useTune() {
         attack: myMoves.value.map((m) => calc.cell(m, myAtk, oppDef, atkField, optsFor(m))),
         defense,
         immune,
+        speed: speedOf(opp.r, 'opp', opp.edited),
       }
     })
   })
@@ -262,5 +297,5 @@ export function useTune() {
     )
   }
 
-  return { state, me, myMoves, opps, rows, load, saveBack, kind, editOpp, resetOpp }
+  return { state, me, mySpeed, myMoves, opps, rows, load, saveBack, kind, editOpp, resetOpp }
 }

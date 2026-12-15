@@ -6,6 +6,7 @@ import type { UsageSet } from './autoSet'
 import { STATUS_ABILITY_IMMUNE, STATUS_TYPE_IMMUNE } from './battleState'
 import type { FieldState } from './damage'
 import type { KoInfo } from './ko'
+import { effectiveSpeed } from './stats'
 import type { Move, StatTable, Status, Terrain, Weather } from './types'
 
 // ── 기준 ─────────────
@@ -126,12 +127,12 @@ export function countBuckets(
 }
 
 // ── 계산 조건 ─────────────
-// 양쪽 공용(날씨·필드·공간) + 진영별 벽·랭크·상태이상. 트릭룸·스피드 랭크는 데미지와 무관해서 없음.
+// 양쪽 공용(날씨·필드·공간 — 트릭룸은 행동 순서에만) + 진영별 벽·순풍·랭크·상태이상. 순풍·스피드 랭크는 실전 스피드(tuneSpeed)에만 쓰임.
 // 상대 쪽 랭크·상태이상은 상대 전원에게 같이 적용 (상태이상은 걸릴 수 없는 포켓몬이면 무시 — tuneStatus)
-export const TUNE_BOOSTS = ['atk', 'def', 'spa', 'spd'] as const
+export const TUNE_BOOSTS = ['atk', 'def', 'spa', 'spd', 'spe'] as const
 export type TuneBoost = (typeof TUNE_BOOSTS)[number]
 export const TUNE_STATUSES = ['brn', 'par', 'psn', 'tox', 'slp', 'frz'] as const
-export const TUNE_ROOMS = ['magicroom', 'wonderroom', 'gravity'] as const
+export const TUNE_ROOMS = ['trickroom', 'magicroom', 'wonderroom', 'gravity'] as const
 export const TUNE_SCREENS = ['reflect', 'lightscreen', 'auroraveil'] as const
 export type TuneRoom = (typeof TUNE_ROOMS)[number]
 export type TuneScreen = (typeof TUNE_SCREENS)[number]
@@ -141,10 +142,16 @@ export interface TuneField {
   rooms: Record<TuneRoom, boolean>
   mine: Record<TuneScreen, boolean> // 내 진영 벽 (내가 맞을 때)
   opp: Record<TuneScreen, boolean> // 상대 진영 벽 (내가 때릴 때)
+  tailwind: Record<'mine' | 'opp', boolean> // 순풍 (스피드 2배)
   ranks: Record<'mine' | 'opp', Record<TuneBoost, number>> // 랭크 (-6~+6)
   status: Record<'mine' | 'opp', Status>
 }
-const noRanks = (): Record<TuneBoost, number> => ({ atk: 0, def: 0, spa: 0, spd: 0 })
+const noRanks = (): Record<TuneBoost, number> => ({ atk: 0, def: 0, spa: 0, spd: 0, spe: 0 })
+// 저장분 랭크 복원 (스피드가 없던 예전 저장분 등 빠진 키는 0)
+export const restoreRanks = (saved: Partial<Record<TuneBoost, number>> | null | undefined) => ({
+  ...noRanks(),
+  ...saved,
+})
 const noScreens = (): Record<TuneScreen, boolean> => ({
   reflect: false,
   lightscreen: false,
@@ -153,9 +160,10 @@ const noScreens = (): Record<TuneScreen, boolean> => ({
 export const emptyTuneField = (): TuneField => ({
   weather: '',
   terrain: '',
-  rooms: { magicroom: false, wonderroom: false, gravity: false },
+  rooms: { trickroom: false, magicroom: false, wonderroom: false, gravity: false },
   mine: noScreens(),
   opp: noScreens(),
+  tailwind: { mine: false, opp: false },
   ranks: { mine: noRanks(), opp: noRanks() },
   status: { mine: '', opp: '' },
 })
@@ -168,9 +176,10 @@ export const restoreTuneField = (saved: Partial<TuneField> | undefined): TuneFie
     rooms: { ...e.rooms, ...saved?.rooms },
     mine: { ...e.mine, ...saved?.mine },
     opp: { ...e.opp, ...saved?.opp },
+    tailwind: { ...e.tailwind, ...saved?.tailwind },
     ranks: {
-      mine: { ...e.ranks.mine, ...saved?.ranks?.mine },
-      opp: { ...e.ranks.opp, ...saved?.ranks?.opp },
+      mine: restoreRanks(saved?.ranks?.mine),
+      opp: restoreRanks(saved?.ranks?.opp),
     },
     status: { ...e.status, ...saved?.status },
   }
@@ -205,6 +214,36 @@ export const rankText = (r: Record<TuneBoost, number>, label: (k: TuneBoost) => 
   TUNE_BOOSTS.filter((k) => r[k])
     .map((k) => `${label(k)}${r[k] > 0 ? '+' : ''}${r[k]}`)
     .join(' ')
+
+// ── 스피드 ─────────────
+// 실전 스피드: 실능치 + 스피드 랭크·도구(스카프·검은철구, 매직룸이면 무효)·특성(날씨/필드 2배, 속보)·순풍·마비
+export interface TuneSpeedMon {
+  spe: number // 실능치
+  ability: string
+  item: string
+  status: Status
+  boost: number // 스피드 랭크
+  tailwind: boolean
+}
+export function tuneSpeed(
+  m: TuneSpeedMon,
+  f: Pick<TuneField, 'weather' | 'terrain' | 'rooms'>,
+): number {
+  return effectiveSpeed(m.spe, {
+    boost: m.boost,
+    ability: m.ability,
+    item: f.rooms.magicroom ? '' : m.item,
+    status: m.status,
+    weather: f.weather,
+    terrain: f.terrain,
+    tailwind: m.tailwind,
+  })
+}
+// 상대가 나보다 빠른가: 1 = 상대가 빠름, -1 = 상대가 느림, 0 = 동속
+export const speedSign = (opp: number, mine: number) => Math.sign(opp - mine) as -1 | 0 | 1
+// 같은 우선도에서 누가 먼저 움직이나: 1 = 상대가 먼저, -1 = 내가 먼저, 0 = 동속 (트릭룸이면 느린 쪽이 먼저)
+export const moveOrderSign = (opp: number, mine: number, trickRoom: boolean) =>
+  (trickRoom ? -speedSign(opp, mine) || 0 : speedSign(opp, mine)) as -1 | 0 | 1
 
 // ── 조정 무의미 ─────────────
 // 배분·성격으로 가장 단단하게: HP 32 + 방어(또는 특방) 32 + 그 능력 ↑ 성격. 특성·도구는 그대로

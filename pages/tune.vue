@@ -129,7 +129,7 @@
               </button>
             </div>
           </div>
-          <!-- 진영별: 벽 · 랭크 · 상태이상 (상대 쪽은 상대 전원에게) -->
+          <!-- 진영별: 벽·순풍 · 랭크 · 상태이상 (상대 쪽은 상대 전원에게) -->
           <div v-for="sd in SIDES" :key="sd" class="side-block">
             <h4 class="side-title">{{ t('tune.cond.' + sd) }}</h4>
             <div class="cond-row">
@@ -144,6 +144,14 @@
                   @click="field[sd][sc] = !field[sd][sc]"
                 >
                   {{ t('side.' + sc) }}
+                </button>
+                <button
+                  type="button"
+                  class="chip"
+                  :class="{ active: field.tailwind[sd] }"
+                  @click="field.tailwind[sd] = !field.tailwind[sd]"
+                >
+                  {{ t('side.tailwind') }}
                 </button>
               </div>
             </div>
@@ -192,6 +200,32 @@
             </button>
           </div>
 
+          <!-- 스피드: 내 실전 스피드 + 빠름/느림 색 (직접 고를 수 있음) -->
+          <div class="speed-row">
+            <span class="section-label" :title="t('tune.speed.hint')">{{
+              t('tune.speed.label')
+            }}</span>
+            <span class="muted">{{ t('tune.speed.mine') }}</span>
+            <b class="num">{{ tune.mySpeed.value }}</b>
+            <label v-for="k in SPEED_KEYS" :key="k" class="color-pick">
+              <input
+                type="color"
+                :value="state.speedColors[k] ?? themeColor(k)"
+                :aria-label="t('tune.speed.' + k)"
+                @input="state.speedColors[k] = ($event.target as HTMLInputElement).value"
+              />
+              {{ t('tune.speed.' + k) }}
+            </label>
+            <button
+              v-if="state.speedColors.faster || state.speedColors.slower"
+              type="button"
+              class="btn btn-sm"
+              @click="state.speedColors = { faster: null, slower: null }"
+            >
+              {{ t('tune.speed.resetColors') }}
+            </button>
+          </div>
+
           <div class="table-wrap panel">
             <table class="tune-table">
               <thead>
@@ -231,6 +265,11 @@
                           {{ setText(row.row.opp) }}
                         </span>
                       </div>
+                      <TuneSpeedBadge
+                        class="speed"
+                        :speed="row.row.speed"
+                        :mine="tune.mySpeed.value"
+                      />
                       <button
                         type="button"
                         class="btn btn-sm edit-btn"
@@ -340,6 +379,7 @@ const condText = computed(() => {
   const sideText = (sd: (typeof SIDES)[number]) => {
     const on = [
       ...TUNE_SCREENS.filter((sc) => f[sd][sc]).map((sc) => t('side.' + sc)),
+      f.tailwind[sd] && t('side.tailwind'),
       rankText(f.ranks[sd], (k) => t('stat.' + k)),
       f.status[sd] && t('status.' + f.status[sd]),
     ].filter(Boolean)
@@ -420,6 +460,18 @@ const { visible, sentinel } = useIncremental(shown, 40)
 const bucketLabel = (b: KoBucket) =>
   b === 'none' ? t('tune.none.' + tab.value) : t('tune.bucket.' + b)
 
+// ── 스피드 색 ─────────────
+const SPEED_KEYS = ['faster', 'slower'] as const
+// 색 고르기 칸의 처음 값: 지금 테마의 토큰 색 (테마를 바꾸면 다시 읽음)
+const theme = useThemeMode()
+const themeColor = (k: (typeof SPEED_KEYS)[number]) => {
+  void theme.value
+  if (!import.meta.client) return '#000000'
+  return getComputedStyle(document.documentElement)
+    .getPropertyValue('--speed-' + k)
+    .trim()
+}
+
 // ── 상대 조정 (다이얼로그) ─────────────
 const editOpen = ref(false)
 const editId = ref<string | null>(null)
@@ -491,6 +543,28 @@ const setText = (o: TuneOpp) =>
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.speed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+.color-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.color-pick input {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
 }
 .bucket b {
   margin-left: 4px;
@@ -604,8 +678,10 @@ const setText = (o: TuneOpp) =>
   font-weight: 600;
   color: var(--accent-text);
 }
-.edit-btn {
+.speed {
   margin-left: auto;
+}
+.edit-btn {
   padding: 2px 8px;
   font-size: 11px;
 }

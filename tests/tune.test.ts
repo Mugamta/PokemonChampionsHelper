@@ -12,6 +12,11 @@ import {
   editMoves,
   slotMoves,
   tuneStatus,
+  tuneSpeed,
+  speedSign,
+  moveOrderSign,
+  restoreRanks,
+  type TuneSpeedMon,
   koBucket,
   koClass,
   mainMoves,
@@ -178,8 +183,8 @@ describe('랭크·상태이상 조건', () => {
 
   it('저장분에 랭크·상태이상이 없으면 기본값', () => {
     const f = restoreTuneField({ ranks: { opp: { atk: -1 } } as never })
-    expect(f.ranks.opp).toEqual({ atk: -1, def: 0, spa: 0, spd: 0 })
-    expect(f.ranks.mine).toEqual({ atk: 0, def: 0, spa: 0, spd: 0 })
+    expect(f.ranks.opp).toEqual({ atk: -1, def: 0, spa: 0, spd: 0, spe: 0 })
+    expect(f.ranks.mine).toEqual({ atk: 0, def: 0, spa: 0, spd: 0, spe: 0 })
     expect(f.status).toEqual({ mine: '', opp: '' })
   })
 })
@@ -195,5 +200,57 @@ describe('상대 조정', () => {
       { id: 'earthquake', share: 0.73 },
       { id: 'stoneedge', share: 0 },
     ])
+  })
+})
+
+describe('tuneSpeed', () => {
+  const f = emptyTuneField()
+  const mon = (m: Partial<TuneSpeedMon>): TuneSpeedMon => ({
+    spe: 100,
+    ability: '',
+    item: '',
+    status: '',
+    boost: 0,
+    tailwind: false,
+    ...m,
+  })
+  it('스카프 1.5배, 매직룸이면 무효', () => {
+    expect(tuneSpeed(mon({ spe: 150, item: 'choicescarf' }), f)).toBe(225)
+    expect(
+      tuneSpeed(mon({ spe: 150, item: 'choicescarf' }), {
+        ...f,
+        rooms: { ...f.rooms, magicroom: true },
+      }),
+    ).toBe(150)
+  })
+  it('날씨 특성 2배, 마비 절반, 속보는 상태이상이면 1.5배', () => {
+    expect(tuneSpeed(mon({ ability: 'swiftswim' }), { ...f, weather: 'rain' })).toBe(200)
+    expect(tuneSpeed(mon({ ability: 'swiftswim' }), f)).toBe(100)
+    expect(tuneSpeed(mon({ spe: 101, status: 'par' }), f)).toBe(50)
+    expect(tuneSpeed(mon({ ability: 'quickfeet', status: 'par' }), f)).toBe(150)
+  })
+  it('스피드 랭크·순풍', () => {
+    expect(tuneSpeed(mon({ boost: 1 }), f)).toBe(150)
+    expect(tuneSpeed(mon({ boost: -1 }), f)).toBe(66)
+    expect(tuneSpeed(mon({ tailwind: true }), f)).toBe(200)
+    expect(tuneSpeed(mon({ boost: 1, item: 'choicescarf', tailwind: true }), f)).toBe(450)
+  })
+  it('speedSign: 상대가 빠르면 1, 느리면 -1, 동속 0', () => {
+    expect(speedSign(120, 100)).toBe(1)
+    expect(speedSign(90, 100)).toBe(-1)
+    expect(speedSign(100, 100)).toBe(0)
+  })
+  it('moveOrderSign: 트릭룸이면 느린 쪽이 먼저', () => {
+    expect(moveOrderSign(120, 100, false)).toBe(1)
+    expect(moveOrderSign(120, 100, true)).toBe(-1)
+    expect(moveOrderSign(80, 100, true)).toBe(1)
+    expect(moveOrderSign(100, 100, true)).toBe(0)
+  })
+  it('예전 저장분 랭크에 스피드 0 채움', () => {
+    expect(restoreRanks({ atk: 2 })).toEqual({ atk: 2, def: 0, spa: 0, spd: 0, spe: 0 })
+    expect(restoreTuneField({ tailwind: undefined } as never).tailwind).toEqual({
+      mine: false,
+      opp: false,
+    })
   })
 })

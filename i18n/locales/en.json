@@ -1179,7 +1179,7 @@
       "none": "None",
       "mine": "My side",
       "opp": "Their side",
-      "screens": "Screens",
+      "screens": "Screens · Tailwind",
       "rank": "Stat stages",
       "status": "Status",
       "oppStatusHint": "Applied to every opponent, except those that can't get it because of their type or ability (e.g. Fire types and burn)."
@@ -1202,6 +1202,24 @@
       "preview": {
         "attack": "My moves → this opponent",
         "defense": "Its moves → me"
+      }
+    },
+    "speed": {
+      "label": "Speed",
+      "mine": "My actual Speed",
+      "faster": "Opponent moves first",
+      "slower": "I move first",
+      "resetColors": "Default colors",
+      "title": "Actual Speed {n}",
+      "vs": {
+        "faster": "Actual Speed {n} — faster than me ({mine})",
+        "slower": "Actual Speed {n} — slower than me ({mine})",
+        "tie": "Actual Speed {n} — speed tie with me ({mine})"
+      },
+      "hint": "Includes items (Choice Scarf, Iron Ball; ignored under Magic Room), abilities (weather/terrain 2×, Quick Feet), paralysis, and the Speed stages and Tailwind from the conditions. Colors follow move order (under Trick Room the slower one moves first).",
+      "trickroom": {
+        "first": "Trick Room: opponent moves first",
+        "last": "Trick Room: I move first"
       }
     }
   },
