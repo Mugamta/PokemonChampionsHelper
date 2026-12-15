@@ -1251,6 +1251,7 @@
       "abilities": "Ability",
       "weight": "Weight"
     },
+    "scoutOnce": "Can be scouted only once",
     "gen": "Gen {n}"
   },
   "guide": {

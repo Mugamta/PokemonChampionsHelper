@@ -1251,6 +1251,7 @@
       "abilities": "특성",
       "weight": "무게"
     },
+    "scoutOnce": "스카우트에서 한 번만 얻을 수 있는 포켓몬",
     "gen": "{n}세대"
   },
   "guide": {

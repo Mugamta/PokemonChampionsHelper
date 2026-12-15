@@ -55,6 +55,7 @@ export interface Pokemon {
   abilities: string[]
   weight: number
   gender?: 'M' | 'F' | 'N' // 성별이 정해진 종 (수컷만 / 암컷만 / 무성). 없으면 둘 다 가능
+  scoutOnce?: boolean // 스카우트에서 한 번만 얻을 수 있음 (준전설, 유대변화 개굴닌자)
   learnset?: string[]
   megas?: string[]
   mega?: { from: string; item: string }

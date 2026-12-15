@@ -33,7 +33,7 @@ op.gg 는 자동 수집을 차단(CloudFront 403)하므로 쓰지 않는다.
 
 | 파일 | 형식 |
 |---|---|
-| `pokemon.json` | `{ id: { id, num, base, forme, types, stats{hp..spe}, abilities[], weight, gender?, learnset[] \| mega{from,item}, megas[]?, battleForm? } }` — `gender` 는 성별이 정해진 종만 (`M` 수컷만 / `F` 암컷만 / `N` 무성, Showdown `gender`), 없으면 둘 다 가능. 메가는 learnset 없음(원종 것 사용). 배틀 폼(`palafinhero`, `aegislashblade`)은 `battleForm{from}`, 원래 폼은 `battleForm{to}`. 레귤레이션 목록에 없어서 슬롯에서는 못 고르고 스프라이트는 원래 폼 것을 쓴다 |
+| `pokemon.json` | `{ id: { id, num, base, forme, types, stats{hp..spe}, abilities[], weight, gender?, scoutOnce?, learnset[] \| mega{from,item}, megas[]?, battleForm? } }` — `gender` 는 성별이 정해진 종만 (`M` 수컷만 / `F` 암컷만 / `N` 무성, Showdown `gender`), 없으면 둘 다 가능. `scoutOnce` 는 스카우트에서 한 번만 얻을 수 있는 포켓몬(준전설, 유대변화 개굴닌자) — 목록은 `scripts/sources/scout-once.json`, 패치 내역의 포켓몬 칸을 금색 테두리로 강조. 메가는 learnset 없음(원종 것 사용). 배틀 폼(`palafinhero`, `aegislashblade`)은 `battleForm{from}`, 원래 폼은 `battleForm{to}`. 레귤레이션 목록에 없어서 슬롯에서는 못 고르고 스프라이트는 원래 폼 것을 쓴다 |
 | `moves.json` | `{ id: { id, num, type, category, power, accuracy\|null, pp, ppEstimated?, priority, target, flags[], effects[] } }` — effects 는 `utils/types.ts MoveEffect`. flags 는 계산에 쓰는 것만 (접촉/펀치/소리 등 + 부자유친 제외용 charge/futuremove/noparentalbond + 매직미러 반사용 reflectable + 대타 무시 bypasssub) |
 | `items.json` | `{ id: { id, num, megaStone?{원종id: 메가id}, berry?, price? } }` — `price` = 상점(프론티어 숍) 가격 VP, `scripts/sources/item-prices.json` (Serebii 챔피언스 도구 목록 기준). 없으면 상점 가격 정보 없음 |
 | `abilities.json`, `natures.json`, `types.json` | 특성 목록 / `{ plus, minus }` / `{ types[], chart[공격][방어] }` |

@@ -10,6 +10,7 @@
 //   - scripts/sources/item-prices.json → 상점(프론티어 숍) 가격 VP (Serebii 챔피언스 도구 목록, 2026-11-15).
 //     목록에 없는 도구 = 상점 가격 정보 없음 (튜토리얼·이벤트 보상 등)
 //   - scripts/sources/regulation/*.json (도감코드 목록, index.json 에 파일명 등록) → 레귤레이션별 출전 가능 포켓몬
+//   - scripts/sources/scout-once.json → 스카우트에서 한 번만 얻을 수 있는 포켓몬 (준전설, 유대변화 개굴닌자) → scoutOnce
 //
 // 실행:  node scripts/build-data.mjs            (데이터만)
 //        node scripts/build-data.mjs --sprites  (+ Bulbagarden Archives 에서 포챔스 메뉴/가방 스프라이트 다운로드)
@@ -286,6 +287,11 @@ const abilitiesOf = (s) => [
   ),
 ]
 
+// 스카우트에서 한 번만 얻을 수 있는 포켓몬 (준전설 등): pokemon.json 의 scoutOnce
+const SCOUT_ONCE = new Set(
+  JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/sources/scout-once.json'), 'utf8')),
+)
+
 function buildPokemon(src, roster, label) {
   const { dex, champFormats, learnsets, itemData, isLegalMove, isLegalItem } = src
   const regNums = new Set([...roster].filter((id) => dex[id]).map((id) => dex[id].num))
@@ -350,6 +356,7 @@ function buildPokemon(src, roster, label) {
       weight: s.weightkg,
       // 성별이 정해진 종만 (M 수컷만 / F 암컷만 / N 무성). 없으면 둘 다 가능 → 슬롯에서 고름
       ...(s.gender && { gender: s.gender }),
+      ...(SCOUT_ONCE.has(id) && { scoutOnce: true }),
       ...(isMega
         ? { mega: { from: base, item: toID(s.requiredItem) } }
         : { learnset: learnsetOf(id) }),
