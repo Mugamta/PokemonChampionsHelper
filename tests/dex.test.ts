@@ -3,7 +3,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Combatant, TypeChart } from '../utils/damage'
-import { dexBulk, shownAccuracy, typeBulk } from '../utils/dex'
+import {
+  compareGameMoveOrder,
+  dexBulk,
+  MOVE_TYPE_ORDER,
+  shownAccuracy,
+  typeBulk,
+} from '../utils/dex'
 import { calcStats } from '../utils/stats'
 import type { Move, Pokemon } from '../utils/types'
 
@@ -64,5 +70,32 @@ describe('도감: 내구', () => {
       (r) => r.type === 'ground',
     )!
     expect(ground.mult).toBe(0)
+  })
+})
+
+// 실제 게임 화면에서 보이는 순서대로 적은 예시 (일부만 발췌 — 이웃끼리 순서만 맞으면 됨)
+describe('도감: 게임 기술 순서', () => {
+  const SEEN = [
+    'gigaimpact doubleedge megakick bodyslam facade hyperbeam swallow sleeptalk attract sunnyday raindance thunderfang ancientpower poisonfang icywind dynamicpunch psychicfangs shadowball foulplay ironhead playrough',
+    'ancientpower poisonfang icepunch icywind dynamicpunch focusblast rest shadowball crunch steelbeam drainingkiss',
+    'swordsdance grassknot firefang raindance thunderfang stoneedge poisonfang icebeam',
+    'sunnyday dive thunder fly sandstorm earthquake icebeam aurasphere psychocut shadowball outrage steelwing charm',
+    'shadowclaw dragonpulse crunch irontail',
+    'poisonjab earthpower',
+    'sunnyday megahorn bounce',
+    'raindance firstimpression',
+    'raindance thunderfang lunge aerialace',
+  ]
+  it.each(SEEN)('%s', (line) => {
+    const ids = line.split(' ')
+    for (let i = 1; i < ids.length; i++) {
+      const a = moves[ids[i - 1]!]!
+      const b = moves[ids[i]!]!
+      expect(compareGameMoveOrder(a, b), `${a.id} → ${b.id}`).toBeLessThanOrEqual(0)
+    }
+  })
+  it('타입 18개가 모두 한 번씩', () => {
+    expect(new Set(MOVE_TYPE_ORDER).size).toBe(18)
+    expect(Object.keys(chart).every((t) => MOVE_TYPE_ORDER.includes(t as never))).toBe(true)
   })
 })

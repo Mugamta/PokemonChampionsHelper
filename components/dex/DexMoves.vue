@@ -1,7 +1,8 @@
 <!--
   도감 기술표: 이 포켓몬이 배우는 기술 전부. 위력 / 명중(명중 랭크·특성·도구 반영) / PP / 우선도 /
   결정력(배분·성격·공격·특공 랭크·도구·특성 반영, 연속기는 기댓값 — 파티 화면과 같은 기준) / 사용률(통계에 있는 기술).
-  열 머리를 누르면 정렬, 분류·통계 기술만 거르기
+  기본 정렬 (열 머리에는 없음): 통계에 있는 기술이 채용률 높은 순으로 위, 나머지는 게임 기술 순서
+  (utils/dex.ts compareGameMoveOrder). 열 머리를 누르면 그 기준으로 정렬, 한 번 더 누르면 기본 정렬로. 분류·통계 기술만 거르기
 -->
 <template>
   <section class="panel panel-pad perf-panel">
@@ -35,6 +36,7 @@
                 type="button"
                 class="sort"
                 :class="{ active: sort === 'name' }"
+                :title="t('dex.sortResetHint')"
                 @click="sortBy('name')"
               >
                 {{ t('common.move') }}<span class="arrow">▼</span>
@@ -43,7 +45,13 @@
             <th>{{ t('perf.col.type') }}</th>
             <th />
             <th v-for="c in NUM_COLS" :key="c" class="num-col">
-              <button type="button" class="sort" :class="{ active: sort === c }" @click="sortBy(c)">
+              <button
+                type="button"
+                class="sort"
+                :class="{ active: sort === c }"
+                :title="t('dex.sortResetHint')"
+                @click="sortBy(c)"
+              >
                 {{ colLabel(c) }}<span class="arrow">▼</span>
               </button>
             </th>
@@ -88,7 +96,7 @@
 
 <script setup lang="ts">
 import { useTeamCalc, type ResolvedSlot } from '~/composables/useTeamCalc'
-import { shownAccuracy } from '~/utils/dex'
+import { compareGameMoveOrder, shownAccuracy } from '~/utils/dex'
 import type { Move } from '~/utils/types'
 
 const props = defineProps<{
@@ -98,17 +106,19 @@ const props = defineProps<{
   usage: Record<string, number> | null
 }>()
 const emit = defineEmits<{ move: [id: string] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const gd = useGameData()
 const calc = useTeamCalc()
 
 const CATS = ['all', 'physical', 'special', 'status'] as const
 const NUM_COLS = ['power', 'acc', 'pp', 'priority', 'decisive', 'usage'] as const
-type SortKey = 'name' | (typeof NUM_COLS)[number]
+// game = 기본 정렬 (채용률 → 게임 기술 순서, 열 머리 없음)
+type SortKey = 'game' | 'name' | (typeof NUM_COLS)[number]
 const cat = ref<(typeof CATS)[number]>('all')
 const onlyUsed = ref(false)
-const sort = ref<SortKey>('decisive')
-const sortBy = (k: SortKey) => (sort.value = k)
+const sort = ref<SortKey>('game')
+// 이미 고른 열을 다시 누르면 기본 정렬로 되돌림
+const sortBy = (k: SortKey) => (sort.value = sort.value === k ? 'game' : k)
 const colLabel = (c: (typeof NUM_COLS)[number]) =>
   c === 'acc'
     ? t('common.accuracy')
@@ -138,6 +148,7 @@ const rows = computed(() => {
       const base = m.accuracy == null ? null : m.accuracy
       const used = m.category === 'physical' ? props.ranks.atk : props.ranks.spa
       return {
+        move: m,
         id: m.id,
         type: m.type,
         category: m.category,
@@ -152,6 +163,8 @@ const rows = computed(() => {
       }
     })
   const name = (id: string) => gd.name('moves', id)
+  const byName = (a: (typeof out)[number], b: (typeof out)[number]) =>
+    name(a.id).localeCompare(name(b.id), locale.value)
   const val = (x: (typeof out)[number]): number => {
     switch (sort.value) {
       case 'power':
@@ -168,13 +181,13 @@ const rows = computed(() => {
         return x.decisive ?? -1
     }
   }
-  return out.sort((a, b) =>
-    sort.value === 'name'
-      ? name(a.id).localeCompare(name(b.id))
-      : val(b) - val(a) ||
-        (b.usage ?? -1) - (a.usage ?? -1) ||
-        name(a.id).localeCompare(name(b.id)),
-  )
+  if (sort.value === 'game')
+    return out.sort(
+      (a, b) =>
+        (b.usage ?? -1) - (a.usage ?? -1) || compareGameMoveOrder(a.move, b.move) || byName(a, b),
+    )
+  if (sort.value === 'name') return out.sort(byName)
+  return out.sort((a, b) => val(b) - val(a) || (b.usage ?? -1) - (a.usage ?? -1) || byName(a, b))
 })
 </script>
 

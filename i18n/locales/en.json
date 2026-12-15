@@ -987,6 +987,7 @@
     "onlyUsed": "Only moves in usage stats",
     "usageCol": "Usage",
     "neverMiss": "Never misses",
+    "sortResetHint": "Default: moves in the usage stats first by usage, then the rest in in-game move order (type → physical/special/status → power). Click again to return to it",
     "movesNote": "Accuracy: accuracy stage, Compound Eyes, Hustle and Wide Lens applied (no target evasion). Attack index: power × Atk (SpA) × STAB × ability × item (Atk/SpA stages applied, multi-hit moves use the expected value, status moves —). Usage: share of teams using this Pokémon that ran the move (0.5%+)",
     "tab": {
       "pokemon": "Pokémon",

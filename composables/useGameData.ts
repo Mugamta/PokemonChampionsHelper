@@ -16,6 +16,7 @@ import {
 } from '~/utils/autoSet'
 import { useUsageSource } from '~/composables/useUsageSource'
 import { applyRegulation } from '~/utils/regulationData'
+import { compareGameMoveOrder } from '~/utils/dex'
 
 type Kind = keyof NameTable
 
@@ -201,6 +202,14 @@ export function useGameData() {
     ids
       .map((id) => ({ value: id, title: name(kind, id) }))
       .sort((a, b) => a.title.localeCompare(b.title, locale.value))
+  // 기술 선택지를 게임 기술 순서로 (타입 → 물리·특수·변화 → 위력, 같으면 이름순 — 정렬이 안정적이라 유지됨).
+  // 데이터에 없는 기술은 맨 뒤
+  const moveOptions = (ids: string[]) =>
+    options('moves', ids).sort((a, b) => {
+      const x = move(a.value)
+      const y = move(b.value)
+      return x && y ? compareGameMoveOrder(x, y) : Number(!x) - Number(!y)
+    })
 
   return {
     data,
@@ -223,5 +232,6 @@ export function useGameData() {
     pokemonSprite,
     itemSprite,
     options,
+    moveOptions,
   }
 }

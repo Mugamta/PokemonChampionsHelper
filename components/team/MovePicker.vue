@@ -168,11 +168,9 @@ const items = computed(() => {
   const ids = props.learnset.filter((m) => !ex.has(m) || m === model.value)
   // 습득 기술에 없는 값(예전 데이터 등)도 이름으로 보이도록 포함
   if (model.value && gd.move(model.value) && !ids.includes(model.value)) ids.push(model.value)
-  // 통계에 있는 기술 → 채용률 높은 순 (같으면 이름 순, 정렬이 안정적이라 유지됨), 나머지 → 이름 순
+  // 통계에 있는 기술 → 채용률 높은 순, 나머지 → 게임 기술 순서 (정렬이 안정적이라 유지됨)
   const share = props.usage ?? {}
-  const opts = gd
-    .options('moves', ids)
-    .sort((a, b) => (share[b.value] ?? -1) - (share[a.value] ?? -1))
+  const opts = gd.moveOptions(ids).sort((a, b) => (share[b.value] ?? -1) - (share[a.value] ?? -1))
   const topCount = opts.filter((o) => share[o.value] != null).length
   return opts.map((o, i) => {
     const m = gd.move(o.value)!

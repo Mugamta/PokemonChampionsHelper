@@ -519,12 +519,8 @@ const moveGroups = (side: BattleSide, slot: number, ignoreEncore = false) => {
       .sort((x, y) => share[y]! - share[x]!),
   ]
   const taken = new Set([...used, ...likely])
-  const rest = gd
-    .options(
-      'moves',
-      [...learn].filter((m) => !taken.has(m)),
-    )
-    .map((o) => opt(o.value))
+  // 나머지: 게임 기술 순서
+  const rest = gd.moveOptions([...learn].filter((m) => !taken.has(m))).map((o) => opt(o.value))
   return [
     { key: 'used', label: t('battle.moveGroup.used'), items: used.map(opt) },
     { key: 'likely', label: t('battle.moveGroup.likely'), items: likely.map(opt) },
@@ -546,7 +542,7 @@ const calledGroups = (side: BattleSide, slot: number) => {
       .filter((g) => g.items.length)
   const last = s.value.lastUsedMove || ''
   const all = gd
-    .options('moves', Object.keys(gd.data.value?.moves ?? {}))
+    .moveOptions(Object.keys(gd.data.value?.moves ?? {}))
     .filter((o) => o.value !== last && !CALLER_MOVES.has(o.value))
     .map((o) => ({ value: o.value, label: o.title }))
   return [

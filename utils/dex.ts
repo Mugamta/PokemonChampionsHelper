@@ -11,6 +11,43 @@ import { applyBoost } from './stats'
 import { defenseCell, TYPE_ORDER } from './typeCheck'
 import type { Move, StatTable, TypeId } from './types'
 
+// ── 게임 기술 순서 ─────────────
+// 포챔스 기술 목록의 표시 순서: 타입 → 물리·특수·변화 → 위력 높은 순.
+// 타입 순서는 도감·상성표 순서(TYPE_ORDER)와 다르다 (실제 게임 화면 예시로 확인).
+// 같은 타입·분류·위력끼리의 순서는 아직 확인 못 함 → 0 을 돌려주고 호출 쪽에서 이름순으로 정한다.
+export const MOVE_TYPE_ORDER: readonly TypeId[] = [
+  'normal',
+  'grass',
+  'fire',
+  'water',
+  'electric',
+  'bug',
+  'flying',
+  'rock',
+  'poison',
+  'ground',
+  'ice',
+  'fighting',
+  'psychic',
+  'ghost',
+  'dragon',
+  'dark',
+  'steel',
+  'fairy',
+]
+const MOVE_CAT_ORDER = ['physical', 'special', 'status'] as const
+
+export function compareGameMoveOrder(
+  a: Pick<Move, 'type' | 'category' | 'power'>,
+  b: Pick<Move, 'type' | 'category' | 'power'>,
+): number {
+  return (
+    MOVE_TYPE_ORDER.indexOf(a.type) - MOVE_TYPE_ORDER.indexOf(b.type) ||
+    MOVE_CAT_ORDER.indexOf(a.category) - MOVE_CAT_ORDER.indexOf(b.category) ||
+    b.power - a.power
+  )
+}
+
 // 표시 명중률 (%, 소수 첫째 자리). 필중이면 null
 export function shownAccuracy(move: Move, atk: Combatant): number | null {
   if (move.accuracy == null || atk.ability === 'noguard') return null
