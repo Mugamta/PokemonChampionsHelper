@@ -80,17 +80,22 @@
               :value="a"
               :title="gd.text('abilities', a)"
             >
-              {{ gd.name('abilities', a) }}
+              {{ gd.name('abilities', a) }}{{ shareText(usageEntry.base?.abilityUsage?.[a]) }}
             </option>
           </select>
         </label>
         <label class="fld">
           <span class="section-label">{{ t('common.item') }}</span>
-          <TeamItemPicker v-model="slot.item" :species="slot.species" :exclude="excludeItems" />
+          <TeamItemPicker
+            v-model="slot.item"
+            :species="slot.species"
+            :exclude="excludeItems"
+            :usage="usageEntry.base?.itemUsage"
+          />
         </label>
         <label class="fld">
           <span class="section-label">{{ t('common.nature') }}</span>
-          <TeamNaturePicker v-model="slot.nature" />
+          <TeamNaturePicker v-model="slot.nature" :usage="usageEntry.shown?.natures" />
         </label>
       </div>
 
@@ -163,6 +168,7 @@
           :species="calc.attackForm(resolved).species"
           :field="previewField"
           :show-info="!compact"
+          :usage="usageEntry.shown?.moveUsage"
         />
       </div>
 
@@ -232,6 +238,7 @@ const props = defineProps<{
   previewInline?: boolean // 결정력 미리보기 조건을 카드 안에 펼침 (파티 화면에 남는 공간이 있을 때)
   autoSet?: boolean // 포켓몬을 고르면 특성·도구·성격·능력 포인트·기술 자동 배치 (선출 화면 상대 파티)
   usageKind?: UsageKind // 사용률 통계 종류 (선출 화면 = 배틀 모드, 생략하면 사용자가 고른 종류)
+  usageHints?: boolean // 특성·도구·성격·기술 목록에 사용률 표시 + 많이 쓴 순으로 위에 (세부조정 화면)
 }>()
 
 const { t } = useI18n()
@@ -337,6 +344,17 @@ const applyUsage = () => {
   auto.apply(slot.value, props.excludeItems, true)
   megaOn.value = true
 }
+
+// 목록에 붙일 사용률 통계 (usageHints 일 때만). 도구·특성 = 원종, 성격·기술 = 지금 폼(메가 폼이 통계에 없으면 원종)
+const usageEntry = computed(() => {
+  const tb = props.usageHints ? auto.table.value : null
+  const r = resolved.value
+  if (!tb || !r) return { base: null, shown: null }
+  const base = tb.pokemon[r.base.id] ?? null
+  const shown = (r.isMega ? tb.pokemon[r.species.id] : null) ?? base
+  return { base: base ?? shown, shown }
+})
+const shareText = (v?: number) => (v == null ? '' : ` · ${Number((v * 100).toFixed(1))}%`)
 
 const natureClass = (k: StatKey) => {
   const n = resolved.value?.nature

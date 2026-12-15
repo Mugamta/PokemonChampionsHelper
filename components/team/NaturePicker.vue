@@ -1,4 +1,4 @@
-<!-- 성격 선택: 이름 | 올라가는 능력치 | 내려가는 능력치 를 칸으로 나눠 목록에서 줄이 맞게 -->
+<!-- 성격 선택: 이름 | 올라가는 능력치 | 내려가는 능력치 (| 사용률) 를 칸으로 나눠 목록에서 줄이 맞게 -->
 <template>
   <UiLazyField
     v-if="!live"
@@ -43,13 +43,16 @@
     </template>
     <template #item="{ props: p, item }">
       <v-list-item v-bind="p" :title="undefined">
-        <div class="opt">
+        <div class="opt" :class="{ 'with-share': usage }">
           <span class="opt-name">{{ (item as NatureItem).title }}</span>
           <span class="opt-up">{{
             (item as NatureItem).plus ? (item as NatureItem).plus + '↑' : ''
           }}</span>
           <span class="opt-down">{{
             (item as NatureItem).minus ? (item as NatureItem).minus + '↓' : ''
+          }}</span>
+          <span v-if="usage" class="opt-share num">{{
+            (item as NatureItem).share != null ? (item as NatureItem).share + '%' : ''
           }}</span>
         </div>
       </v-list-item>
@@ -65,9 +68,12 @@ interface NatureItem {
   title: string
   plus: string // 'A' 등 짧은 능력치 이름 (무보정이면 '')
   minus: string
+  share: number | null // 사용률 (%, usage 를 줄 때만)
 }
 
 const model = defineModel<string>({ default: 'serious' })
+// usage: 통계의 성격 상위 [성격 id, 비율 0~1]. 주면 비율을 붙이고 통계에 있는 성격을 많이 쓴 순으로 맨 위에
+const props = defineProps<{ usage?: [string, number][] | null }>()
 const { t } = useI18n()
 const gd = useGameData()
 
@@ -87,8 +93,26 @@ const items = computed<NatureItem[]>(() => {
       title: gd.name('natures', n.id),
       plus: t('stat.short.' + n.plus),
       minus: t('stat.short.' + n.minus),
+      share: null as number | null,
     }))
-  return [{ value: 'serious', title: t('common.neutralNature'), plus: '', minus: '' }, ...boosted]
+  const list = [
+    { value: 'serious', title: t('common.neutralNature'), plus: '', minus: '', share: null },
+    ...boosted,
+  ]
+  if (!props.usage?.length) return list
+  // 무보정 성격(노력·온순 등)은 '무보정' 한 줄로 합침
+  const all = gd.data.value?.natures || {}
+  const use: Record<string, number> = {}
+  for (const [id, v] of props.usage) {
+    const key = all[id]?.plus ? id : 'serious'
+    use[key] = (use[key] ?? 0) + v
+  }
+  return list
+    .map((n) => ({
+      ...n,
+      share: use[n.value] == null ? null : Number((use[n.value]! * 100).toFixed(1)),
+    }))
+    .sort((a, b) => (b.share ?? -1) - (a.share ?? -1))
 })
 const current = computed(() => items.value.find((n) => n.value === model.value) ?? null)
 
@@ -125,6 +149,14 @@ const { live, menu, real, activate, menuProps } = useLazyField(420)
   align-items: center;
   gap: 6px;
   width: 100%;
+}
+.opt.with-share {
+  grid-template-columns: minmax(0, 1fr) 30px 30px 44px;
+}
+.opt-share {
+  font-size: 11px;
+  color: var(--text-3);
+  text-align: right;
 }
 .opt-up,
 .opt-down {

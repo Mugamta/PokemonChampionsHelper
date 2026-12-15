@@ -47,6 +47,7 @@
           v-model:alt-on="state.altOn"
           :index="0"
           :species-ids="reg.selectableSpecies.value"
+          usage-hints
         />
       </aside>
 
