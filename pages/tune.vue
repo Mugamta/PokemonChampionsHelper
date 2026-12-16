@@ -1,6 +1,7 @@
 <!--
   세부조정: 내 포켓몬 하나를 사용률 상위 포켓몬들(가장 많이 쓴 배치)과 견주어 본다.
-  공격 = 내 기술 → 상대 (몇 타에 잡히나), 내구 = 상대 주력기(채용률 33% 이상 공격기) → 나 (몇 번 버티나).
+  공격 = 내 기술 → 상대 (몇 타에 잡히나), 내구 = 상대 주력기(채용률 33% 이상 공격기) → 나 (몇 번 버티나),
+  결정력·내구 순 = 상대 + 나를 결정력/물리·특수내구 순으로 (투자 단계 범위, components/tune/RankList.vue).
   배분·성격·도구를 고치면 바로 다시 계산. 상태·계산: composables/useTune.ts, 분류: utils/tune.ts
 -->
 <template>
@@ -166,6 +167,7 @@
         <UiPageLoading v-if="tune.opps.value === undefined" />
         <p v-else-if="!tune.opps.value" class="muted note">{{ t('tune.noStats') }}</p>
         <p v-else-if="!tune.me.value" class="muted note">{{ t('tune.empty') }}</p>
+        <TuneRankList v-else-if="tab === 'rank'" :query="query" @edit="openEdit" />
         <p v-else-if="tab === 'attack' && !tune.myMoves.value.length" class="muted note">
           {{ t('tune.noMoves') }}
         </p>
@@ -334,7 +336,7 @@
         </template>
       </section>
     </div>
-    <TuneOppEditor :id="editId" v-model:open="editOpen" :tab="tab" />
+    <TuneOppEditor :id="editId" v-model:open="editOpen" :tab="tab === 'rank' ? 'defense' : tab" />
   </div>
 </template>
 
@@ -402,7 +404,7 @@ const party = computed(() =>
   mine.slots.value.flatMap((s, i) => (s.species ? [{ i, species: s.species }] : [])),
 )
 
-const TABS = ['attack', 'defense'] as const
+const TABS = ['attack', 'defense', 'rank'] as const
 type Tab = (typeof TABS)[number]
 const tab = computed<Tab>({
   get: () => (TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'attack'),

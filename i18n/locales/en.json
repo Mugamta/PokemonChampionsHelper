@@ -1145,7 +1145,8 @@
     "saveBack": "Save to party slot {n}",
     "tab": {
       "attack": "Offense (my moves → them)",
-      "defense": "Bulk (their main moves → me)"
+      "defense": "Bulk (their main moves → me)",
+      "rank": "Power / Bulk ranking"
     },
     "search": "Search Pokémon",
     "summary": {
@@ -1222,6 +1223,61 @@
         "first": "Trick Room: opponent moves first",
         "last": "Trick Room: I move first"
       }
+    },
+    "rank": {
+      "metric": {
+        "label": "By",
+        "power": "Power",
+        "phys": "Physical bulk",
+        "spec": "Special bulk"
+      },
+      "cat": {
+        "all": "Physical + Special",
+        "physical": "Physical",
+        "special": "Special"
+      },
+      "sort": {
+        "max": "Max",
+        "now": "Current set",
+        "min": "Min",
+        "usage": "Usage"
+      },
+      "hint": {
+        "power": "Opponents use whichever of their main moves (or move slots if adjusted) hits you hardest; you use your strongest attacking move. Opponent values are effective power: multiplied by that move’s type effectiveness against you (0 if immune). Range = SP 0 ~ 32 + boosting nature in that stat (Atk for physical, SpA for special, Def for Body Press). Ability, item, stat stages, status and weather stay as they are.",
+        "bulk": "Bulk index = HP × Def (SpD) ÷ 0.411. Range = no investment ~ H32 + B(D)32 + boosting nature. Def/SpD stages and items (Assault Vest 1.5× SpD, Eviolite 1.5× Def and SpD; none under Magic Room) stay as they are (no ability modifiers). Opponent values are effective bulk, converted by the type effectiveness and power of your move that KOs them best (reference = your strongest move that hits that side).",
+        "powerRaw": "Opponents use their strongest main move (or move slots if adjusted); you use your strongest attacking move (no type matchup). Range = SP 0 ~ 32 + boosting nature in that stat (Atk for physical, SpA for special, Def for Body Press). Ability, item, stat stages, status and weather stay as they are.",
+        "bulkRaw": "Bulk index = HP × Def (SpD) ÷ 0.411 (no type matchup). Range = no investment ~ H32 + B(D)32 + boosting nature. Def/SpD stages and items (Assault Vest 1.5× SpD, Eviolite 1.5× Def and SpD; none under Magic Room) stay as they are (no ability modifiers)."
+      },
+      "legend": {
+        "range": "Range ({min} ~ {max}, ticks = steps between)",
+        "now": "Current set",
+        "mine": "Your current value"
+      },
+      "col": {
+        "mon": "Pokémon",
+        "move": "Move",
+        "range": "Range",
+        "now": "Now",
+        "vs": {
+          "power": "Their move → me",
+          "bulk": "My move → them"
+        }
+      },
+      "usageRank": "Usage #{n}",
+      "me": "You",
+      "noMove": "No attacking move",
+      "divider": {
+        "power": "{ko}",
+        "bulk": "With my {move} · {ko}"
+      },
+      "dividerHint": {
+        "power": "Dividers = how many hits the sorted effective power takes to KO your Pokémon. Left column = the actual damage % and guaranteed/possible N-hit KO of that move with the current set.",
+        "bulk": "Dividers = how many hits your reference move takes to KO a target with the sorted effective bulk. Left column = the actual damage % and guaranteed/possible N-hit KO of your best move.",
+        "powerRaw": "Dividers = how many hits the sorted power takes to KO your Pokémon at 1× effectiveness. Left column = the actual damage % and guaranteed/possible N-hit KO of that move with the current set (type matchup included).",
+        "bulkRaw": "Dividers = how many hits your reference move (your strongest move that hits that side) takes to KO a target with the sorted bulk at 1× effectiveness. Left column = the actual damage % and guaranteed/possible N-hit KO of your best move (type matchup included)."
+      },
+      "effective": "Effective (type matchup)",
+      "effectiveHint": "When on, opponent values include type effectiveness: power = the move that hits you hardest × its multiplier against you; bulk = converted by the matchup and power of your move that KOs them best."
     }
   },
   "patch": {

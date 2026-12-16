@@ -4,10 +4,21 @@
 
 import type { UsageSet } from './autoSet'
 import { STATUS_ABILITY_IMMUNE, STATUS_TYPE_IMMUNE } from './battleState'
-import type { FieldState } from './damage'
-import type { KoInfo } from './ko'
-import { effectiveSpeed } from './stats'
-import type { Move, StatTable, Status, Terrain, Weather } from './types'
+import { applyMod, calcDamage, type Combatant, type FieldState, type TypeChart } from './damage'
+import { holdsOnAtFull, koChance, type KoInfo } from './ko'
+import { bulkIndex } from './perfTable'
+import { applyBoost, calcStat, effectiveSpeed } from './stats'
+import type {
+  BoostKey,
+  Move,
+  Nature,
+  Pokemon,
+  StatTable,
+  Status,
+  Terrain,
+  TypeId,
+  Weather,
+} from './types'
 
 // ── 기준 ─────────────
 export const TUNE_TOP_N = 100 // 사용률 상위 몇 마리와 견주나
@@ -244,6 +255,147 @@ export const speedSign = (opp: number, mine: number) => Math.sign(opp - mine) as
 // 같은 우선도에서 누가 먼저 움직이나: 1 = 상대가 먼저, -1 = 내가 먼저, 0 = 동속 (트릭룸이면 느린 쪽이 먼저)
 export const moveOrderSign = (opp: number, mine: number, trickRoom: boolean) =>
   (trickRoom ? -speedSign(opp, mine) || 0 : speedSign(opp, mine)) as -1 | 0 | 1
+
+// ── 결정력·내구 순위 ─────────────
+// 상대마다(+ 나) 투자 단계별 값을 최소 ~ 최대 범위로. 단계는 성능표(utils/perfTable.ts)와 같다.
+//   결정력: 그 능력치(물리 = 공격, 특수 = 특공, 바디프레스 = 방어) SP 0 / 32 / 32 + ↑성격. 특성·도구·랭크·상태이상은 지금 그대로
+//   내구: H × B(D) ÷ 0.411 를 H0 / H32 / H32+B(D)32 / 같은 투자 + ↑성격. 방어·특방 랭크 + 도구(돌격조끼 특방 1.5배, 진화의휘석 방어·특방 1.5배 — 데미지 계산과 같은 4096 반올림) 반영. 특성 보정 없음
+export const RANK_POWER_STEPS = ['s0', 's32', 's32plus'] as const
+export const RANK_BULK_STEPS = ['h0', 'h32', 'hb32', 'hb32plus'] as const
+export type RankPowerStep = (typeof RANK_POWER_STEPS)[number]
+export type RankBulkStep = (typeof RANK_BULK_STEPS)[number]
+const plusNature = (stat: BoostKey): Nature => ({
+  id: '+',
+  plus: stat,
+  minus: stat === 'atk' ? 'spa' : 'atk',
+})
+// 결정력에 쓰는 능력치
+export const powerStat = (move: Pick<Move, 'id' | 'category'>): 'atk' | 'spa' | 'def' =>
+  move.id === 'bodypress' ? 'def' : move.category === 'physical' ? 'atk' : 'spa'
+// 결정력 단계의 실능치: 지금 실능치에서 그 능력치만 단계값으로 바꿈
+export function powerStepStats(
+  stats: StatTable,
+  base: StatTable,
+  stat: 'atk' | 'spa' | 'def',
+  step: RankPowerStep,
+): StatTable {
+  const sp = step === 's0' ? 0 : 32
+  return {
+    ...stats,
+    [stat]: calcStat(stat, base[stat], sp, step === 's32plus' ? plusNature(stat) : null),
+  }
+}
+// 내구 단계값 (RANK_BULK_STEPS 순서). k = 방어(물리) / 특방(특수), rank = 그 랭크
+// 내구 도구 보정 (4096 기준). side = 받는 쪽 (물리 = 방어, 특수 = 특방), 매직룸이면 부르는 쪽에서 item = ''
+export const bulkItemMod = (item: string, side: 'def' | 'spd') =>
+  item === 'eviolite' || (item === 'assaultvest' && side === 'spd') ? 6144 : 4096
+// k = 읽는 능력치 (원더룸이면 바뀐 쪽), mod = bulkItemMod
+export function bulkSteps(base: StatTable, k: 'def' | 'spd', rank = 0, mod = 4096): number[] {
+  const h0 = calcStat('hp', base.hp, 0)
+  const h32 = calcStat('hp', base.hp, 32)
+  const d = (sp: number, plus: boolean) =>
+    applyMod(applyBoost(calcStat(k, base[k], sp, plus ? plusNature(k) : null), rank), mod)
+  return [
+    bulkIndex(h0, d(0, false)),
+    bulkIndex(h32, d(0, false)),
+    bulkIndex(h32, d(32, false)),
+    bulkIndex(h32, d(32, true)),
+  ]
+}
+// 지금 배치의 내구
+export const bulkNow = (stats: StatTable, k: 'def' | 'spd', rank = 0, mod = 4096) =>
+  bulkIndex(stats.hp, applyMod(applyBoost(stats[k], rank), mod))
+
+// 순위 한 줄의 값: steps = 단계값(작은 → 큰), now = 지금 배치
+export interface RankValue {
+  steps: number[]
+  now: number
+}
+export const RANK_SORTS = ['max', 'now', 'min'] as const
+export type RankSort = (typeof RANK_SORTS)[number]
+export const rankKey = (v: RankValue, s: RankSort) =>
+  s === 'now' ? v.now : s === 'min' ? Math.min(...v.steps, v.now) : Math.max(...v.steps, v.now)
+// 큰 순 (값이 없으면 뒤로)
+export const compareRank = (a: RankValue | null, b: RankValue | null, s: RankSort) =>
+  (b ? rankKey(b, s) : -1) - (a ? rankKey(a, s) : -1)
+
+// ── 구분선 분류 ─────────────
+// 순위 목록의 구분선: 결정력 power(자속·도구·랭크·타입 상성은 이미 값에 들어 있음)인 공격이 def 에 맞으면 몇 타인가.
+// 가상의 공격(위력 100, 타입 없는 포켓몬, 공격·특공 = power / 100)으로 데미지 계산 → 확정/난수 N타 분류.
+// 가상 공격의 타입은 def 에게 상성 1배인 것 중 날씨·필드 보정을 받지 않는 타입부터 (노말은 반감열매(카리열매) 때문에 맨 뒤)
+const NEUTRAL_TYPES: readonly TypeId[] = [
+  'fighting',
+  'flying',
+  'poison',
+  'ground',
+  'rock',
+  'bug',
+  'ghost',
+  'steel',
+  'ice',
+  'dark',
+  'fairy',
+  'normal',
+]
+const neutralMove = (type: TypeId, category: 'physical' | 'special'): Move => ({
+  id: 'tuneneutral',
+  num: 0,
+  type,
+  category,
+  power: 100,
+  accuracy: null,
+  pp: 1,
+  priority: 0,
+  target: 'normal',
+  flags: [],
+  effects: [],
+})
+export function neutralKoBucket(
+  power: number,
+  category: 'physical' | 'special',
+  def: Combatant,
+  chart: TypeChart,
+  field: FieldState = {},
+): KoBucket {
+  const x = Math.max(1, Math.round(power / 100))
+  const atk: Combatant = {
+    species: { id: '', base: '', types: [], abilities: [], weight: 1 } as unknown as Pokemon,
+    stats: { hp: x, atk: x, def: x, spa: x, spd: x, spe: x },
+    ability: '',
+    item: '',
+  }
+  for (const type of NEUTRAL_TYPES) {
+    const r = calcDamage(neutralMove(type, category), atk, def, chart, field)
+    if (r.effectiveness !== 1) continue
+    const ko = koChance(r.rolls, def.hp ?? def.stats.hp, 4, holdsOnAtFull(atk, def))
+    return koBucket({
+      ko,
+      koHit: null,
+      hits: null,
+      koReal: null,
+      koRealUses: 1,
+      immune: false,
+      pctMax: 0,
+    })
+  }
+  return 'none'
+}
+
+// 정렬된 목록에 구분선(그룹 머리)을 넣을 자리: 위에서부터 지금까지보다 약한 분류가 처음 나오는 줄마다.
+// 타입·특성 때문에 순서가 조금 어긋나도 구분선은 위에서 아래로 약해지는 방향으로만 (null = 분류 없음, 건너뜀)
+export function dividerStarts(buckets: readonly (KoBucket | null)[]): Map<number, KoBucket> {
+  const out = new Map<number, KoBucket>()
+  let worst = -1
+  buckets.forEach((b, i) => {
+    if (b == null) return
+    const k = KO_BUCKETS.indexOf(b)
+    if (k > worst) {
+      worst = k
+      out.set(i, b)
+    }
+  })
+  return out
+}
 
 // ── 조정 무의미 ─────────────
 // 배분·성격으로 가장 단단하게: HP 32 + 방어(또는 특방) 32 + 그 능력 ↑ 성격. 특성·도구는 그대로

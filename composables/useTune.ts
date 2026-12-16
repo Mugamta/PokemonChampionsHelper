@@ -12,9 +12,18 @@ import { useAutoSet } from '~/composables/useAutoSet'
 import { useUsageKind } from '~/composables/useUsageKind'
 import type { Cell, ResolvedSlot } from '~/composables/useTeamCalc'
 import { topUsage, type UsageSet } from '~/utils/autoSet'
-import { isSpreadMove } from '~/utils/damage'
+import { isSpreadMove, powerIndex } from '~/utils/damage'
 import { slotSpecies } from '~/utils/teamSuggest'
 import {
+  bulkItemMod,
+  bulkNow,
+  bulkSteps,
+  powerStat,
+  powerStepStats,
+  RANK_POWER_STEPS,
+  compareKo,
+  neutralKoBucket,
+  type KoBucket,
   editMoves,
   mainMoves,
   slotMoves,
@@ -28,10 +37,11 @@ import {
   unavoidableOhko,
   emptyTuneField,
   type MainMove,
+  type RankValue,
   type TuneBoost,
   type TuneField,
 } from '~/utils/tune'
-import { emptySlot, type Status, type TeamSlot } from '~/utils/types'
+import { emptySlot, type Move, type Status, type TeamSlot } from '~/utils/types'
 
 const STORAGE_KEY = 'pch-tune-v1'
 
@@ -43,6 +53,7 @@ export interface TuneState {
   field: TuneField
   overrides: Record<string, TuneOverride> // 직접 조정한 상대 (통계 항목 id)
   speedColors: TuneSpeedColors
+  rankEffective: boolean // 결정력·내구 순: 타입 상성을 넣은 실질 값으로 (false = 상성 없는 값)
 }
 // 스피드 색 (#rrggbb, null = 테마 기본색)
 export interface TuneSpeedColors {
@@ -63,6 +74,7 @@ const emptyTune = (): TuneState => ({
   field: emptyTuneField(),
   overrides: {},
   speedColors: { faster: null, slower: null },
+  rankEffective: true,
 })
 
 // 견줄 상대 하나 (통계 배치)
@@ -88,6 +100,33 @@ export interface TuneRow {
   immune: MainMove[] // 나에게 무효라서 뺀 주력기
   speed: number // 상대 실전 스피드
 }
+
+// 결정력·내구 순위 한 줄 (opp = null 이면 내 포켓몬)
+export interface TuneRankPower extends RankValue {
+  move: string // 상대 = 나를 가장 아프게 때리는 기술, 나 = 결정력이 가장 높은 기술
+  eff: number // 나에게 들어가는 배율 (값에 곱해 둠, 내 줄은 1)
+}
+export interface TuneRankBulk extends RankValue {
+  move: string | null // 환산에 쓴 내 기술 (null = 그 쪽으로 받는 내 기술 없음 → 상성 없는 값)
+  eff: number
+}
+export interface TuneRankRow {
+  opp: TuneOpp | null
+  r: ResolvedSlot
+  power: Record<'all' | 'physical' | 'special', TuneRankPower | null> // 분류별 가장 높은 기술
+  bulk: Record<'phys' | 'spec', TuneRankBulk | RankValue | null> // null = 내 기술이 전부 무효
+  vs: TuneRankVs | null // 실제 결과 (상대 줄만)
+}
+export interface TuneRankVs {
+  power: Record<'all' | 'physical' | 'special', Cell | null> // 그 분류 최고 결정력 기술 → 나
+  phys: { move: string; cell: Cell | null } | null // 내 기술 중 방어로 받는 것 → 상대 (가장 강한 것)
+  spec: { move: string; cell: Cell | null } | null
+}
+// 맞는 쪽이 방어로 받나 특방으로 받나 (사이코쇼크류는 특수지만 방어)
+const hitsStat = (mv: Move) =>
+  mv.category === 'physical' || ['psyshock', 'psystrike', 'secretsword'].includes(mv.id)
+    ? 'def'
+    : 'spd'
 
 let hydrated = false
 
@@ -231,22 +270,33 @@ export function useTune() {
   const optsFor = (moveId: string) =>
     kind.value === 'double' && isSpreadMove(gd.move(moveId)) ? { spread: true } : {}
 
-  const rows = computed<TuneRow[]>(() => {
+  // 계산 공통: 필드(내가 때릴 때 / 맞을 때), 랭크·상태이상(상태이상은 걸릴 수 있는 포켓몬만,
+  // 조정한 상대는 따로 정한 랭크·상태이상이 있으면 그것), 내 공격·방어 combatant
+  const ctx = computed(() => {
     const r = me.value
-    const list = opps.value
-    if (!r || !list) return []
+    if (!r) return null
     const doubles = kind.value === 'double'
     const f = state.value.field
-    const atkField = tuneFieldState(f, 'opp', doubles)
-    const defField = tuneFieldState(f, 'mine', doubles)
-    // 랭크·상태이상 (상태이상은 걸릴 수 있는 포켓몬만)
-    // 조정한 상대는 따로 정한 랭크·상태이상이 있으면 그것
     const mon = (x: ResolvedSlot, side: 'mine' | 'opp', ov?: TuneOverride | null) => ({
       boosts: ov?.ranks ?? f.ranks[side],
       status: tuneStatus(ov?.status ?? f.status[side], x.species.types, x.ability),
     })
-    const myAtk = calc.combatant(calc.attackForm(r), mon(r, 'mine'))
-    const myDef = calc.combatant(r, mon(r, 'mine'))
+    return {
+      r,
+      f,
+      mon,
+      atkField: tuneFieldState(f, 'opp', doubles),
+      defField: tuneFieldState(f, 'mine', doubles),
+      myAtk: calc.combatant(calc.attackForm(r), mon(r, 'mine')),
+      myDef: calc.combatant(r, mon(r, 'mine')),
+    }
+  })
+
+  const rows = computed<TuneRow[]>(() => {
+    const c = ctx.value
+    const list = opps.value
+    if (!c || !list) return []
+    const { r, mon, atkField, defField, myAtk, myDef } = c
     // 가장 단단한 배분들 (조정 무의미 판정용, 지금 폼·특성·도구 그대로)
     const maxed = MAX_BULK.map((b) =>
       calc.combatant(r, { ...mon(r, 'mine'), stats: calc.statsWith(r, b.sp, b.nature) }),
@@ -281,6 +331,208 @@ export function useTune() {
     })
   })
 
+  // 결정력·내구 순위: 상대(opps) + 나. 결정력은 상대 = 주력기(조정했으면 그 슬롯의 공격기), 나 = 내 공격기 중 가장 높은 것.
+  // 계산 조건의 날씨·필드·랭크·상태이상을 반영 (원더룸이면 방어↔특방을 바꿔 읽음). 내구는 도구 보정(돌격조끼·휘석, 매직룸이면 없음)도
+  // ── 결정력·내구 순위 ─────────────
+  // 상대(opps) + 나. 계산 조건의 날씨·필드·랭크·상태이상 반영 (원더룸이면 방어↔특방을 바꿔 읽음), 내구는 도구 보정(돌격조끼·휘석, 매직룸이면 없음)도.
+  // 상대 줄은 타입 상성까지 넣은 실질 값:
+  //   결정력 = 그 분류에서 나를 가장 아프게 때리는 기술의 결정력 × 나에게 들어가는 배율 (무효면 0)
+  //   내구 = 내 기술 중 그 상대를 가장 잘 잡는 기술 기준으로, 내 기준 기술(그 쪽으로 받는 내 기술 중 결정력이 가장 높은 것)로 환산:
+  //          내구 × 기준 결정력 ÷ (그 기술 결정력 × 배율). 전부 무효면 null
+  // 내 줄은 상성 없는 값. vs = 지금 배치 기준 실제 결과 칸
+  const rankPower = (
+    x: ResolvedSlot,
+    side: 'mine' | 'opp',
+    ov: TuneOverride | null | undefined,
+    id: string,
+    stats?: ResolvedSlot['stats'],
+  ) => {
+    const f = state.value.field
+    const mv = gd.move(id)
+    // 속임수는 상대 공격으로 계산하는 기술이라 뺌 (성능표와 같음)
+    if (!mv || mv.category === 'status' || id === 'foulplay') return null
+    const a = calc.attackForm(x)
+    const atk = calc.combatant(a, {
+      status: tuneStatus(ov?.status ?? f.status[side], x.species.types, x.ability),
+      boosts: ov?.ranks ?? f.ranks[side],
+      stats,
+    })
+    const v = powerIndex(mv, atk, tuneFieldState(f, 'opp', kind.value === 'double'))
+    return v == null ? null : Math.floor(v * (calc.hits(x, id)?.expFactor ?? 1))
+  }
+  // 결정력 단계값 (RANK_POWER_STEPS 순서)
+  const powerSteps = (
+    x: ResolvedSlot,
+    side: 'mine' | 'opp',
+    ov: TuneOverride | null | undefined,
+    id: string,
+  ) => {
+    const a = calc.attackForm(x)
+    const stat = powerStat(gd.move(id)!)
+    return RANK_POWER_STEPS.map(
+      (st) => rankPower(x, side, ov, id, powerStepStats(a.stats, a.species.stats, stat, st)) ?? 0,
+    )
+  }
+  const bulkOf = (x: ResolvedSlot, side: 'mine' | 'opp', ov?: TuneOverride | null) => {
+    const f = state.value.field
+    const ranks = ov?.ranks ?? f.ranks[side]
+    const one = (k: 'def' | 'spd'): RankValue => {
+      const kk = f.rooms.wonderroom ? (k === 'def' ? 'spd' : 'def') : k
+      const mod = bulkItemMod(f.rooms.magicroom ? '' : x.slot.item, k)
+      return {
+        steps: bulkSteps(x.species.stats, kk, ranks[k], mod),
+        now: bulkNow(x.stats, kk, ranks[k], mod),
+      }
+    }
+    return { phys: one('def'), spec: one('spd') }
+  }
+
+  // 내 줄 + 내구 환산 기준 (그 쪽으로 받는 내 기술 중 결정력이 가장 높은 것)
+  const myRank = computed(() => {
+    const r = me.value
+    if (!r) return null
+    const raw = new Map<string, number>()
+    for (const id of myMoves.value) {
+      const v = rankPower(r, 'mine', null, id)
+      if (v != null) raw.set(id, v)
+    }
+    const power: TuneRankRow['power'] = { all: null, physical: null, special: null }
+    const ref: Record<'def' | 'spd', { move: string; power: number } | null> = {
+      def: null,
+      spd: null,
+    }
+    for (const [id, now] of raw) {
+      const mv = gd.move(id)!
+      const v: TuneRankPower = { move: id, steps: powerSteps(r, 'mine', null, id), now, eff: 1 }
+      for (const k of ['all', mv.category as 'physical' | 'special'] as const)
+        if (!power[k] || now > power[k]!.now) power[k] = v
+      const sd = hitsStat(mv)
+      if (!ref[sd] || now > ref[sd]!.power) ref[sd] = { move: id, power: now }
+    }
+    const row: TuneRankRow = {
+      opp: null,
+      r,
+      power,
+      bulk: bulkOf(r, 'mine'),
+      vs: null,
+    }
+    return { row, raw, ref }
+  })
+
+  const ranking = computed<TuneRankRow[]>(() => {
+    const list = opps.value
+    const c = ctx.value
+    const mine = myRank.value
+    if (!list || !c || !mine) return []
+    // 실질 값을 끄면 배율을 곱하지 않고, 결정력 기술도 결정력이 가장 높은 것으로 고름
+    const effective = state.value.rankEffective
+    const scale = (v: RankValue, k: number): RankValue => ({
+      steps: v.steps.map((x) => Math.floor(x * k)),
+      now: Math.floor(v.now * k),
+    })
+    const out: TuneRankRow[] = list.map((opp) => {
+      const ov = opp.edited
+      const oppAtk = calc.combatant(calc.attackForm(opp.r), c.mon(opp.r, 'opp', ov))
+      const oppDef = calc.combatant(opp.r, c.mon(opp.r, 'opp', ov))
+      // 결정력: 그 분류에서 나를 가장 아프게 때리는 기술
+      const power: TuneRankRow['power'] = { all: null, physical: null, special: null }
+      const powerCell: TuneRankVs['power'] = { all: null, physical: null, special: null }
+      for (const { id } of opp.main) {
+        const now = rankPower(opp.r, 'opp', ov, id)
+        if (now == null) continue
+        const mv = gd.move(id)!
+        const cell = calc.cell(id, oppAtk, c.myDef, c.defField, optsFor(id))
+        const eff = cell?.effectiveness ?? 1
+        const v: TuneRankPower = {
+          move: id,
+          ...scale({ steps: powerSteps(opp.r, 'opp', ov, id), now }, effective ? eff : 1),
+          eff,
+        }
+        for (const k of ['all', mv.category as 'physical' | 'special'] as const) {
+          const cur = powerCell[k]
+          const prev = power[k]
+          const better =
+            !prev ||
+            (effective
+              ? compareKo(cell, cur) < 0 || (compareKo(cell, cur) === 0 && v.now > prev.now)
+              : v.now > prev.now)
+          if (better) {
+            power[k] = v
+            powerCell[k] = cell
+          }
+        }
+      }
+      // 내구: 내 기술 중 그 상대를 가장 잘 잡는 것 기준으로 환산
+      const raw = bulkOf(opp.r, 'opp', ov)
+      const vsSide = (k: 'def' | 'spd') => {
+        let best: { move: string; cell: Cell | null } | null = null
+        for (const id of mine.raw.keys()) {
+          if (hitsStat(gd.move(id)!) !== k) continue
+          const cell = calc.cell(id, c.myAtk, oppDef, c.atkField, optsFor(id))
+          if (cell && (!best || compareKo(cell, best.cell) < 0)) best = { move: id, cell }
+        }
+        return best
+      }
+      const bulkSide = (k: 'def' | 'spd', vs: ReturnType<typeof vsSide>): TuneRankBulk | null => {
+        const v = raw[k === 'def' ? 'phys' : 'spec']
+        const ref = mine.ref[k]
+        if (!vs || !ref) return { ...v, eff: 1, move: null }
+        const eff = vs.cell?.effectiveness ?? 1
+        if (!effective) return { ...v, eff, move: vs.move }
+        if (eff === 0) return null
+        const p = mine.raw.get(vs.move) ?? ref.power
+        return { ...scale(v, ref.power / (p * eff)), eff, move: vs.move }
+      }
+      const phys = vsSide('def')
+      const spec = vsSide('spd')
+      return {
+        opp,
+        r: opp.r,
+        power,
+        bulk: { phys: bulkSide('def', phys), spec: bulkSide('spd', spec) },
+        vs: { power: powerCell, phys, spec },
+      }
+    })
+    out.push(mine.row)
+    return out
+  })
+
+  // 구분선 분류: 정렬 값(상성까지 넣은 실질 값)으로 가상의 위력 100 공격을 계산해 확1·난1·확2… 로
+  //   결정력 = 그 값의 공격이 지금 나에게, 내구 = 내 기준 기술 결정력이 그 내구의 상대에게
+  const neutralKo = (
+    metric: 'power' | 'phys' | 'spec',
+    row: TuneRankRow,
+    value: number,
+    move: string | null,
+  ): KoBucket | null => {
+    const c = ctx.value
+    const chart = gd.data.value?.types.chart
+    if (!c || !chart || !row.opp) return null
+    if (metric === 'power') {
+      const mv = move ? gd.move(move) : null
+      if (!mv || mv.category === 'status') return null
+      if (value <= 0) return 'none'
+      return neutralKoBucket(value, mv.category, c.myDef, chart, c.defField)
+    }
+    const ref = myRank.value?.ref[metric === 'phys' ? 'def' : 'spd']
+    if (!ref) return null
+    // 그 내구 지수가 되는 가상의 상대 (HP 는 지금 그대로, 방어 = 특방 = 지수 × 0.411 ÷ HP. 도구·랭크는 지수에 들어 있음)
+    const hp = row.r.stats.hp
+    const d = Math.max(1, Math.round((value * 0.411) / hp))
+    const def = {
+      ...calc.combatant(row.r),
+      stats: { ...row.r.stats, def: d, spd: d },
+      item: '',
+    }
+    return neutralKoBucket(ref.power, metric === 'phys' ? 'physical' : 'special', def, chart, {
+      ...c.atkField,
+      wonderRoom: false,
+    })
+  }
+  // 내구 구분선에 쓰는 내 기준 기술
+  const rankRefMove = (metric: 'phys' | 'spec') =>
+    myRank.value?.ref[metric === 'phys' ? 'def' : 'spd']?.move ?? null
+
   // 상대 조정 시작 (이미 조정 중이면 그대로) / 통계 배치로 되돌리기
   const editOpp = (opp: TuneOpp) => {
     if (state.value.overrides[opp.id]) return
@@ -297,5 +549,20 @@ export function useTune() {
     )
   }
 
-  return { state, me, mySpeed, myMoves, opps, rows, load, saveBack, kind, editOpp, resetOpp }
+  return {
+    state,
+    me,
+    mySpeed,
+    myMoves,
+    opps,
+    rows,
+    ranking,
+    neutralKo,
+    rankRefMove,
+    load,
+    saveBack,
+    kind,
+    editOpp,
+    resetOpp,
+  }
 }

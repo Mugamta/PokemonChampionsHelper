@@ -22,7 +22,19 @@ import {
   mainMoves,
   strongest,
   type KoCell,
+  bulkSteps,
+  bulkNow,
+  powerStat,
+  powerStepStats,
+  compareRank,
+  rankKey,
+  bulkItemMod,
+  neutralKoBucket,
+  dividerStarts,
 } from '../utils/tune'
+import { calcDamage, type Combatant } from '../utils/damage'
+import { bulkRow } from '../utils/perfTable'
+import { calcStats } from '../utils/stats'
 import type { UsageSet } from '../utils/autoSet'
 import type { Move } from '../utils/types'
 
@@ -252,5 +264,134 @@ describe('tuneSpeed', () => {
       mine: false,
       opp: false,
     })
+  })
+})
+
+// ── 결정력·내구 순위 ─────────────
+describe('결정력·내구 순위 단계', () => {
+  // 한카리아스 종족값
+  const base = { hp: 108, atk: 130, def: 95, spa: 80, spd: 85, spe: 102 }
+  const p = { stats: base } as unknown as Parameters<typeof bulkRow>[0]
+
+  it('내구 단계 = 성능표 내구와 같음 (랭크 포함)', () => {
+    expect(bulkSteps(base, 'def')).toEqual(bulkRow(p).phys)
+    expect(bulkSteps(base, 'spd', 2)).toEqual(bulkRow(p, 2).spec)
+    // 무투자 < H32 < H32+B32 < 성격
+    const s = bulkSteps(base, 'def')
+    expect([...s].sort((a, b) => a - b)).toEqual(s)
+  })
+
+  it('지금 배치의 내구 = H32 B32 성격 단계와 같음', () => {
+    const stats = calcStats(base, { hp: 32, def: 32 }, { id: 'impish', plus: 'def', minus: 'spa' })
+    expect(bulkNow(stats, 'def')).toBe(bulkSteps(base, 'def')[3])
+  })
+
+  it('내구 도구 보정: 돌격조끼 = 특방만, 휘석 = 둘 다 1.5배 (4096 반올림)', () => {
+    expect(bulkItemMod('assaultvest', 'spd')).toBe(6144)
+    expect(bulkItemMod('assaultvest', 'def')).toBe(4096)
+    expect(bulkItemMod('eviolite', 'def')).toBe(6144)
+    expect(bulkItemMod('', 'spd')).toBe(4096)
+    // 특방 실능치 105 → 157 (105 × 1.5 = 157.5, 4096 반올림은 .5 내림)
+    const stats = calcStats(base, { hp: 20, atk: 32, spe: 32 }, null)
+    expect(stats.spd).toBe(105)
+    expect(bulkNow(stats, 'spd', 0, 6144)).toBe(Math.floor((stats.hp * 157) / 0.411))
+    const plain = bulkSteps(base, 'spd')
+    const vest = bulkSteps(base, 'spd', 0, 6144)
+    vest.forEach((v, i) => expect(v).toBeGreaterThan(plain[i]!))
+  })
+
+  it('결정력 단계 실능치: 그 능력치만 바꿈', () => {
+    const stats = calcStats(base, { hp: 32, spe: 32 }, null)
+    const s0 = powerStepStats(stats, base, 'atk', 's0')
+    const max = powerStepStats(stats, base, 'atk', 's32plus')
+    expect(s0.atk).toBe(150)
+    expect(max.atk).toBe(200)
+    expect(max.spe).toBe(stats.spe)
+    expect(powerStat({ id: 'bodypress', category: 'physical' })).toBe('def')
+    expect(powerStat({ id: 'earthquake', category: 'physical' })).toBe('atk')
+    expect(powerStat({ id: 'dracometeor', category: 'special' })).toBe('spa')
+  })
+
+  it('정렬: 큰 순, 값이 없으면 뒤로', () => {
+    const a = { steps: [10, 20, 30], now: 25 }
+    const b = { steps: [15, 18, 22], now: 22 }
+    expect(rankKey(a, 'max')).toBe(30)
+    expect(rankKey(a, 'min')).toBe(10)
+    expect(rankKey(a, 'now')).toBe(25)
+    expect([b, null, a].sort((x, y) => compareRank(x, y, 'max'))).toEqual([a, b, null])
+    expect([a, b].sort((x, y) => compareRank(x, y, 'min'))).toEqual([b, a])
+  })
+})
+
+describe('등배 기준 구분선', () => {
+  const chart = JSON.parse(
+    readFileSync(new URL('../public/data/types.json', import.meta.url), 'utf8'),
+  ).chart
+  // 노말 단타입, HP 200 / 방어 100
+  const def = {
+    species: { id: 'x', types: ['normal'], abilities: [], weight: 50 },
+    stats: { hp: 200, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 },
+    ability: '',
+    item: '',
+  } as unknown as Combatant
+
+  it('결정력이 클수록 적은 타수, 단조', () => {
+    const order = ['sure1', 'chance1', 'sure2', 'chance2', 'more', 'none']
+    let prev = -1
+    for (let p = 200000; p >= 2000; p -= 2000) {
+      const k = order.indexOf(neutralKoBucket(p, 'physical', def, chart))
+      expect(k).toBeGreaterThanOrEqual(prev)
+      prev = k
+    }
+    expect(neutralKoBucket(200000, 'physical', def, chart)).toBe('sure1')
+    expect(neutralKoBucket(2000, 'physical', def, chart)).toBe('none')
+  })
+
+  it('가상 공격 = 위력 100 × 공격 (power / 100) 의 등배 데미지', () => {
+    // 노말 상대에게 등배인 격투가 아니라 고스트는 무효 → 처음 등배 타입(격투)로 계산
+    const mv = {
+      id: 't',
+      num: 0,
+      type: 'fighting',
+      category: 'physical',
+      power: 100,
+      accuracy: null,
+      pp: 1,
+      priority: 0,
+      target: 'normal',
+      flags: [],
+      effects: [],
+    }
+    const atk = {
+      species: { id: '', types: [], abilities: [], weight: 1 },
+      stats: { hp: 150, atk: 150, def: 150, spa: 150, spd: 150, spe: 150 },
+      ability: '',
+      item: '',
+    } as unknown as Combatant
+    // 격투는 노말에게 2배라 등배가 아님 → 비행(등배) 데미지와 같아야
+    const flying = calcDamage({ ...mv, type: 'flying' } as never, atk, def, chart)
+    expect(flying.effectiveness).toBe(1)
+    const b = neutralKoBucket(15000, 'physical', def, chart)
+    const hits = Math.ceil(200 / flying.max)
+    expect(['sure' + hits, 'chance' + hits, 'more', 'none']).toContain(b)
+  })
+
+  it('구분선 자리: 위에서부터 더 약한 분류가 처음 나올 때만', () => {
+    const m = dividerStarts([
+      'sure1',
+      'sure1',
+      'chance1',
+      'sure1',
+      'sure2',
+      null,
+      'chance1',
+      'none',
+    ])
+    expect([...m.entries()]).toEqual([
+      [0, 'sure1'],
+      [2, 'chance1'],
+      [4, 'sure2'],
+      [7, 'none'],
+    ])
   })
 })
