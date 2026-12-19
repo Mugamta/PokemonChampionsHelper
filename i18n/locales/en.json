@@ -1678,5 +1678,36 @@
       "sendOut": "Sent out: {to}",
       "maxHpDiff": "Max HP in game {game} ≠ app {app} (check stat points)"
     }
+  },
+  "partyRecog": {
+    "button": "From screenshot",
+    "buttonHint": "Fill all 6 from screenshots of the in-game party summary (Abilities / Stats tabs)",
+    "title": "Enter my party from screenshots",
+    "hint": "Paste (Ctrl+V), drop or pick a screenshot of the in-game Box → party summary screen. Add one of the \"Abilities\" tab and one of the \"Stats\" tab to fill everything.",
+    "tabsHint": "Any order. Adding the same tab again replaces it",
+    "tab": {
+      "ability": "Abilities tab",
+      "status": "Stats tab"
+    },
+    "working": "Reading text… ({done}/{total})",
+    "err": {
+      "notFound": "Couldn't find the 6 cards of the party summary. Make sure the whole screen is in the screenshot.",
+      "noTab": "Couldn't tell which tab this is. Include the tab buttons at the top.",
+      "error": "Couldn't read the image or load text recognition."
+    },
+    "unsure": "Check: {what}",
+    "field": {
+      "species": "Pokémon",
+      "ability": "ability",
+      "item": "item",
+      "moves": "moves",
+      "stats": "stats don't add up (nature / stat points)"
+    },
+    "notRead": "Couldn't read this card (left empty when applied)",
+    "noStatus": "No Stats tab yet, so nature and stat points are defaults (Serious, 0).",
+    "noAbility": "No Abilities tab yet, so ability, item, moves and gender are empty.",
+    "applyHint": "Replaces all 6 slots of my party. Nature and stat points are worked out from the stats",
+    "apply": "Apply to my party",
+    "replace": "Replace all 6 slots of my party with the screenshots? What you entered now will be lost."
   }
 }

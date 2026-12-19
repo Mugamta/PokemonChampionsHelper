@@ -24,7 +24,19 @@ import {
   type Rect,
   type Rgba,
 } from '~/utils/screenRecog'
-import type { Gender } from '~/utils/types'
+import {
+  abilityRects,
+  cardGender,
+  findCards,
+  nameRect,
+  parseNumber,
+  statusRects,
+  summaryTab,
+  whiteTextPrep,
+  type CardRead,
+  type SummaryRead,
+} from '~/utils/partyRecog'
+import { STAT_KEYS, type Gender } from '~/utils/types'
 
 export type OcrLang = 'ko' | 'ja' | 'en'
 const TESS_LANG: Record<OcrLang, string> = { ko: 'kor', ja: 'jpn', en: 'eng' }
@@ -191,7 +203,12 @@ export function useScreenRecog() {
     return digitWorker
   }
   // 원본 이미지의 사각형 r 을 줄 높이 64px 정도로 키워 OCR 전처리 후 읽기 (작은 글자는 Tesseract 가 잘 못 읽음)
-  const readLine = async (worker: import('tesseract.js').Worker, src: ImageBitmap, r: Rect) => {
+  const readLine = async (
+    worker: import('tesseract.js').Worker,
+    src: ImageBitmap,
+    r: Rect,
+    prep: (img: Rgba) => Uint8ClampedArray = ocrPrep,
+  ) => {
     const k = Math.max(1, 64 / Math.max(r.h, 1))
     const W = Math.max(1, Math.round(r.w * k))
     const H = Math.max(1, Math.round(r.h * k))
@@ -199,7 +216,7 @@ export function useScreenRecog() {
     g.imageSmoothingQuality = 'high'
     g.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, W, H)
     const d = g.getImageData(0, 0, W, H)
-    d.data.set(ocrPrep(d))
+    d.data.set(prep(d))
     g.putImageData(d, 0, 0)
     const input = 'toDataURL' in canvas ? canvas : await canvas.convertToBlob()
     const res = await worker.recognize(input as HTMLCanvasElement | Blob)
@@ -359,6 +376,75 @@ export function useScreenRecog() {
     return out
   }
 
+  /**
+   * 파티 요약 화면(능력 / 스테이터스 탭) → 카드 6장에서 읽은 글자. 글자 → id 는 utils/partyRecog.ts resolveParty.
+   * 카드를 못 찾으면 'notFound', 탭을 모르면 'noTab', 이미지가 깨졌거나 글자 인식을 못 불러오면 'error'.
+   * onProgress(읽은 줄, 전체 줄) — 줄마다 OCR 이라 수 초 걸린다.
+   */
+  const recognizeSummary = async (
+    src: Blob | ImageBitmap,
+    ocrLang: OcrLang,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<SummaryRead | 'notFound' | 'noTab' | 'error'> => {
+    const pre = await prepare(src)
+    if (!pre) return 'error'
+    const { bmp, img, crop, up } = pre
+    const cards = findCards(img)
+    if (!cards) return 'notFound'
+    const tab = summaryTab(img, cards)
+    if (!tab) return 'noTab'
+    const crops = await Promise.all(
+      cards.map((c) => {
+        // 카드 위로 삐져나온 아이콘까지 + 이름
+        const y = Math.max(0, Math.round(c.y - c.h * 0.15))
+        return crop({
+          x: Math.round(c.x),
+          y,
+          w: Math.round(c.w * 0.42),
+          h: Math.round(c.y + c.h * 0.27 - y),
+        })
+      }),
+    )
+    try {
+      const text = await getOcr(ocrLang)
+      const digits = tab === 'status' ? await getDigitOcr() : null
+      const perCard = tab === 'ability' ? 7 : 13
+      const total = perCard * cards.length
+      let done = 0
+      const read = async (w: import('tesseract.js').Worker, r: Rect) => {
+        const t = (await readLine(w, bmp, up(r), whiteTextPrep)).trim()
+        onProgress?.(++done, total)
+        return t
+      }
+      const out: CardRead[] = []
+      for (const c of cards) {
+        const card: CardRead = {
+          nameText: await read(text, nameRect(c)),
+          gender: cardGender(img, c),
+        }
+        if (tab === 'ability') {
+          const r = abilityRects(c)
+          card.abilityText = await read(text, r.ability)
+          card.itemText = await read(text, r.item)
+          card.moveTexts = []
+          for (const m of r.moves) card.moveTexts.push(await read(text, m))
+        } else {
+          const r = statusRects(c)
+          card.stats = {}
+          for (const k of STAT_KEYS) {
+            const value = parseNumber(await read(digits!, r[k].value))
+            const sp = parseNumber(await read(digits!, r[k].sp))
+            card.stats[k] = { value, sp }
+          }
+        }
+        out.push(card)
+      }
+      return { tab, cards: out, crops }
+    } catch {
+      return 'error'
+    }
+  }
+
   // ── 화면 공유 (캡처보드 화면 등). 한 번 허락하면 공유를 멈출 때까지 같은 화면을 다시 캡처 ─────────────
   /** 공유 중인 화면의 지금 프레임 (처음이면 공유할 화면을 고르게 함, 취소하면 null) */
   const grabFrame = async (): Promise<ImageBitmap | null> => {
@@ -393,6 +479,7 @@ export function useScreenRecog() {
     result,
     recognize,
     recognizeBattle,
+    recognizeSummary,
     canCapture,
     capturing: computed(() => !!stream.value),
     grabFrame,

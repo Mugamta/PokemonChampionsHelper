@@ -11,7 +11,8 @@ components/
                        TypeGroup(포켓몬 타입 + 방어 상성 툴팁), TypeTip(상성 툴팁 내용)
   team/                SlotEditor(슬롯 편집), SlotCard(읽기 전용 카드), SpeciesPicker / ItemPicker / MovePicker / NaturePicker,
                        FormToggle(배틀 폼 토글 / 캐스퐁 날씨 버튼), PreviewConditions(결정력 미리보기 조건: 날씨·필드·상태이상·랭크),
-                       TypeConsistency(파티 전원에게 1배 이상 들어가는 공격 타입 한 줄)
+                       TypeConsistency(파티 전원에게 1배 이상 들어가는 공격 타입 한 줄),
+                       PartyRecog(파티 화면 "스크린샷으로 입력" 버튼 + 다이얼로그: 게임 파티 요약 화면 → 내 파티 6칸)
   battle/              EntryView(선출), BattleView(배틀) 와 그 하위 패널들 (DamageInput = 데미지 / 체력 전후 입력칸,
                        ActionPanel = 이번 턴 행동 → 칸마다 ActionSlot + 상대 확정 OppConfirm)
                        (SpeedPanel = 상대 스피드 구간 막대, EstimatePanel = 상대 배분 추정, SlotMini = 선출 화면의 접은 슬롯 한 줄,
@@ -31,7 +32,8 @@ utils/                 순수 계산 (tests/ 에서 테스트): types.ts, stats.
                        speedInference.ts(선후공 → 상대 스피드 구간), statInference.ts(데미지 → 상대 배분 격자),
                        perfTable.ts(성능표 내구·결정력·스피드), autoSet.ts(상대 포켓몬 자동 배치), accuracy.ts(명중·급소),
                        recommend.ts(추천 플레이 이득표·점수), pickRecommend.ts(선출 조합 순위), vs.ts(VS 화면 상태·필드·행동 순서), tune.ts(세부조정 주력기·KO 분류·집계),
-                       screenRecog.ts(선출 화면 스크린샷 → 칸 찾기·아이콘 매칭·성별 기호·OCR 글자 보정 / 배틀 화면 → 이름표 찾기·아이콘·HP 바·HP 글자)
+                       screenRecog.ts(선출 화면 스크린샷 → 칸 찾기·아이콘 매칭·성별 기호·OCR 글자 보정 / 배틀 화면 → 이름표 찾기·아이콘·HP 바·HP 글자),
+                       partyRecog.ts(파티 요약 화면 → 카드 6장·탭·글자 칸·성별, 실능치 → 성격·능력 포인트 역산, 읽은 글자 → 슬롯 값)
 plugins/locale.client.ts  언어 선택 (localStorage 'pch_lang' → 브라우저 언어 → en)
 plugins/theme.client.ts   화면 테마 낮/밤/시스템 (localStorage 'pch_theme', 없으면 시스템) → <html data-theme> + Vuetify 테마
 plugins/page-loading.client.ts  페이지 이동 시 로딩 오버레이(UiPageLoading, "도감을 불러오는 중") 를 먼저 그린 뒤 이동, page:finish·page:loading:end 에서 끔. 같은 페이지(라우트 레코드) 안의 이동은 제외
@@ -63,7 +65,7 @@ Nuxt 컴포넌트 이름은 폴더 접두사가 붙는다: `components/team/Slot
 | 라우트 | 컴포넌트 | 내용 |
 |---|---|---|
 | `/` | pages/index.vue | 모드 카드, 현재 레귤레이션, 파티 진행도 |
-| `/party` | pages/party.vue → TeamSlotEditor ×6 | 포켓몬/성별(TeamGenderToggle, 둘 다 가능한 종만 ♂/♀)/특성/도구/성격/능력P/기술, 실능치·HP 배수·내구·결정력, 결정력 미리보기 조건, "통계 추천" 버튼(사용률 통계가 있는 포켓몬) |
+| `/party` | pages/party.vue → TeamSlotEditor ×6 | 포켓몬/성별(TeamGenderToggle, 둘 다 가능한 종만 ♂/♀)/특성/도구/성격/능력P/기술, 실능치·HP 배수·내구·결정력, 결정력 미리보기 조건, "통계 추천" 버튼(사용률 통계가 있는 포켓몬). 위쪽 "스크린샷으로 입력" = TeamPartyRecog: 게임의 박스 → 파티 요약 화면 "능력" 탭(종·성별·특성·도구·기술)·"스테이터스" 탭(실능치·능력 포인트) 스크린샷 → 6마리, 성격은 실능치로 역산, 확인 후 6칸 덮어쓰기 |
 | `/single`, `/double` | BattleEntryView(mode) | 위 단계 표시(상대 입력 → 선출 → 배틀 시작), 왼쪽 내 파티(기본 한 줄, 눌러서 선출), 가운데 데미지 표(방향 탭 · 계산 조건 버튼 · 자세히), 오른쪽 상대 6마리 입력(기본 이름 줄만 = SlotEditor brief, 포켓몬을 고르면 자동 배치 + "자동 배치" 버튼 + "스크린샷 인식" = BattleScreenRecog: 게임 선출 화면 스크린샷 붙여넣기·끌어 놓기·파일·화면 공유 → 상대 6마리·성별 인식, 후보를 눌러 고친 뒤 적용 / 내 쪽은 저장한 파티와 다른 점만 표시) |
 | `/single/battle`, `/double/battle` | BattleView(mode) | 필드 포켓몬 패널(상태·랭크 고치기는 접힘), 필드 상태(켜진 것만, "바꾸기"), 행동 입력·턴 적용, 예상 흐름, 가운데 아래 탭(예상 데미지 / 상대 기술 / 스피드 구간 / 배분 추정). 위쪽 "스크린샷"(싱글만) = BattleRecog: 배틀 중 화면 스크린샷 → 양쪽 필드 포켓몬·메가진화·HP 를 읽어 다른 점을 보여 주고 적용 |
 | `/stats` | pages/stats.vue → PerfBulkTable / PerfPowerTable / PerfSpeedTable | 포켓몬 성능표. 검색, 탭은 `?tab=bulk|power|speed` |
@@ -91,7 +93,7 @@ Nuxt 컴포넌트 이름은 폴더 접두사가 붙는다: `components/team/Slot
 | `useUsageKind()` | 사용률 통계 종류(싱글/더블) 선택, localStorage `pch_usage_kind`. 첫 화면·도감·파티 화면이 공유 (`TeamUsageKindToggle`) |
 | `useUsageSource()` / `useUsageLabel()` | 사용률 통계 **출처**(포챔스 = 기본 / Smogon) 선택, localStorage `pch_usage_source`, 앱 전체 공유 (`TeamUsageSourceToggle` — 통계·도감·첫 화면·파티·VS). `useGameData().usageMeta/usageTable/loadUsage` 와 `useUsageStats()` 가 출처를 따로 안 주면 이 값으로 경로를 고름(`usage/champions/`, `stats/champions/`). 포챔스는 채용률·사용 수·대면이 없어 그 칸을 숨기고, 추천 계산은 `usageScore`(순위)·`mateScore`(동료 순서) 로 대신 (utils/autoSet.ts). `useUsageLabel` = 출처별 자료 시점(`basis`: '2026-11' / 'M9 시즌 12/07')·많이 쓴 정도(`amount`: 사용 N회 / N위)·기간 이름 |
 | `useAutoSet(kind?)` | 상대 포켓몬 자동 배치: 현재 레귤레이션의 싱글/더블 사용률 통계(`public/data/usage/`, `usageSet`, kind 생략 시 `useUsageKind`)가 있으면 우선, 없으면 `utils/autoSet.ts` 규칙. 슬롯에 적용(`apply`, 같은 파티 도구 중복 피함). 표는 따로 받으므로 자동 배치 전에 `ready()` 를 기다린다 |
-| `useScreenRecog()` | 화면 인식의 브라우저 쪽: 이미지 디코딩(높이 480px 로 줄여 매칭, OCR 은 원본), 후보 스프라이트(현재 레귤레이션에서 고를 수 있는 포켓몬, 메가 제외)를 크기별로 줄인 캐시, tesseract.js OCR 워커(언어별, 동적 import), 화면 공유 스트림(한 번 허락하면 공유 중지까지 재사용). `recognize(blob, ocrLang)` → `result`(상대 먼저, 내 쪽 글자 인식은 이어서). `recognizeBattle(blob, { opp, mine })` = 배틀 화면 이름표(후보 = 그 진영 파티 + 메가 폼) → 폼·HP(바 + 숫자 OCR, 영어 숫자 전용 워커). `grabFrame()` = 공유 화면의 지금 프레임. 계산은 `utils/screenRecog.ts` |
+| `useScreenRecog()` | 화면 인식의 브라우저 쪽: 이미지 디코딩(높이 480px 로 줄여 매칭, OCR 은 원본), 후보 스프라이트(현재 레귤레이션에서 고를 수 있는 포켓몬, 메가 제외)를 크기별로 줄인 캐시, tesseract.js OCR 워커(언어별, 동적 import), 화면 공유 스트림(한 번 허락하면 공유 중지까지 재사용). `recognize(blob, ocrLang)` → `result`(상대 먼저, 내 쪽 글자 인식은 이어서). `recognizeBattle(blob, { opp, mine })` = 배틀 화면 이름표(후보 = 그 진영 파티 + 메가 폼) → 폼·HP(바 + 숫자 OCR, 영어 숫자 전용 워커). `recognizeSummary(blob, ocrLang, onProgress)` = 파티 요약 화면 카드 6장의 글자(흰 글자 전처리, 숫자는 숫자 전용 워커) → `SummaryRead`. `grabFrame()` = 공유 화면의 지금 프레임. 계산은 `utils/screenRecog.ts` |
 | `useVs()` | VS 화면 상태(localStorage `pch-vs-v1` 자동 저장), 포켓몬 변경·좌우 교체·초기화, 양방향 결과 `leftToRight` / `rightToLeft`, 행동 순서 `speed`. 상태 형식·필드 변환·순서 계산은 `utils/vs.ts` |
 | `useTune()` | 세부조정 화면: 내 포켓몬·계산 조건·조정한 상대 `overrides`(localStorage `pch-tune-v1`, 파티 슬롯 불러오기 `load`·반영 `saveBack`, 상대 조정 `editOpp`/`resetOpp`), 상대 목록 `opps`(사용률 상위 `TUNE_TOP_N`, `useAutoSet().build` 통계 배치 + 주력기 `mainMoves`), 내 실전 스피드 `mySpeed`, 칸 `rows`(상대 스피드 `speed`, 공격 = 내 기술 → 상대, 내구 = 상대 주력기 → 나, `useTeamCalc().cell`), 결정력·내구 순위 `ranking`(상대 + 나, 단계값 utils/tune.ts `powerStepStats`·`bulkSteps`, 실제 결과 `vs`), 구분선 분류 `neutralKo` |
 | `useBattle(mode)` | 배틀 상태 머신. `useState('battle-{mode}')` 에 저장(화면 이동해도 유지, 선출/상대 구성이 바뀌면 자동 초기화). 구현은 `composables/battle/*` 를 조립, 타입·상수는 `utils/battleState.ts` |

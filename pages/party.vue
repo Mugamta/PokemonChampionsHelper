@@ -52,6 +52,8 @@
         >
           {{ t('party.recOpen') }}
         </button>
+        <!-- 게임 파티 요약 화면 스크린샷 → 6칸 -->
+        <TeamPartyRecog @apply="applyRecog" />
         <span class="muted small">✓ {{ t('party.saved') }}</span>
         <button type="button" class="btn btn-sm btn-danger" @click="onReset">
           {{ t('common.reset') }}
@@ -106,7 +108,7 @@
 </template>
 
 <script setup lang="ts">
-import { emptySlot } from '~/utils/types'
+import { emptySlot, type TeamSlot } from '~/utils/types'
 
 // 넓은 화면에서 한 화면 배치 (layouts/default.vue)
 definePageMeta({ fit: true })
@@ -194,6 +196,16 @@ const applyRecommend = async (forms: string[]) => {
     mine.altOn.value[i] = null
   })
   recOpen.value = false
+}
+
+// 스크린샷으로 읽은 파티 적용 (6칸 모두 덮어씀 — 못 읽은 칸은 비움, 파티에 포켓몬이 있으면 확인)
+const applyRecog = (slots: (TeamSlot | null)[]) => {
+  if (mine.filled.value > 0 && !window.confirm(t('partyRecog.replace'))) return
+  mine.slots.value.forEach((_, i) => {
+    mine.slots.value[i] = slots[i] ?? emptySlot()
+    mine.megaOn.value[i] = true
+    mine.altOn.value[i] = null
+  })
 }
 
 const onReset = () => {
