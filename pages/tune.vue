@@ -1,7 +1,8 @@
 <!--
   세부조정: 내 포켓몬 하나를 사용률 상위 포켓몬들(가장 많이 쓴 배치)과 견주어 본다.
-  공격 = 내 기술 → 상대 (몇 타에 잡히나), 내구 = 상대 주력기(채용률 33% 이상 공격기) → 나 (몇 번 버티나),
-  결정력·내구 순 = 상대 + 나를 결정력/물리·특수내구 순으로 (투자 단계 범위, components/tune/RankList.vue).
+  결정력 조정(attack) = 내 기술 → 상대 (몇 타에 잡히나), 내구 조정(defense) = 상대 주력기(채용률 33% 이상 공격기) → 나 (몇 번 버티나),
+  스피드 조정(speed) = 상대 + 나를 실전 스피드 순으로 (components/tune/SpeedList.vue),
+  결정력·내구 순(rank) = 상대 + 나를 결정력/물리·특수내구 순으로 (투자 단계 범위, components/tune/RankList.vue).
   배분·성격·도구를 고치면 바로 다시 계산. 상태·계산: composables/useTune.ts, 분류: utils/tune.ts
 -->
 <template>
@@ -168,6 +169,7 @@
         <p v-else-if="!tune.opps.value" class="muted note">{{ t('tune.noStats') }}</p>
         <p v-else-if="!tune.me.value" class="muted note">{{ t('tune.empty') }}</p>
         <TuneRankList v-else-if="tab === 'rank'" :query="query" @edit="openEdit" />
+        <TuneSpeedList v-else-if="tab === 'speed'" :query="query" @edit="openEdit" />
         <p v-else-if="tab === 'attack' && !tune.myMoves.value.length" class="muted note">
           {{ t('tune.noMoves') }}
         </p>
@@ -203,38 +205,12 @@
             </button>
           </div>
 
-          <!-- 스피드: 내 실전 스피드 + 빠름/느림 색 (직접 고를 수 있음) -->
-          <div class="speed-row">
-            <span class="section-label" :title="t('tune.speed.hint')">{{
-              t('tune.speed.label')
-            }}</span>
-            <span class="muted">{{ t('tune.speed.mine') }}</span>
-            <b class="num">{{ tune.mySpeed.value }}</b>
-            <label v-for="k in SPEED_KEYS" :key="k" class="color-pick">
-              <input
-                type="color"
-                :value="state.speedColors[k] ?? themeColor(k)"
-                :aria-label="t('tune.speed.' + k)"
-                @input="state.speedColors[k] = ($event.target as HTMLInputElement).value"
-              />
-              {{ t('tune.speed.' + k) }}
-            </label>
-            <button
-              v-if="state.speedColors.faster || state.speedColors.slower"
-              type="button"
-              class="btn btn-sm"
-              @click="state.speedColors = { faster: null, slower: null }"
-            >
-              {{ t('tune.speed.resetColors') }}
-            </button>
-          </div>
-
           <div class="table-wrap panel">
             <table class="tune-table">
               <thead>
                 <tr>
                   <th class="num">#</th>
-                  <th>{{ t('tune.opp') }}</th>
+                  <TuneOppHead />
                   <template v-if="tab === 'attack'">
                     <th v-for="m in tune.myMoves.value" :key="m">
                       <span class="move-head">
@@ -249,40 +225,7 @@
               <tbody>
                 <tr v-for="row in visible" :key="row.row.opp.id">
                   <td class="num rank">{{ row.row.opp.rank }}</td>
-                  <td class="opp">
-                    <div class="opp-head">
-                      <UiPokeSprite :id="row.row.opp.r.species.id" :size="32" />
-                      <div class="opp-text">
-                        <span class="opp-name"
-                          >{{ gd.name('pokemon', row.row.opp.r.species.id) }}
-                          <span v-if="row.row.opp.edited" class="edited">{{
-                            t('tune.edit.edited')
-                          }}</span></span
-                        >
-                        <span class="opp-set muted">
-                          <UiItemIcon
-                            v-if="row.row.opp.slot.item"
-                            :id="row.row.opp.slot.item"
-                            :size="16"
-                          />
-                          {{ setText(row.row.opp) }}
-                        </span>
-                      </div>
-                      <TuneSpeedBadge
-                        class="speed"
-                        :speed="row.row.speed"
-                        :mine="tune.mySpeed.value"
-                      />
-                      <button
-                        type="button"
-                        class="btn btn-sm edit-btn"
-                        :title="t('tune.edit.button')"
-                        @click="openEdit(row.row.opp)"
-                      >
-                        {{ t('tune.edit.button') }}
-                      </button>
-                    </div>
-                  </td>
+                  <TuneOppCell :opp="row.row.opp" @edit="openEdit" />
                   <template v-if="tab === 'attack'">
                     <td
                       v-for="(c, k) in row.row.attack"
@@ -406,13 +349,13 @@ const party = computed(() =>
   mine.slots.value.flatMap((s, i) => (s.species ? [{ i, species: s.species }] : [])),
 )
 
-const TABS = ['attack', 'defense', 'rank'] as const
+const TABS = ['attack', 'defense', 'speed', 'rank'] as const
 type Tab = (typeof TABS)[number]
 const tab = computed<Tab>({
   get: () => (TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'attack'),
   set: (v) => router.replace({ query: { ...route.query, tab: v } }),
 })
-const SORTS = ['rank', 'result', 'speed'] as const
+const SORTS = ['rank', 'result'] as const
 const sort = ref<(typeof SORTS)[number]>('rank')
 const query = ref('')
 const bucket = ref<KoBucket | null>(null)
@@ -459,26 +402,12 @@ const shown = computed(() => {
         r.row.opp.id.includes(q)),
   )
   if (sort.value === 'result') return [...list].sort((a, b) => compareKo(a.best, b.best))
-  // 스피드 순: 실전 스피드가 빠른 상대부터 (동속은 사용률 순)
-  if (sort.value === 'speed') return [...list].sort((a, b) => b.row.speed - a.row.speed)
   return list
 })
 const { visible, sentinel } = useIncremental(shown, 40)
 
 const bucketLabel = (b: KoBucket) =>
   b === 'none' ? t('tune.none.' + tab.value) : t('tune.bucket.' + b)
-
-// ── 스피드 색 ─────────────
-const SPEED_KEYS = ['faster', 'slower'] as const
-// 색 고르기 칸의 처음 값: 지금 테마의 토큰 색 (테마를 바꾸면 다시 읽음)
-const theme = useThemeMode()
-const themeColor = (k: (typeof SPEED_KEYS)[number]) => {
-  void theme.value
-  if (!import.meta.client) return '#000000'
-  return getComputedStyle(document.documentElement)
-    .getPropertyValue('--speed-' + k)
-    .trim()
-}
 
 // ── 상대 조정 (다이얼로그) ─────────────
 const editOpen = ref(false)
@@ -488,18 +417,6 @@ const openEdit = (opp: TuneOpp) => {
   editId.value = opp.id
   editOpen.value = true
 }
-
-// 상대 배치 한 줄: 특성 · 성격 · 능력 포인트 (+ 이 상대만 따로 정한 랭크·상태이상)
-const setText = (o: TuneOpp) =>
-  [
-    gd.name('abilities', o.r.ability),
-    gd.name('natures', o.slot.nature),
-    (['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const).map((s) => o.slot.sp[s]).join('/'),
-    o.edited?.ranks && rankText(o.edited.ranks, (k) => t('stat.' + k)),
-    o.edited?.status && t('status.' + o.edited.status),
-  ]
-    .filter(Boolean)
-    .join(' · ')
 </script>
 
 <style scoped>
@@ -551,28 +468,6 @@ const setText = (o: TuneOpp) =>
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.speed-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 12px;
-}
-.color-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-}
-.color-pick input {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--field-border);
-  border-radius: 4px;
-  background: none;
-  cursor: pointer;
 }
 .bucket b {
   margin-left: 4px;
@@ -675,42 +570,8 @@ const setText = (o: TuneOpp) =>
   align-items: center;
   gap: 4px;
 }
-.opp {
-  /* 내용만큼만 (남는 폭은 기술 칸으로) */
-  width: 1%;
-  white-space: nowrap;
-}
-.edited {
-  margin-left: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent-text);
-}
-.speed {
-  margin-left: auto;
-}
-.edit-btn {
-  padding: 2px 8px;
-  font-size: 11px;
-}
-.opp-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.opp-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
 .opp-name {
   font-weight: 600;
-}
-.opp-set {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
 }
 td.best,
 .def-move.best {

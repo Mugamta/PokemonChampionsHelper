@@ -1,15 +1,15 @@
 <!--
   세부조정: 상대 하나 직접 조정 (VS 화면처럼). 특성·도구·성격·능력P·기술·메가 (TeamSlotEditor, 포켓몬은 고정)
   + 이 상대만의 랭크·상태이상 (끄면 계산 조건의 상대 진영 값). 고치면 바로 표에 반영, "통계 배치로" = 조정 취소.
-  공격·내구 탭 모두 반영 (내구 계산 기술 = 여기 기술 칸의 공격기, 처음엔 주력기).
-  아래쪽 = 지금 탭의 이 상대 결과 미리보기 (다이얼로그가 표를 가리므로). 상태: useTune().state.overrides[id]
+  모든 탭에 반영 (내구 계산 기술 = 여기 기술 칸의 공격기, 처음엔 주력기).
+  아래쪽 = 지금 탭의 이 상대 결과 미리보기 (다이얼로그가 표를 가리므로), 스피드 탭이면 제목 옆 실전 스피드. 상태: useTune().state.overrides[id]
 -->
 <template>
   <v-dialog v-model="open" max-width="520" scrollable>
     <section v-if="open && ov" class="panel panel-pad opp-editor">
       <h3 class="panel-title">
         {{ t('tune.edit.title', { name: gd.name('pokemon', ov.slot.species) }) }}
-        <TuneSpeedBadge v-if="row" :speed="row.speed" :mine="tune.mySpeed.value" />
+        <TuneSpeedBadge v-if="speed != null" :speed="speed" :mine="tune.mySpeed.value" />
         <span class="spacer" />
         <button
           type="button"
@@ -40,7 +40,7 @@
         />
       </div>
       <!-- 지금 탭의 이 상대 결과 (고치면 바로 바뀜) -->
-      <div v-if="row" class="result-pv">
+      <div v-if="tab !== 'speed' && row" class="result-pv">
         <span class="section-label">{{ t('tune.edit.preview.' + tab) }}</span>
         <div class="pv-list">
           <template v-if="tab === 'attack'">
@@ -75,7 +75,7 @@
 <script setup lang="ts">
 import { useTune } from '~/composables/useTune'
 
-const props = defineProps<{ id: string | null; tab: 'attack' | 'defense' }>()
+const props = defineProps<{ id: string | null; tab: 'attack' | 'defense' | 'speed' }>()
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
 const gd = useGameData()
@@ -83,6 +83,10 @@ const tune = useTune()
 
 const ov = computed(() => (props.id ? tune.state.value.overrides[props.id] : undefined))
 const row = computed(() => tune.rows.value.find((r) => r.opp.id === props.id))
+const speed = computed(() => {
+  const opp = props.tab === 'speed' && tune.opps.value?.find((o) => o.id === props.id)
+  return opp ? tune.oppSpeed(opp) : null
+})
 const myMoves = computed(() => tune.myMoves.value)
 
 // 이 상대만의 랭크·상태이상: 켜면 지금 공통 조건을 복사해서 시작

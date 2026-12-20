@@ -5,7 +5,7 @@
 // 남은 주력기 중 어떤 배분·성격(MAX_BULK)으로도 확정 1타인 것은 unavoidable (화면에서 "조정 무의미" 로 따로).
 // 상대는 하나씩 직접 조정할 수 있다 (overrides: 통계 항목 id → 슬롯·메가·랭크·상태이상, null 이면 공통 조건).
 // 조정한 상대의 내구 계산은 그 슬롯의 공격기로 (처음엔 주력기를 넣어 둠).
-// 상대마다 실전 스피드(speed)를 내 스피드(mySpeed)와 견줘 색으로 (색은 speedColors, null = 테마 기본색).
+// 상대마다 실전 스피드(oppSpeed)를 내 스피드(mySpeed)와 견줘 색으로 (색은 speedColors, null = 테마 기본색).
 // 내 포켓몬·조건·조정한 상대·스피드 색은 localStorage 'pch-tune-v1' 에 자동 저장 (파티에서 불러오거나 파티 슬롯에 반영). 분류·집계는 utils/tune.ts
 
 import { useAutoSet } from '~/composables/useAutoSet'
@@ -98,7 +98,6 @@ export interface TuneRow {
   attack: (Cell | null)[] // 내 기술 칸 (myMoves 순서)
   defense: TuneDefense[] // 상대 주력기 → 나 (나에게 무효인 기술은 뺌)
   immune: MainMove[] // 나에게 무효라서 뺀 주력기
-  speed: number // 상대 실전 스피드
 }
 
 // 결정력·내구 순위 한 줄 (opp = null 이면 내 포켓몬)
@@ -265,6 +264,7 @@ export function useTune() {
     )
   }
   const mySpeed = computed(() => (me.value ? speedOf(me.value, 'mine') : null))
+  const oppSpeed = (o: TuneOpp) => speedOf(o.r, 'opp', o.edited)
 
   // 더블이면 광역기 0.75배
   const optsFor = (moveId: string) =>
@@ -326,7 +326,6 @@ export function useTune() {
         attack: myMoves.value.map((m) => calc.cell(m, myAtk, oppDef, atkField, optsFor(m))),
         defense,
         immune,
-        speed: speedOf(opp.r, 'opp', opp.edited),
       }
     })
   })
@@ -553,6 +552,7 @@ export function useTune() {
     state,
     me,
     mySpeed,
+    oppSpeed,
     myMoves,
     opps,
     rows,

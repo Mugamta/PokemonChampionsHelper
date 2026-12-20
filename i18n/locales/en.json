@@ -1140,12 +1140,13 @@
   },
   "tune": {
     "title": "Tuning",
-    "sub": "Compare one of your Pokémon against the top {n} by usage (their most common sets). Offense = how many hits your moves need to KO them; Bulk = how many hits you take from their main moves (attacks used by {share}%+). Results update as you change spreads, nature or item. Lv. 50",
+    "sub": "Compare one of your Pokémon against the top {n} by usage (their most common sets). Power tuning = how many hits your moves need to KO them; Bulk tuning = how many hits you take from their main moves (attacks used by {share}%+); Speed tuning = who moves first. Results update as you change spreads, nature or item. Lv. 50",
     "fromParty": "Load from party",
     "saveBack": "Save to party slot {n}",
     "tab": {
-      "attack": "Offense (my moves → them)",
-      "defense": "Bulk (their main moves → me)",
+      "attack": "Power tuning",
+      "defense": "Bulk tuning",
+      "speed": "Speed tuning",
       "rank": "Power / Bulk ranking"
     },
     "search": "Search Pokémon",
@@ -1198,7 +1199,7 @@
       "button": "Edit",
       "edited": "Edited",
       "title": "Edit {name}",
-      "hint": "Set this opponent's set yourself. Applies to both the Offense and Bulk tabs; the Bulk tab uses the attacking moves here (starting with its main moves).",
+      "hint": "Set this opponent's set yourself. Applies to every tab; the Bulk tuning tab uses the attacking moves here (starting with its main moves).",
       "own": "Separate stat stages and status for this opponent",
       "reset": "Back to usage set",
       "done": "Done",
@@ -1211,7 +1212,9 @@
       "label": "Speed",
       "mine": "My actual Speed",
       "faster": "Opponent moves first",
+      "tie": "Speed tie",
       "slower": "I move first",
+      "colors": "Colors",
       "resetColors": "Default colors",
       "title": "Actual Speed {n}",
       "vs": {
