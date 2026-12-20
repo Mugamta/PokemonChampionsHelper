@@ -124,6 +124,10 @@ const reset = () => {
   flex-direction: column;
   gap: 8px;
 }
+/* 슬롯 카드는 overflow: hidden 이라 안 막으면 창 높이에 맞춰 찌그러져 기술 칸이 잘리고 스크롤도 안 생김 */
+.body-scroll > * {
+  flex-shrink: 0;
+}
 .hint {
   margin: 0;
   font-size: 12px;
