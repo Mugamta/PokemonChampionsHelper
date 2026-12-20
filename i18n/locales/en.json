@@ -1167,7 +1167,8 @@
     "sort": {
       "label": "Sort",
       "rank": "By usage",
-      "result": "By result"
+      "result": "By result",
+      "speed": "By speed"
     },
     "opp": "Opponent (usage set)",
     "mainMoves": "Main moves → me",

@@ -292,23 +292,25 @@
                       <UiDamageCell :cell="c" brief />
                     </td>
                   </template>
-                  <td v-else class="def-cell">
-                    <div
-                      v-for="d in row.row.defense"
-                      :key="d.move.id"
-                      class="def-move"
-                      :class="{ best: d.cell && d.cell === row.best }"
-                    >
-                      <span class="def-name">
-                        <UiTypeBadge :type="gd.move(d.move.id)!.type" small />
-                        {{ gd.name('moves', d.move.id) }}
-                        <span class="muted share num">{{ Math.round(d.move.share * 100) }}%</span>
-                      </span>
-                      <UiDamageCell :cell="d.cell" brief />
+                  <td v-else>
+                    <div class="def-grid">
+                      <div
+                        v-for="d in row.row.defense"
+                        :key="d.move.id"
+                        class="def-move"
+                        :class="{ best: d.cell && d.cell === row.best }"
+                      >
+                        <span class="def-name">
+                          <UiTypeBadge :type="gd.move(d.move.id)!.type" small />
+                          {{ gd.name('moves', d.move.id) }}
+                          <span class="muted share num">{{ Math.round(d.move.share * 100) }}%</span>
+                        </span>
+                        <UiDamageCell :cell="d.cell" brief />
+                      </div>
+                      <span v-if="row.row.immune.length" class="muted immune-note">{{
+                        t('tune.immuneMoves', { moves: moveNames(row.row.immune) })
+                      }}</span>
                     </div>
-                    <span v-if="row.row.immune.length" class="muted immune-note">{{
-                      t('tune.immuneMoves', { moves: moveNames(row.row.immune) })
-                    }}</span>
                   </td>
                 </tr>
               </tbody>
@@ -410,7 +412,7 @@ const tab = computed<Tab>({
   get: () => (TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'attack'),
   set: (v) => router.replace({ query: { ...route.query, tab: v } }),
 })
-const SORTS = ['rank', 'result'] as const
+const SORTS = ['rank', 'result', 'speed'] as const
 const sort = ref<(typeof SORTS)[number]>('rank')
 const query = ref('')
 const bucket = ref<KoBucket | null>(null)
@@ -456,7 +458,10 @@ const shown = computed(() => {
         gd.name('pokemon', r.row.opp.r.species.id).toLowerCase().includes(q) ||
         r.row.opp.id.includes(q)),
   )
-  return sort.value === 'result' ? [...list].sort((a, b) => compareKo(a.best, b.best)) : list
+  if (sort.value === 'result') return [...list].sort((a, b) => compareKo(a.best, b.best))
+  // 스피드 순: 실전 스피드가 빠른 상대부터 (동속은 사용률 순)
+  if (sort.value === 'speed') return [...list].sort((a, b) => b.row.speed - a.row.speed)
+  return list
 })
 const { visible, sentinel } = useIncremental(shown, 40)
 
@@ -711,10 +716,13 @@ td.best,
 .def-move.best {
   background: var(--hover);
 }
-.def-cell {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
+.def-grid {
+  display: grid;
+  /* 행마다 기술 칸의 세로줄을 맞춤: 한 줄에 최대 4칸(넘으면 다음 줄), 좁으면 칸 수를 줄임 */
+  grid-template-columns: repeat(auto-fill, minmax(max(150px, 22%), 1fr));
+  gap: 4px 8px;
+  /* 기술 칸 안쪽 여백만큼 당겨 머리글과 왼쪽을 맞춤 */
+  margin: 0 -4px;
 }
 .def-move {
   display: flex;

@@ -1167,7 +1167,8 @@
     "sort": {
       "label": "정렬",
       "rank": "사용률 순",
-      "result": "결과 순"
+      "result": "결과 순",
+      "speed": "스피드 순"
     },
     "opp": "상대 (통계 배치)",
     "mainMoves": "주력기 → 나",
