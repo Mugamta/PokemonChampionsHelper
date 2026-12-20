@@ -475,6 +475,28 @@ export const rawStat = (c: Combatant, k: BoostKey, field: FieldState) =>
     ? c.stats[k === 'def' ? 'spd' : 'def']
     : c.stats[k]
 
+// 방어(특방) 실능치 + 랭크 + 날씨·특성·도구 보정. 내구 지수(utils/perfTable.ts bulkValue)도 같은 값을 쓴다
+export function defenseValue(
+  c: Combatant,
+  k: 'def' | 'spd',
+  boost: number,
+  weather: Weather,
+  field: FieldState,
+): number {
+  const { types } = c.species
+  let v = applyBoost(rawStat(c, k, field), boost)
+  if (weather === 'sand' && k === 'spd' && types.includes('rock')) v = applyMod(v, M.x1_5)
+  if (weather === 'snow' && k === 'def' && types.includes('ice')) v = applyMod(v, M.x1_5)
+  let mod = 4096
+  if (k === 'def' && c.ability === 'furcoat') mod = chain(mod, M.x2)
+  if (k === 'def' && c.ability === 'marvelscale' && c.status) mod = chain(mod, M.x1_5)
+  if (k === 'def' && c.ability === 'grasspelt' && field.terrain === 'grassy')
+    mod = chain(mod, M.x1_5)
+  if (k === 'spd' && c.item === 'assaultvest') mod = chain(mod, M.x1_5)
+  if (c.item === 'eviolite') mod = chain(mod, M.x1_5)
+  return Math.max(1, applyMod(v, mod))
+}
+
 // 매직룸: 양쪽 도구를 없는 것으로
 export const withoutItems = (field: FieldState, ...cs: Combatant[]) =>
   field.magicRoom ? cs.map((c) => ({ ...c, item: '' })) : cs
@@ -592,7 +614,6 @@ export function calcDamage(
   const ab = attacker.ability
   const dAb = defender.ability
   const dHp = defender.hp ?? defender.stats.hp
-  const terrainNow = terrain
 
   // 방어 실능치
   const defStat =
@@ -600,19 +621,7 @@ export function calcDamage(
   let defBoost = defender.boosts?.[defStat] || 0
   if (ab === 'unaware' || IGNORES_DEF_BOOSTS.has(move.id)) defBoost = 0
   if (crit && defBoost > 0) defBoost = 0
-  let defense = applyBoost(rawStat(defender, defStat, field), defBoost)
-  if (weather === 'sand' && defStat === 'spd' && defender.species.types.includes('rock'))
-    defense = applyMod(defense, M.x1_5)
-  if (weather === 'snow' && defStat === 'def' && defender.species.types.includes('ice'))
-    defense = applyMod(defense, M.x1_5)
-  let defMod = 4096
-  if (defStat === 'def' && dAb === 'furcoat') defMod = chain(defMod, M.x2)
-  if (defStat === 'def' && dAb === 'marvelscale' && defender.status) defMod = chain(defMod, M.x1_5)
-  if (defStat === 'def' && dAb === 'grasspelt' && terrainNow === 'grassy')
-    defMod = chain(defMod, M.x1_5)
-  if (defStat === 'spd' && defender.item === 'assaultvest') defMod = chain(defMod, M.x1_5)
-  if (defender.item === 'eviolite') defMod = chain(defMod, M.x1_5)
-  defense = Math.max(1, applyMod(defense, defMod))
+  const defense = defenseValue(defender, defStat, defBoost, weather, field)
 
   return finishDamage({
     move,

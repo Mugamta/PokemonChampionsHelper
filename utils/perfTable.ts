@@ -1,15 +1,23 @@
 // utils/perfTable.ts
 // 포켓몬 성능표 (pages/stats.vue) 계산. 레벨 50, 도구 없음(스피드의 구애스카프 제외), 날씨·필드 없음 기준.
 //   - 내구: 물리/특수 내구 지수(H × B(D) / 0.411, 파티 화면과 같은 식)를 H0 / H32 / H32+B(D)32 / 같은 투자 + 성격 보정으로
+//     스스로 켤 수 있는 특성·도구 보정(bulkRows)은 줄을 따로, 돌격조끼는 선택
 //   - 결정력: 타입별로 결정력이 가장 높은 기술. 그 기술에 페널티(반동·능력 하락·명중 100 미만 등)가 있으면
 //     페널티 없고 명중 100 인 차선 기술도 함께. 공격(특공) SP 0 / 32 / 32+성격.
 //     타수가 랜덤인 연속기는 타수 확률에 따른 기댓값 + [최소, 최대]
 //   - 스피드: S0 / S32 / S32+성격 / 스카프 S32 / 스카프 S32+성격. 스피드 특성이 있으면 특성 보정 줄을 따로
 //   - 랭크: 내구는 방어·특방, 결정력은 공격·특공(바디프레스는 방어), 스피드는 스피드 랭크
 
-import { effectiveMoveType, hitInfo, powerIndex, type Combatant } from './damage'
-import { applyBoost, calcStat, effectiveSpeed, type SpeedContext } from './stats'
-import type { BoostKey, Move, Nature, Pokemon, StatTable, TypeId } from './types'
+import {
+  defenseValue,
+  effectiveMoveType,
+  hitInfo,
+  powerIndex,
+  type Combatant,
+  type FieldState,
+} from './damage'
+import { calcStat, effectiveSpeed, type SpeedContext } from './stats'
+import type { BoostKey, Move, Nature, Pokemon, StatTable, Status, TypeId, Weather } from './types'
 import { vsPriority } from './vs'
 
 // 한 능력치만 올리는 성격 (실능치 계산용)
@@ -29,21 +37,109 @@ export interface BulkRow {
 }
 // 내구 지수 = HP × 방어(특방) / 0.411 (파티 화면과 같은 식)
 export const bulkIndex = (hp: number, d: number) => Math.floor((hp * d) / 0.411)
-// rank: 방어·특방 랭크
-export function bulkRow(p: Pokemon, rank = 0): BulkRow {
+// HP 가 가득일 때 받는 데미지가 절반인 특성 → 내구 2배
+const FULL_HP_HALF = new Set(['multiscale', 'shadowshield'])
+// 특성·도구·날씨·상태이상·랭크 보정까지 넣은 내구 지수 (방어 보정은 데미지 계산과 같은 함수).
+// 상대 기술에 따라 달라지는 보정(필터·두꺼운지방·복슬복슬·반감열매 등)과 벽은 넣지 않는다
+export function bulkValue(c: Combatant, k: 'def' | 'spd', field: FieldState = {}): number {
+  const self = field.magicRoom ? { ...c, item: '' } : c
+  const v = bulkIndex(
+    c.stats.hp,
+    defenseValue(self, k, c.boosts?.[k] ?? 0, field.weather ?? '', field),
+  )
+  return FULL_HP_HALF.has(c.ability) && (c.hp ?? c.stats.hp) >= c.stats.hp ? v * 2 : v
+}
+
+// 자기 특성·도구만으로 만드는 상황: 날씨 특성, 이상한비늘 + 화염·맹독구슬, 필드 특성 + 시드
+const SELF_WEATHER: Record<string, Weather> = { sandstream: 'sand', snowwarning: 'snow' }
+const SELF_SEEDS: Record<string, { item: string; stat: 'def' | 'spd' }> = {
+  grassysurge: { item: 'grassyseed', stat: 'def' },
+  electricsurge: { item: 'electricseed', stat: 'def' },
+  psychicsurge: { item: 'psychicseed', stat: 'spd' },
+  mistysurge: { item: 'mistyseed', stat: 'spd' },
+}
+const ORBS: Record<string, { status: Status; immune: TypeId[] }> = {
+  flameorb: { status: 'brn', immune: ['fire'] },
+  toxicorb: { status: 'tox', immune: ['poison', 'steel'] },
+}
+// 그 상황에서의 내구 지수. c.boosts 의 랭크에 시드의 +1 을 더한다
+export function selfBulk(c: Combatant, k: 'def' | 'spd'): number {
+  const orb = ORBS[c.item]
+  const seed = SELF_SEEDS[c.ability]
+  const up = seed && seed.item === c.item && seed.stat === k ? 1 : 0
+  return bulkValue(
+    {
+      ...c,
+      status: orb && !orb.immune.some((ty) => c.species.types.includes(ty)) ? orb.status : '',
+      boosts: { [k]: Math.min(6, (c.boosts?.[k] ?? 0) + up) },
+    },
+    k,
+    { weather: SELF_WEATHER[c.ability] ?? '' },
+  )
+}
+// 내구 지수를 바꾼 특성·도구 (표시용). calc = 내구 계산 (selfBulk 또는 조건을 넣은 bulkValue)
+export function bulkSources(c: Combatant, calc: (c: Combatant) => number) {
+  const v = calc(c)
+  return {
+    ability: c.ability && calc({ ...c, ability: '' }) !== v ? c.ability : '',
+    item: c.item && calc({ ...c, item: '' }) !== v ? c.item : '',
+  }
+}
+
+// rank: 방어·특방 랭크. ability·item: 보정에 쓸 특성·도구 (생략하면 보정 없음)
+export function bulkRow(p: Pokemon, rank = 0, ability = '', item = ''): BulkRow {
   const h0 = calcStat('hp', p.stats.hp, 0)
   const h32 = calcStat('hp', p.stats.hp, 32)
   const side = (k: 'def' | 'spd') => {
-    const d = (sp: number, plus: boolean) =>
-      applyBoost(calcStat(k, p.stats[k], sp, plus ? plusNature(k) : null), rank)
+    const v = (hp: number, sp: number, plus: boolean) =>
+      selfBulk(
+        {
+          species: p,
+          stats: { ...p.stats, hp, [k]: calcStat(k, p.stats[k], sp, plus ? plusNature(k) : null) },
+          ability,
+          item,
+          boosts: { [k]: rank },
+        },
+        k,
+      )
     return [
-      bulkIndex(h0, d(0, false)),
-      bulkIndex(h32, d(0, false)),
-      bulkIndex(h32, d(32, false)),
-      bulkIndex(h32, d(32, true)),
+      v(h0, 0, false),
+      v(h32, 0, false),
+      v(h32, 32, false),
+      v(h32, 32, true),
     ] as BulkRow['phys']
   }
   return { phys: side('def'), spec: side('spd') }
+}
+
+// 성능표에서 줄을 따로 만드는 특성 → 같이 지녀야 하는 도구 ('' = 도구 없이)
+const BULK_ABILITIES: Record<string, string> = {
+  furcoat: '',
+  multiscale: '',
+  shadowshield: '',
+  sandstream: '',
+  snowwarning: '',
+  marvelscale: 'flameorb',
+  ...Object.fromEntries(Object.entries(SELF_SEEDS).map(([a, s]) => [a, s.item])),
+}
+export interface BulkAbilityRow extends BulkRow {
+  ability: string // 보정을 준 특성 ('' = 특성 보정 없음)
+  item: string // 그 특성과 같이 쓰는 도구 ('' = 없음)
+}
+// 포켓몬 하나의 내구 줄들: 보정 없음 + 내구가 오르는 특성마다 한 줄 (하마돈의 모래날림처럼 안 오르면 줄 없음).
+// 메가진화는 메가스톤을 지니므로 도구가 필요한 줄·돌격조끼 없음. vest: 도구를 안 쓰는 줄에 돌격조끼
+export function bulkRows(p: Pokemon, rank = 0, vest = false): BulkAbilityRow[] {
+  const held = vest && !p.mega ? 'assaultvest' : ''
+  const base = bulkRow(p, rank, '', held)
+  const rows: BulkAbilityRow[] = [{ ability: '', item: '', ...base }]
+  for (const ability of new Set(p.abilities)) {
+    const item = BULK_ABILITIES[ability]
+    if (item === undefined || (item && p.mega)) continue
+    const r = bulkRow(p, rank, ability, item || held)
+    const plain = item ? bulkRow(p, rank) : base
+    if (r.phys[2] > plain.phys[2] || r.spec[2] > plain.spec[2]) rows.push({ ability, item, ...r })
+  }
+  return rows
 }
 
 // ── 투자 ─────────────

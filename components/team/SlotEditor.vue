@@ -137,10 +137,16 @@
               >
             </template>
             <template v-else-if="k === 'def'"
-              >{{ t('stat.physBulk') }} <b class="num">{{ bulk('def') }}</b></template
+              >{{ t('stat.physBulk') }}
+              <b class="num" :class="{ boosted: bulk.def.by }" :title="bulk.def.by">{{
+                bulk.def.text
+              }}</b></template
             >
             <template v-else-if="k === 'spd'"
-              >{{ t('stat.specBulk') }} <b class="num">{{ bulk('spd') }}</b></template
+              >{{ t('stat.specBulk') }}
+              <b class="num" :class="{ boosted: bulk.spd.by }" :title="bulk.spd.by">{{
+                bulk.spd.text
+              }}</b></template
             >
           </span>
         </div>
@@ -223,6 +229,8 @@ import {
 import { SP_PER_STAT_MAX, SP_TOTAL_MAX, isSpValid, spTotal } from '~/utils/stats'
 import { hpRemainderHint } from '~/utils/ko'
 import { typesInWeather } from '~/utils/damage'
+import { selfBulk } from '~/utils/perfTable'
+import { useBulkLabel } from '~/composables/useBulkLabel'
 
 const slot = defineModel<TeamSlot>('slot', { required: true })
 const megaOn = defineModel<boolean>('megaOn', { default: true })
@@ -360,14 +368,18 @@ const natureClass = (k: StatKey) => {
   const n = resolved.value?.nature
   return n?.plus === k ? 'up' : n?.minus === k ? 'down' : ''
 }
-// 내구 지수 = HP × 방어 / 0.411 (기존 계산식 유지)
-const bulk = (k: 'def' | 'spd') => {
-  const s = resolved.value?.stats
-  return s ? Math.floor((s.hp * s[k]) / 0.411).toLocaleString() : 0
-}
+// 내구 지수 = HP × 방어 / 0.411 + 자기 특성·도구로 켤 수 있는 보정 (utils/perfTable.ts selfBulk)
+const bulkLabel = useBulkLabel()
+const bulk = computed(() => {
+  const c = resolved.value && calc.combatant(resolved.value)
+  return { def: bulkLabel(c, 'def', selfBulk), spd: bulkLabel(c, 'spd', selfBulk) }
+})
 </script>
 
 <style scoped>
+.boosted {
+  color: var(--accent-2);
+}
 .basis-tag {
   font-size: 10px;
   color: var(--text-3);

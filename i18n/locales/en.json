@@ -57,6 +57,7 @@
     "bulk": "Bulk",
     "physBulk": "Phys. bulk",
     "specBulk": "Spec. bulk",
+    "bulkBy": "Includes {by}",
     "spLeft": "{n} left",
     "accuracy": "Acc",
     "evasion": "Eva"
@@ -865,9 +866,10 @@
       "rank": "Atk/SpA stage"
     },
     "bulk": {
+      "ability": "Include ability boosts",
       "phys": "Physical bulk (H × B ÷ 0.411)",
       "spec": "Special bulk (H × D ÷ 0.411)",
-      "note": "Bulk index = HP stat × Def (SpD) stat ÷ 0.411 (same formula as the Party screen). H = HP, B = Def, D = SpD SP; nature = a Def (SpD) boosting nature. The stage applies to Def and SpD. No ability or item modifiers.",
+      "note": "Bulk index = HP stat × Def (SpD) stat ÷ 0.411 (same formula as the Party screen). H = HP, B = Def, D = SpD SP; nature = a Def (SpD) boosting nature. The stage applies to Def and SpD. Ability rows cover only boosts a Pokémon can activate by itself, assuming the condition is met (Fur Coat Def ×2; Marvel Scale + Flame Orb Def ×1.5; Sand Stream SpD ×1.5 for Rock types; Snow Warning Def ×1.5 for Ice types; Multiscale ×2 at full HP; terrain ability + Seed +1 stage). Assault Vest gives SpD ×1.5 (not for Mega Evolutions or rows using another item). Modifiers that depend on the incoming move (Filter, Thick Fat, Fluffy, …) are not included.",
       "rank": "Def/SpD stage",
       "cfg": {
         "phys": {

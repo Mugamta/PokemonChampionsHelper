@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   bulkRow,
+  bulkRows,
+  bulkSources,
+  bulkValue,
   hitsUsed,
   moveEntries,
   movePenalties,
@@ -11,6 +14,7 @@ import {
   powerCandidates,
   powerRows,
   priorityOk,
+  selfBulk,
   speedRows,
 } from '../utils/perfTable'
 import type { Move, Pokemon } from '../utils/types'
@@ -39,6 +43,71 @@ describe('내구', () => {
   it('방어·특방 랭크', () => {
     const r = bulkRow(mon('garchomp'), 1)
     expect(r.phys[2]).toBe(Math.floor((215 * Math.floor(147 * 1.5)) / 0.411))
+  })
+})
+
+describe('내구 보정', () => {
+  const idx = (h: number, d: number) => Math.floor((h * d) / 0.411)
+  const row = (id: string, ability: string, vest = false) =>
+    bulkRows(mon(id), 0, vest).find((r) => r.ability === ability)
+  const x15 = (n: number) => Math.ceil(n * 1.5 - 0.5) // 0.5 는 내림
+  it('밀로틱: 이상한비늘 + 화염구슬은 방어만 1.5배', () => {
+    const base = row('milotic', '')!
+    const r = row('milotic', 'marvelscale')!
+    expect(r.item).toBe('flameorb')
+    expect(r.phys[0] / base.phys[0]).toBeCloseTo(1.5, 1)
+    expect(r.spec).toEqual(base.spec)
+  })
+  it('모래는 바위, 눈은 얼음 타입만 (하마돈은 줄 없음)', () => {
+    const base = row('tyranitar', '')!
+    const r = row('tyranitar', 'sandstream')!
+    expect(r.spec[0] / base.spec[0]).toBeCloseTo(1.5, 1)
+    expect(r.phys).toEqual(base.phys)
+    expect(row('tyranitarmega', 'sandstream')).toBeTruthy()
+    expect(row('hippowdon', 'sandstream')).toBeUndefined()
+    const a = row('abomasnow', 'snowwarning')!
+    expect(a.phys[0]).toBeGreaterThan(row('abomasnow', '')!.phys[0])
+    expect(a.spec).toEqual(row('abomasnow', '')!.spec)
+  })
+  it('퍼코트·멀티스케일·필드 특성 + 시드', () => {
+    expect(row('furfrou', 'furcoat')!.phys[0]).toBeGreaterThan(1.99 * row('furfrou', '')!.phys[0])
+    const d = row('dragonite', 'multiscale')!
+    expect(d.phys).toEqual(row('dragonite', '')!.phys.map((v) => v * 2))
+    expect(d.spec).toEqual(row('dragonite', '')!.spec.map((v) => v * 2))
+    expect(row('rillaboom', 'grassysurge')!.item).toBe('grassyseed')
+    expect(row('rillaboom', 'grassysurge')!.phys).toEqual(bulkRow(mon('rillaboom'), 1).phys)
+  })
+  it('돌격조끼: 특방만 1.5배, 메가진화·다른 도구를 쓰는 줄은 그대로', () => {
+    // 한카리아스 특방 105
+    expect(row('garchomp', '', true)!.spec[0]).toBe(idx(183, x15(105)))
+    expect(row('garchomp', '', true)!.phys).toEqual(row('garchomp', '')!.phys)
+    expect(row('garchompmega', '', true)).toEqual(row('garchompmega', ''))
+    expect(row('milotic', 'marvelscale', true)).toEqual(row('milotic', 'marvelscale'))
+    // 모래 + 돌격조끼는 같이 적용
+    const t = row('tyranitar', 'sandstream', true)!
+    expect(t.spec[0] / row('tyranitar', '')!.spec[0]).toBeCloseTo(2.25, 1)
+  })
+  it('지금 조건(날씨·상태이상·HP·매직룸)으로 계산 + 보정을 준 특성·도구', () => {
+    const stats = { hp: 200, atk: 100, def: 100, spa: 100, spd: 100, spe: 100 }
+    const of = (id: string, ability: string, item = '') => ({
+      species: mon(id),
+      stats,
+      ability,
+      item,
+    })
+    const milo = of('milotic', 'marvelscale', 'flameorb')
+    expect(bulkValue(milo, 'def')).toBe(idx(200, 100)) // 아직 화상이 아님
+    expect(bulkValue({ ...milo, status: 'brn' }, 'def')).toBe(idx(200, 150))
+    expect(bulkSources(milo, (c) => selfBulk(c, 'def'))).toEqual({
+      ability: 'marvelscale',
+      item: 'flameorb',
+    })
+    expect(bulkSources(milo, (c) => selfBulk(c, 'spd'))).toEqual({ ability: '', item: '' })
+    expect(bulkValue(of('tyranitar', 'sandstream'), 'spd', { weather: 'sand' })).toBe(idx(200, 150))
+    expect(bulkValue({ ...of('dragonite', 'multiscale'), hp: 199 }, 'def')).toBe(idx(200, 100))
+    const vest = of('garchomp', 'roughskin', 'assaultvest')
+    expect(bulkValue(vest, 'spd', { magicRoom: true })).toBe(idx(200, 100))
+    expect(bulkSources(vest, (c) => selfBulk(c, 'spd')).item).toBe('assaultvest')
   })
 })
 

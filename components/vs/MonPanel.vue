@@ -171,8 +171,14 @@
             >
           </span>
           <span>
-            {{ t('stat.physBulk') }} <b class="num">{{ bulk('def') }}</b> · {{ t('stat.specBulk') }}
-            <b class="num">{{ bulk('spd') }}</b>
+            {{ t('stat.physBulk') }}
+            <b class="num" :class="{ boosted: bulk.def.by }" :title="bulk.def.by">{{
+              bulk.def.text
+            }}</b>
+            · {{ t('stat.specBulk') }}
+            <b class="num" :class="{ boosted: bulk.spd.by }" :title="bulk.spd.by">{{
+              bulk.spd.text
+            }}</b>
           </span>
         </div>
       </div>
@@ -251,11 +257,13 @@
 </template>
 
 <script setup lang="ts">
+import { useBulkLabel } from '~/composables/useBulkLabel'
 import { useTeamCalc } from '~/composables/useTeamCalc'
 import { useUsageKind } from '~/composables/useUsageKind'
 import { useVs } from '~/composables/useVs'
 import { pickUsageTable } from '~/utils/autoSet'
-import { typesInWeather } from '~/utils/damage'
+import { typesInWeather, type Combatant } from '~/utils/damage'
+import { bulkValue } from '~/utils/perfTable'
 import { SP_PER_STAT_MAX, SP_TOTAL_MAX, clampBoost, isSpValid, spTotal } from '~/utils/stats'
 import { STAT_KEYS, type BoostKey, type StatKey } from '~/utils/types'
 import { hpFromPct, vsFieldState, type VsSide } from '~/utils/vs'
@@ -326,14 +334,24 @@ const natureClass = (k: StatKey) => {
   const n = r.value?.nature
   return n?.plus === k ? 'up' : n?.minus === k ? 'down' : ''
 }
-// 내구 지수 = HP × 방어 / 0.411 (파티 화면과 같은 식)
-const bulk = (k: 'def' | 'spd') => {
-  const s = r.value?.stats
-  return s ? Math.floor((s.hp * s[k]) / 0.411).toLocaleString() : 0
-}
+// 내구 지수 = HP × 방어 / 0.411 + 특성·도구 보정. 날씨·필드·상태이상·HP 는 이 화면에서 고른 값 (데미지 결과와 같은 조건, 랭크 제외)
+const bulkLabel = useBulkLabel()
+const bulk = computed(() => {
+  const c =
+    r.value &&
+    calc.combatant(r.value, {
+      status: mon.value.status,
+      hp: hpFromPct(r.value.stats.hp, mon.value.hpPct),
+    })
+  const value = (x: Combatant, k: 'def' | 'spd') => bulkValue(x, k, field.value)
+  return { def: bulkLabel(c, 'def', value), spd: bulkLabel(c, 'spd', value) }
+})
 </script>
 
 <style scoped>
+.boosted {
+  color: var(--accent-2);
+}
 .vs-mon {
   position: relative;
   padding: 14px;
