@@ -19,6 +19,8 @@ import {
   type TuneSpeedMon,
   koBucket,
   koClass,
+  koChanged,
+  spreadDiff,
   mainMoves,
   strongest,
   type KoCell,
@@ -140,6 +142,24 @@ describe('compareKo / strongest / countBuckets', () => {
       more: 0,
       none: 1,
     })
+  })
+})
+
+describe('변화 (기준 배분 → 지금 배분)', () => {
+  it('타수·확정 여부가 바뀔 때만, 확률만 달라지면 아님', () => {
+    expect(koChanged(single(2, false, 99.6), single(2, true))).toBe(true)
+    expect(koChanged(single(2, true), single(3, true))).toBe(true)
+    expect(koChanged(single(2, false, 99.6), single(2, false, 98))).toBe(false)
+    expect(koChanged(single(4, false, 1), { ...single(1, true), ko: null })).toBe(true)
+    expect(koChanged(null, null)).toBe(false)
+  })
+
+  it('달라진 능력P 만, 입력 중인 빈 칸은 0', () => {
+    expect(spreadDiff({ hp: 32, def: 2 }, { hp: 31, def: 2, spd: 1 })).toEqual([
+      { stat: 'hp', from: 32, to: 31 },
+      { stat: 'spd', from: 0, to: 1 },
+    ])
+    expect(spreadDiff({ hp: 0 }, { hp: '' as unknown as number })).toEqual([])
   })
 })
 

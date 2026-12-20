@@ -22,6 +22,8 @@ import {
   powerStepStats,
   RANK_POWER_STEPS,
   compareKo,
+  koChanged,
+  spreadDiff,
   neutralKoBucket,
   type KoBucket,
   editMoves,
@@ -41,7 +43,7 @@ import {
   type TuneBoost,
   type TuneField,
 } from '~/utils/tune'
-import { emptySlot, type Move, type Status, type TeamSlot } from '~/utils/types'
+import { emptySlot, type Move, type StatTable, type Status, type TeamSlot } from '~/utils/types'
 
 const STORAGE_KEY = 'pch-tune-v1'
 
@@ -53,7 +55,22 @@ export interface TuneState {
   field: TuneField
   overrides: Record<string, TuneOverride> // 직접 조정한 상대 (통계 항목 id)
   speedColors: TuneSpeedColors
+  base: TuneBase | null // "변화" 의 기준 배분 (null = 아직 없음)
   rankEffective: boolean // 결정력·내구 순: 타입 상성을 넣은 실질 값으로 (false = 상성 없는 값)
+}
+// "변화" 기준: 포켓몬을 고르거나 불러왔을 때(또는 "지금을 기준으로")의 능력P·성격
+export interface TuneBase {
+  species: string
+  sp: StatTable
+  nature: string
+}
+// 기준 배분 → 지금 배분에서 확정/난수 N타가 바뀐 칸 하나
+export interface TuneChange {
+  opp: TuneOpp
+  move: string
+  before: Cell | null
+  after: Cell | null
+  better: boolean // 나에게 유리해짐
 }
 // 스피드 색 (#rrggbb, null = 테마 기본색)
 export interface TuneSpeedColors {
@@ -74,6 +91,7 @@ const emptyTune = (): TuneState => ({
   field: emptyTuneField(),
   overrides: {},
   speedColors: { faster: null, slower: null },
+  base: null,
   rankEffective: true,
 })
 
@@ -185,6 +203,12 @@ export function useTune() {
       altOn: mine.altOn.value[i] ?? null,
       from: i,
     }
+    resetBase()
+  }
+  // 지금 배분을 "변화" 의 기준으로
+  const resetBase = () => {
+    const { species, sp, nature } = state.value.slot
+    state.value.base = species ? { species, sp: { ...sp }, nature } : null
   }
   const saveBack = () => {
     const i = state.value.from
@@ -328,6 +352,48 @@ export function useTune() {
         immune,
       }
     })
+  })
+
+  // ── 변화 ─────────────
+  // 기준 배분(state.base) → 지금 배분에서 확정/난수 N타가 바뀐 칸. 배분·성격만 되돌려 다시 계산하므로
+  // 특성·도구·기술·계산 조건·상대 조정은 양쪽 다 지금 것
+  const changes = computed<Record<'attack' | 'defense', TuneChange[]>>(() => {
+    const out: Record<'attack' | 'defense', TuneChange[]> = { attack: [], defense: [] }
+    const { base, slot, megaOn, altOn } = state.value
+    const c = ctx.value
+    if (!c || !base || base.species !== slot.species) return out
+    if (base.nature === slot.nature && !spreadDiff(base.sp, slot.sp).length) return out
+    const old = calc.resolve(
+      { ...slot, sp: base.sp, nature: base.nature },
+      megaOn,
+      altOn ?? undefined,
+    )
+    if (!old) return out
+    const oldAtk = calc.combatant(calc.attackForm(old), c.mon(old, 'mine'))
+    const oldDef = calc.combatant(old, c.mon(old, 'mine'))
+    for (const { opp, attack, defense } of rows.value) {
+      const mon = c.mon(opp.r, 'opp', opp.edited)
+      const oppDef = calc.combatant(opp.r, mon)
+      const oppAtk = calc.combatant(calc.attackForm(opp.r), mon)
+      myMoves.value.forEach((move, i) => {
+        const before = calc.cell(move, oldAtk, oppDef, c.atkField, optsFor(move))
+        const after = attack[i] ?? null
+        if (koChanged(before, after))
+          out.attack.push({ opp, move, before, after, better: compareKo(after, before) < 0 })
+      })
+      for (const { move, cell: after } of defense) {
+        const before = calc.cell(move.id, oppAtk, oldDef, c.defField, optsFor(move.id))
+        if (koChanged(before, after))
+          out.defense.push({
+            opp,
+            move: move.id,
+            before,
+            after,
+            better: compareKo(before, after) < 0,
+          })
+      }
+    }
+    return out
   })
 
   // 결정력·내구 순위: 상대(opps) + 나. 결정력은 상대 = 주력기(조정했으면 그 슬롯의 공격기), 나 = 내 공격기 중 가장 높은 것.
@@ -556,6 +622,8 @@ export function useTune() {
     myMoves,
     opps,
     rows,
+    changes,
+    resetBase,
     ranking,
     neutralKo,
     rankRefMove,

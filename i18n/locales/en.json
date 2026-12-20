@@ -1188,6 +1188,15 @@
       "status": "Status",
       "oppStatusHint": "Applied to every opponent, except those that can't get it because of their type or ability (e.g. Fire types and burn)."
     },
+    "change": {
+      "title": "Changes",
+      "reset": "Use current as baseline",
+      "resetHint": "Take the current spread and nature as the new baseline and clear the list",
+      "empty": "Change your SP or nature to see which moves gain or lose a guaranteed/possible KO here.",
+      "none": "No KO results changed",
+      "defense": "Bulk: their moves → me ({n})",
+      "attack": "Power: my moves → them ({n})"
+    },
     "immuneMoves": "No effect: {moves}",
     "excluded": {
       "meaningless": "No spread helps: {n}",

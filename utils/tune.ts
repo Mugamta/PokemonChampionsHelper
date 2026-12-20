@@ -8,6 +8,7 @@ import { applyMod, calcDamage, type Combatant, type FieldState, type TypeChart }
 import { holdsOnAtFull, koChance, type KoInfo } from './ko'
 import { bulkIndex } from './perfTable'
 import { applyBoost, calcStat, effectiveSpeed } from './stats'
+import { STAT_KEYS } from './types'
 import type {
   BoostKey,
   Move,
@@ -110,6 +111,19 @@ export function compareKo(a: KoCell | null | undefined, b: KoCell | null | undef
   }
   return (b?.immune ? 0 : (b?.pctMax ?? 0)) - (a?.immune ? 0 : (a?.pctMax ?? 0))
 }
+
+// 배분을 고쳐 확정/난수 N타 판정이 바뀌었나 (확률만 달라진 것은 바뀐 것으로 보지 않음)
+export function koChanged(a: KoCell | null | undefined, b: KoCell | null | undefined): boolean {
+  const ka = koClass(a)
+  const kb = koClass(b)
+  return ka?.hits !== kb?.hits || ka?.sure !== kb?.sure
+}
+
+// 기준 배분 → 지금 배분에서 달라진 능력P (입력 중인 빈 칸은 0)
+export const spreadDiff = (from: Partial<StatTable>, to: Partial<StatTable>) =>
+  STAT_KEYS.map((stat) => ({ stat, from: from[stat] || 0, to: to[stat] || 0 })).filter(
+    (d) => d.from !== d.to,
+  )
 
 // 가장 강한 칸 (없으면 null)
 export function strongest<T extends KoCell>(cells: readonly (T | null | undefined)[]): T | null {

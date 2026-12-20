@@ -165,6 +165,8 @@
           </div>
         </details>
 
+        <TuneChangeList v-if="tune.me.value && tune.opps.value && tab !== 'speed'" />
+
         <UiPageLoading v-if="tune.opps.value === undefined" />
         <p v-else-if="!tune.opps.value" class="muted note">{{ t('tune.noStats') }}</p>
         <p v-else-if="!tune.me.value" class="muted note">{{ t('tune.empty') }}</p>
@@ -316,6 +318,15 @@ const mine = useTeam('mine')
 const tune = useTune()
 const state = tune.state
 const field = computed(() => state.value.field)
+
+// "변화" 기준 배분: 포켓몬이 바뀌면 그때 배분으로 다시 잡음 (저장분에 기준이 있으면 유지)
+watch(
+  () => state.value.slot.species,
+  (id) => {
+    if ((state.value.base?.species ?? '') !== id) tune.resetBase()
+  },
+  { immediate: true },
+)
 
 // ── 계산 조건 ─────────────
 const WEATHERS: Weather[] = ['sun', 'rain', 'sand', 'snow', 'harshsun', 'heavyrain', 'strongwinds']
