@@ -220,7 +220,7 @@ const missing = computed(() =>
     .join(' · '),
 )
 
-// 트릭·바꿔치기: 도구를 확정해야 교환이 반영되는 상대
+// 트릭·도둑질 등: 도구를 확정해야 도구 이동이 반영되는 상대
 const missingItem = computed(() =>
   [...new Set(props.an.missingInputs.value.filter((m) => m.what === 'item').map((m) => m.idx))]
     .map((i) => gd.name('pokemon', props.b.resolveAt('opp', i)?.species.id))

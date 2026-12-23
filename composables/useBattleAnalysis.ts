@@ -381,7 +381,7 @@ export function useBattleAnalysis(b: Battle) {
   // 적용 전에 알려 줄 빠진 입력 (막지는 않음): 기술을 안 고름 / 공격기의 데미지가 비어 있음.
   // 빗나감·무효·이미 쓰러진 대상처럼 데미지가 없는 게 맞는 경우, 먼저 쓰러지거나 풀죽어 못 움직인 경우는 제외.
   // 아무 기술도 안 골랐으면(턴 입력 시작 전) 없음
-  // item = 트릭·바꿔치기인데 상대 도구를 확정하지 않아 교환을 반영할 수 없음 (idx = 그 상대)
+  // item = 트릭·도둑질 등인데 상대 도구를 확정하지 않아 도구 이동을 반영할 수 없음 (idx = 그 상대)
   const missingInputs = computed(() => {
     const s = S()
     const out: {
@@ -411,6 +411,9 @@ export function useBattleAnalysis(b: Battle) {
             out.push({ side: 'opp', idx: side === 'opp' ? idx : t, what: 'item' })
           return
         }
+        const at0 = b.hitTarget(side, slot, order.value).idx
+        for (const x of b.theftsOf(side, slot, at0))
+          if (x.state === 'unknown') out.push({ side: 'opp', idx: x.holder[1], what: 'item' })
         if (a.missed || b.isStatusMove(a.move) || DELAYED_MOVES.has(a.move)) return
         if (b.sleepsThrough(side, idx, a.via || a.move)) return
         const hits: [number, number | null][] = [[a.target, a.amount]]

@@ -16,13 +16,14 @@ import {
   MAX_HISTORY,
   NO_SP,
   NO_TRANSFORM,
+  NO_TYPE_CHANGE,
   slowStartOn,
   SUB_PIERCE_ABILITIES,
   STATUS_ABILITY_IMMUNE,
   STATUS_TYPE_IMMUNE,
   type BattleSide,
   type BattleState,
-  type MonState,
+  type FormSnap,
 } from '~/utils/battleState'
 
 // 위 층(order)에 있는 함수 — useBattle 이 조립한 뒤 채운다 (배분 추정이 상대 스피드 구간을 씀)
@@ -166,7 +167,9 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
           ? { ...mon.transform, alt: altOverride }
           : mon.transform,
       // 메가진화하면 타입이 메가 폼 것으로 (이번 턴 메가진화 예정·미리보기)
-      typeChange: (megaOverride ?? mon.megaOn) === mon.megaOn ? mon.typeChange : null,
+      ...((megaOverride ?? mon.megaOn) === mon.megaOn
+        ? { typeChange: mon.typeChange, proteanUsed: mon.proteanUsed }
+        : NO_TYPE_CHANGE),
     }
     const r = resolveSnapshot(side, idx, snap)
     if (side === 'opp') return withOppStats(idx, r)
@@ -183,22 +186,15 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   }
   // 저장해 둔 상태(관측 시점 등)로 풀기. 변신 중이면 복사 대상(그때의 메가/폼) 기준, HP·도구는 자기 것.
   // 상대 실능치는 기준값(SP 0·무보정) 그대로 — 배분 추정이 이걸 쓰고, 배틀 계산은 resolveAt 이 범위로 바꾼다
-  const resolveSnapshot = (
-    side: BattleSide,
-    idx: number,
-    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform' | 'typeChange'>>,
-  ): ResolvedSlot | null => {
+  const resolveSnapshot = (side: BattleSide, idx: number, snap: FormSnap): ResolvedSlot | null => {
     const r = resolveForm(side, idx, snap)
-    // 변환자재·리베로로 바뀐 타입
-    return r && snap.typeChange
-      ? { ...r, species: { ...r.species, types: [snap.typeChange] }, typeChanged: true }
-      : r
+    if (!r || (!snap.typeChange && !snap.proteanUsed)) return r
+    // 배틀 중 바뀐 타입 (문자열 = 변환자재만 있던 예전 저장분)
+    const types = snap.typeChange ? [snap.typeChange].flat() : r.species.types
+    const typeChanged = snap.proteanUsed ?? typeof snap.typeChange === 'string'
+    return { ...r, species: { ...r.species, types }, typeChanged }
   }
-  const resolveForm = (
-    side: BattleSide,
-    idx: number,
-    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform'>>,
-  ): ResolvedSlot | null => {
+  const resolveForm = (side: BattleSide, idx: number, snap: FormSnap): ResolvedSlot | null => {
     const tf = snap.transform
     if (tf) {
       const self = calc.resolve(battleSlot(side, idx), false, false)

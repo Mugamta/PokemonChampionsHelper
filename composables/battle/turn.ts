@@ -15,6 +15,7 @@ import {
   FOE_TARGETS,
   LOAF_VOLATILES,
   newAction,
+  NO_TYPE_CHANGE,
   parseBoostKey,
   SLEEP_MOVES,
   VOLATILE_DURATION,
@@ -91,6 +92,10 @@ export function createTurn(
     recordObservation,
     hitsOf,
     changeType,
+    steal,
+    eatFoeBerry,
+    throwItem,
+    flungAt,
   } = b
 
   const canUndo = computed(() => (state.value?.history.length || 0) > 0)
@@ -219,7 +224,7 @@ export function createTurn(
         if (canMegaEvolve(side, userIdx)) {
           m.megaOn = true
           m.megaUsed = true
-          m.typeChange = null
+          Object.assign(m, NO_TYPE_CHANGE)
           // 다른 포켓몬의 메가 미리보기는 끔 (더는 메가진화할 수 없음)
           s.sides[side].mons.forEach((x, i) => {
             if (i !== userIdx && !x.megaUsed) x.megaOn = false
@@ -278,6 +283,7 @@ export function createTurn(
           recordObservation(side, a, userIdx, foe, targetIdx, opts)
         // 변환자재·리베로: 쓰는 기술의 타입으로 (자속은 관측 기록에서 이미 적용)
         if (a.move) changeType(a.move, side, userIdx)
+        const thrown = a.move === 'fling' ? throwItem(side, userIdx) : ''
         // 벽 깨기 (깨뜨리다·사이코팽·레이징불): 맞기 전에 대상 쪽 벽이 사라진다 (무효인 상대면 그대로)
         if (a.move && targetIdx != null && SCREEN_BREAKERS.has(a.move)) {
           const atkC = combatantOf(side, userIdx, undefined, true)
@@ -372,6 +378,7 @@ export function createTurn(
         }
         // 입력한 데미지 (광역기면 다른 상대 칸도). dealt: 맞힌 데미지 합 (실수치, 반동·조개껍질방울)
         let dealt = 0
+        const struck: number[] = [] // 대타 없이 맞은 상대
         const hitTarget = (tIdx: number, amount: number) => {
           const t = mon(foe, tIdx)
           // 대타가 받음: 대타 HP 만 줄고(0 이하면 사라짐) 본체 HP·맞았을 때 효과는 없음
@@ -409,7 +416,12 @@ export function createTurn(
           if (a.move)
             onHit(a.move, side, userIdx, foe, tIdx, hpBefore, a.crit && tIdx === targetIdx, hits)
           if (a.move && amount > 0) hitPunish(a.move, side, userIdx, foe, tIdx, hpBefore, hits)
-          if (amount > 0) knockOff(a.move, side, userIdx, foe, tIdx)
+          if (amount > 0) {
+            struck.push(tIdx)
+            knockOff(a.move, side, userIdx, foe, tIdx)
+            eatFoeBerry(a.move, side, userIdx, foe, tIdx)
+            steal('move', a.move, side, userIdx, tIdx, !!a.stolen)
+          }
           checkBerry(foe, tIdx)
           // 길동무: 공격을 받아 쓰러지면 공격한 포켓몬도 쓰러짐
           if (hpBefore > 0 && t.hp <= 0 && t.volatiles.destinybond) {
@@ -455,7 +467,15 @@ export function createTurn(
           hitTarget(otherIdx, a.amount2)
         }
         if (a.move && !a.missed) {
+          // 나쁜손버릇 → 반동·생명의구슬 → 매지션 (공격 후 교체하면 빼앗지 않음)
+          const stays = a.selfSwitch == null
+          for (const tIdx of struck) {
+            flungAt(thrown, side, userIdx, foe, tIdx)
+            if (stays) steal('pickpocket', a.move, side, userIdx, tIdx, !!a.stolen)
+          }
           afterAttack(a.move, side, userIdx, dealt)
+          if (stays)
+            for (const tIdx of struck) steal('magician', a.move, side, userIdx, tIdx, !!a.stolen)
           for (const tIdx of [targetIdx, spread ? otherIdx : null])
             if (tIdx != null) absorbAbility(a.move, side, userIdx, foe, tIdx)
         }
@@ -665,6 +685,7 @@ export function createTurn(
         a.amount2 = null
         a.crit = false
         a.hits = null
+        a.stolen = false
         a.missed = false
         a.drainAfter = null
         a.selfSwitch = null

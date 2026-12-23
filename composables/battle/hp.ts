@@ -185,11 +185,23 @@ export function createHp(b: BattleCore & BattleQueries) {
     if (item !== 'sitrusberry' && item !== 'oranberry') return
     if (side === 'mine' ? m.hp * 2 > max : m.hp > 50) return
     if (unnerved(side)) return
-    let amt = item === 'sitrusberry' ? Math.floor(max / 4) : 10
-    if (r.ability === 'ripen') amt *= 2
     m.itemGone = true
-    healHp(side, idx, amt)
-    if (r.ability === 'cheekpouch') healHp(side, idx, Math.floor(max / 3))
+    eatBerry(side, idx, item)
+  }
+  // 열매를 먹은 효과 (자기 것 / 벌레먹기·쪼아대기로 뺏은 것 / 내던지기로 맞은 것): 회복·상태 회복, 볼주머니
+  function eatBerry(side: BattleSide, idx: number, item: string) {
+    const m = mon(side, idx)
+    const max = maxHp(side, idx)
+    if (!item.endsWith('berry') || m.hp <= 0 || !max) return
+    const ab = resolveAt(side, idx)?.ability
+    const cures = CURE_BERRY[item] ?? []
+    if (m.status && cures.includes(m.status))
+      Object.assign(m, { status: '', toxicTurn: 0, restSleep: false })
+    if (cures.includes('confusion')) delete m.volatiles.confusion
+    if (m.volatiles.healblock) return
+    const amt = item === 'sitrusberry' ? Math.floor(max / 4) : item === 'oranberry' ? 10 : 0
+    healHp(side, idx, ab === 'ripen' ? amt * 2 : amt)
+    if (ab === 'cheekpouch') healHp(side, idx, Math.floor(max / 3))
   }
   // 상태 회복 열매: 걸리자마자 먹고 나음 (리샘열매는 상태이상·혼란 모두). 긴장감이면 못 먹음, 상대는 확정한 도구만
   const CURE_BERRY: Record<string, readonly string[]> = {
@@ -203,16 +215,14 @@ export function createHp(b: BattleCore & BattleQueries) {
   }
   function cureBerry(side: BattleSide, idx: number) {
     const m = mon(side, idx)
-    const cures = CURE_BERRY[heldItem(side, idx)]
+    const item = heldItem(side, idx)
+    const cures = CURE_BERRY[item]
     if (!cures || m.hp <= 0) return
     const status = !!m.status && cures.includes(m.status)
     const confused = !!m.volatiles.confusion && cures.includes('confusion')
     if ((!status && !confused) || unnerved(side)) return
-    if (status) Object.assign(m, { status: '', toxicTurn: 0, restSleep: false })
-    if (confused) delete m.volatiles.confusion
     m.itemGone = true
-    if (resolveAt(side, idx)?.ability === 'cheekpouch' && !m.volatiles.healblock)
-      healHp(side, idx, Math.floor(maxHp(side, idx) / 3))
+    eatBerry(side, idx, item)
   }
   // 빼앗아 회복 (흡수기·힘흡수): 큰뿌리 1.3배, 회복봉인이면 없음, 대상이 해감액이면 그만큼 데미지(매직가드면 없음)
   function absorbHeal(
@@ -308,6 +318,7 @@ export function createHp(b: BattleCore & BattleQueries) {
     loseHp,
     checkBerry,
     cureBerry,
+    eatBerry,
     absorbHeal,
     applyResidual,
     drainHeal,

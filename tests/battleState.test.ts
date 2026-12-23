@@ -578,3 +578,173 @@ describe('트릭·바꿔치기', () => {
     expect(b.oppEstimate(0)!.atk!.feasible).toBe(true)
   })
 })
+
+describe('도구 빼앗기', () => {
+  const held = (b: Battle, side: BattleSide) => b.combatantOf(side, 0)!.item
+  const both = (b: Battle) => [held(b, 'mine'), held(b, 'opp')]
+  const start = (mine: TeamSlot, opp: TeamSlot, item = '') => {
+    resetNuxtState()
+    const b = setup([mine, slot('incineroar')], [opp, slot('metagross')])
+    if (item) b.confirmItem('opp', 0, item)
+    return b
+  }
+  const need = (b: Battle) =>
+    useBattleAnalysis(b).missingInputs.value.filter((m) => m.what === 'item').length
+  const asks = (b: Battle, side: BattleSide) => b.theftsOf(side, 0, 0).map((x) => x.state)
+  const put = (b: Battle, side: BattleSide, move: string) =>
+    Object.assign(S(b).actions[side][0]!, { kind: 'move', move, target: 0, amount: 10 })
+
+  it('도둑질: 빈손이면 가져옴. 이미 있거나 빗나가거나 메가스톤·점착·대타면 그대로', () => {
+    const go = (mine: TeamSlot, opp: TeamSlot, item: string, x: Partial<ActionState> = {}) => {
+      const b = start(mine, opp, item)
+      use(b, 'mine', 'thief', { amount: 10, ...x })
+      return both(b)
+    }
+    const chomp = slot('garchomp')
+    const nite = slot('dragonite')
+    expect(go(chomp, nite, 'leftovers')).toEqual(['leftovers', ''])
+    expect(go(slot('garchomp', { item: 'lifeorb' }), nite, 'leftovers')[1]).toBe('leftovers')
+    expect(go(chomp, nite, 'leftovers', { missed: true })).toEqual(['', 'leftovers'])
+    expect(go(chomp, slot('garchomp', { item: 'garchompite' }), '')).toEqual(['', 'garchompite'])
+    const sticky = slot('hydrapple', { ability: 'stickyhold' })
+    expect(go(chomp, sticky, 'leftovers')).toEqual(['', 'leftovers'])
+    expect(go(chomp, sticky, 'leftovers', { amount: 100 })).toEqual(['leftovers', ''])
+    const b = start(chomp, nite, 'leftovers')
+    mon(b, 'opp', 0).volatiles.substitute = 25
+    use(b, 'mine', 'thief', { amount: 30 })
+    expect(both(b)).toEqual(['', 'leftovers'])
+  })
+  it('상대 도구를 모르면 옮기지 않고 알려 줌', () => {
+    const b = start(slot('garchomp'), slot('dragonite'))
+    put(b, 'mine', 'thief')
+    expect(need(b)).toBe(1)
+    b.confirmItem('opp', 0, 'sitrusberry')
+    expect(need(b)).toBe(0)
+    b.confirmItem('opp', 0, '')
+    use(b, 'mine', 'thief', { amount: 10 })
+    expect(held(b, 'mine')).toBe('')
+  })
+  it('상대가 빼앗을 수 있으면 체크로 입력, 빈손인 걸 알면 자동', () => {
+    const orb = slot('garchomp', { item: 'lifeorb' })
+    const b = start(orb, slot('dragonite'))
+    put(b, 'opp', 'thief')
+    expect(asks(b, 'opp')).toEqual(['ask'])
+    use(b, 'opp', 'thief', { amount: 10 })
+    expect(held(b, 'mine')).toBe('lifeorb')
+    use(b, 'opp', 'thief', { amount: 10, stolen: true })
+    expect(both(b)).toEqual(['', 'lifeorb'])
+    expect(S(b).actions.opp[0]!.stolen).toBe(false)
+    const c = start(orb, slot('dragonite'))
+    mon(c, 'opp', 0).itemGone = true
+    use(c, 'opp', 'covet', { amount: 10 })
+    expect(both(c)).toEqual(['', 'lifeorb'])
+  })
+  it('매지션: 공격기로 빼앗음 (유턴·내던지기 제외)', () => {
+    const fox = slot('delphox', { ability: 'magician' })
+    const go = (move: string, x: Partial<ActionState> = {}) => {
+      const b = start(fox, slot('dragonite'), 'leftovers')
+      use(b, 'mine', move, { amount: 10, ...x })
+      return b.combatantOf('opp', 0)!.item
+    }
+    expect(go('psychic')).toBe('')
+    expect(go('uturn', { selfSwitch: 1 })).toBe('leftovers')
+    expect(go('willowisp', { amount: null })).toBe('leftovers')
+  })
+  it('나쁜손버릇: 접촉하면 빼앗기고 생명의구슬 반동도 없음', () => {
+    const cat = slot('weavile', { ability: 'pickpocket' })
+    const orb = slot('garchomp', { item: 'lifeorb' })
+    const go = (move: string, x: Partial<ActionState> = {}) => {
+      const b = start(orb, cat)
+      mon(b, 'opp', 0).itemGone = true
+      b.confirmAbility(0, 'pickpocket')
+      use(b, 'mine', move, { amount: 10, ...x })
+      return [held(b, 'mine'), mon(b, 'mine', 0).hp === b.maxHp('mine', 0)]
+    }
+    expect(go('dragonclaw')).toEqual(['', true])
+    expect(go('earthquake')).toEqual(['lifeorb', false])
+    expect(go('dragonclaw', { amount: 100 })).toEqual(['lifeorb', false])
+    // 특성이 확정 전이면 묻는다
+    const b = start(orb, slot('weavile', { ability: 'pressure' }))
+    mon(b, 'opp', 0).itemGone = true
+    put(b, 'mine', 'dragonclaw')
+    expect(asks(b, 'mine')).toEqual(['ask'])
+  })
+  it('벌레먹기는 열매를 먹고, 내던지기는 도구를 잃으며 던진 효과를 줌', () => {
+    const b = start(slot('garchomp'), slot('dragonite'), 'sitrusberry')
+    mon(b, 'mine', 0).hp = 50
+    use(b, 'mine', 'bugbite', { amount: 60 })
+    expect(mon(b, 'mine', 0).hp).toBe(50 + Math.floor(b.maxHp('mine', 0) / 4))
+    expect(mon(b, 'opp', 0)).toMatchObject({ hp: 40, itemGone: true })
+    const orb = slot('garchomp', { item: 'flameorb' })
+    const c = start(orb, slot('dragonite'))
+    use(c, 'mine', 'fling', { amount: 10 })
+    expect(mon(c, 'opp', 0).status).toBe('brn')
+    expect(mon(c, 'mine', 0)).toMatchObject({ itemGone: true, status: '' })
+    const d = start(orb, slot('dragonite'))
+    use(d, 'mine', 'fling', { missed: true })
+    expect(mon(d, 'mine', 0).itemGone).toBe(true)
+    expect(mon(d, 'opp', 0).status).toBe('')
+  })
+})
+
+describe('타입 변경 기술', () => {
+  const types = (b: Battle, side: BattleSide) => b.resolveAt(side, 0)!.species.types
+  const rest = (b: Battle, side: BattleSide) => (S(b).actions[side][0]!.move = '') // 고른 기술은 다음 턴에도 남음
+  it('물붓기: 물 타입 하나로, 물러나면 원래대로. 대타면 실패, 매직미러면 되돌아옴', () => {
+    const b = basic()
+    use(b, 'mine', 'soak')
+    expect(types(b, 'opp')).toEqual(['water'])
+    rest(b, 'mine')
+    swap(b, 'opp', 1)
+    swap(b, 'opp', 0)
+    expect(types(b, 'opp')).toEqual(['dragon', 'flying'])
+    mon(b, 'opp', 0).volatiles.substitute = 25
+    use(b, 'mine', 'soak')
+    expect(types(b, 'opp')).toEqual(['dragon', 'flying'])
+    resetNuxtState()
+    const c = setup([slot('garchomp')], [slot('hatterene', { ability: 'magicbounce' })])
+    use(c, 'mine', 'soak')
+    expect([types(c, 'mine'), types(c, 'opp')]).toEqual([['water'], ['psychic', 'fairy']])
+  })
+  it('숲의저주·핼러윈은 하나 더하고 서로 바뀜, 미러타입은 따라 함', () => {
+    const b = basic()
+    use(b, 'mine', 'forestscurse')
+    expect(types(b, 'opp')).toEqual(['dragon', 'flying', 'grass'])
+    use(b, 'mine', 'trickortreat')
+    expect(types(b, 'opp')).toEqual(['dragon', 'flying', 'ghost'])
+    use(b, 'mine', 'reflecttype')
+    expect(types(b, 'mine')).toEqual(['dragon', 'flying', 'ghost'])
+  })
+  it('불사르기·전광쌍격은 그 타입을 잃고 타입이 없으면 상성 1배', () => {
+    const b = setup([slot('cinderace', { ability: 'blaze' })], [slot('garchomp')])
+    use(b, 'mine', 'burnup', { amount: 10 })
+    expect(types(b, 'mine')).toEqual([])
+    expect(mon(b, 'opp', 0).obs).toHaveLength(1)
+    expect(b.oppEstimate(0)!.dealt).toBe(1)
+    const atk = b.combatantOf('opp', 0, undefined, true)!
+    const def = b.combatantOf('mine', 0)!
+    const chart = useGameData().data.value!.types.chart
+    expect(calcDamage(useGameData().move('earthquake')!, atk, def, chart).effectiveness).toBe(1)
+  })
+  it('변색은 맞은 기술 타입, 변환자재는 물붓기 뒤에도 한 번 발동', () => {
+    const b = setup([slot('garchomp')], [slot('kecleon', { ability: 'colorchange' })])
+    use(b, 'mine', 'earthquake', { amount: 20 })
+    expect(types(b, 'opp')).toEqual(['ground'])
+    resetNuxtState()
+    const c = setup([slot('garchomp')], [slot('greninja', { ability: 'protean' })])
+    use(c, 'mine', 'soak')
+    rest(c, 'mine')
+    use(c, 'opp', 'icebeam', { amount: 10 })
+    expect(types(c, 'opp')).toEqual(['ice'])
+    rest(c, 'opp')
+    use(c, 'mine', 'soak')
+    rest(c, 'mine')
+    use(c, 'opp', 'icebeam', { amount: 10 })
+    expect(types(c, 'opp')).toEqual(['water'])
+  })
+  it('예전 저장분(변환자재 타입 하나)도 읽음', () => {
+    const b = setup([slot('greninja', { ability: 'protean' })], [slot('garchomp')])
+    mon(b, 'mine', 0).typeChange = 'ice'
+    expect(b.resolveAt('mine', 0)).toMatchObject({ species: { types: ['ice'] }, typeChanged: true })
+  })
+})

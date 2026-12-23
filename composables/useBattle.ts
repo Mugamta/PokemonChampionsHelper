@@ -196,6 +196,7 @@ export function useBattle(mode: BattleMode) {
     confirmItem: entry.confirmItem,
     hitChoices: moves.hitChoices,
     swapCheck: moves.swapCheck,
+    theftsOf: moves.theftsOf,
     confirmAbility: entry.confirmAbility,
     oppAbilityOf: core.oppAbilityOf,
     residualPlan: hp.residualPlan,

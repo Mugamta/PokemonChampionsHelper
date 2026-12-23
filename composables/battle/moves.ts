@@ -15,7 +15,7 @@ import { holdsOnAtFull } from '~/utils/ko'
 import { applyBoost, highestStat } from '~/utils/stats'
 import { mergeScarf } from '~/utils/speedInference'
 import { drainLostRange } from '~/utils/statInference'
-import type { MoveEffect, RankKey } from '~/utils/types'
+import type { MoveEffect, RankKey, TypeId } from '~/utils/types'
 import {
   BASE_TURNS,
   CALLER_MOVES,
@@ -69,6 +69,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     healHp,
     checkBerry,
     cureBerry,
+    eatBerry,
     oppItemOf,
     spreadActive,
     speedRangesOf,
@@ -264,6 +265,186 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if (c.ability === 'stickyhold' && resolveAt(side, userIdx)?.ability !== 'moldbreaker') return
     mon(foe, tIdx).itemGone = true
   }
+  // ── 도구 빼앗기 ─────────────
+  // 도둑질·탐내다·매지션(공격한 쪽이) / 나쁜손버릇(접촉한 상대의 것을 맞은 쪽이). 빼앗는 쪽은 도구가 없어야 하고,
+  // 점착(살아 있을 때)·메가스톤은 못 빼앗음.
+  //   ok: 자동으로 옮김 / unknown: 상대 도구를 확정해야 옮길 수 있음 / ask: 상대가 빈손인지(또는 그 특성인지) 몰라 체크로 입력받음
+  type Holder = readonly [BattleSide, number]
+  interface Theft {
+    via: 'move' | 'magician' | 'pickpocket'
+    taker: Holder
+    holder: Holder
+    state: 'ok' | 'unknown' | 'ask'
+  }
+  const itemUnknown = ([side, idx]: Holder) =>
+    side === 'opp' && !mon(side, idx).itemKnown && !mon(side, idx).itemGone
+  // 지금 특성이면 true, 상대가 확정 전이고 그 종이 가질 수 있으면 'maybe'
+  const hasAbility = ([side, idx]: Holder, ability: string) => {
+    const r = resolveAt(side, idx)
+    if (!r) return false
+    if (r.ability === ability) return true
+    const open = side === 'opp' && !r.isMega && !r.transformedFrom && !mon(side, idx).abilityKnown
+    return open && r.base.abilities.includes(ability) ? 'maybe' : false
+  }
+  // 떼어 낼 수 있는 도구 (없으면 ''). byBreaker: 틀깨기로 공격해서 떼는 경우
+  function looseItem([side, idx]: Holder, byBreaker: boolean) {
+    const c = combatantOf(side, idx)
+    if (!c?.item || c.itemLocked) return ''
+    return c.ability === 'stickyhold' && !byBreaker && !isFainted(side, idx) ? '' : c.item
+  }
+  function theftState(taker: Holder, holder: Holder, sure: boolean, byBreaker: boolean) {
+    if (isFainted(...taker) || combatantOf(...taker)?.item) return null
+    const hc = combatantOf(...holder)
+    if (hc?.item ? !looseItem(holder, byBreaker) : !itemUnknown(holder)) return null
+    if (!hc?.item && hc?.ability === 'stickyhold' && !byBreaker) return null
+    if (itemUnknown(taker) || !sure) return 'ask'
+    return hc?.item ? 'ok' : 'unknown'
+  }
+  function thefts(moveId: string, side: BattleSide, userIdx: number, tIdx: number): Theft[] {
+    const move = gd.move(moveId)
+    if (!move || move.category === 'status') return []
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    const user: Holder = [side, userIdx]
+    const target: Holder = [foe, tIdx]
+    const breaker = resolveAt(side, userIdx)?.ability === 'moldbreaker'
+    const out: Theft[] = []
+    const add = (via: Theft['via'], taker: Holder, holder: Holder, sure: boolean) => {
+      const state = theftState(taker, holder, sure, via !== 'pickpocket' && breaker)
+      if (state) out.push({ via, taker, holder, state })
+    }
+    const magician = moveId !== 'fling' && hasAbility(user, 'magician')
+    if (moveId === 'thief' || moveId === 'covet') add('move', user, target, true)
+    else if (magician) add('magician', user, target, magician === true)
+    const ab = resolveAt(side, userIdx)?.ability
+    const pick = move.flags.includes('contact') && hasAbility(target, 'pickpocket')
+    // 원격은 접촉하지 않고, 우격다짐으로 부가효과를 없앤 기술에는 발동 안 함
+    if (pick && ab !== 'longreach' && !(ab === 'sheerforce' && hasSecondary(move)))
+      add('pickpocket', target, user, pick === true)
+    return out
+  }
+  // 화면용: 이 행동(주 대상)에서 도구를 빼앗을 수 있는 경우 (대타·무효·빗나감이면 없음)
+  function theftsOf(side: BattleSide, slot: number, tIdx: number | null) {
+    const s = state.value!
+    const a = s.actions[side][slot]
+    const ui = s.sides[side].active[slot]
+    if (a?.kind !== 'move' || !a.move || a.missed || ui == null || tIdx == null) return []
+    if (a.amount === 0 || a.selfSwitch != null) return []
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    if (behindSub(side, ui, foe, tIdx, a.move)) return []
+    const list = thefts(a.move, side, ui, tIdx)
+    if (!list.length) return list
+    const atk = combatantOf(side, ui, undefined, true)
+    const def = combatantOf(foe, tIdx)
+    const c = atk && def ? calc.cell(a.move, atk, def, fieldFor(foe, tIdx)) : null
+    return c?.immune ? [] : list
+  }
+  function steal(
+    via: Theft['via'],
+    moveId: string,
+    side: BattleSide,
+    userIdx: number,
+    tIdx: number,
+    stolen: boolean, // "내 도구를 빼앗김" 체크
+  ) {
+    const t = thefts(moveId, side, userIdx, tIdx).find((x) => x.via === via)
+    if (!t || t.state === 'unknown') return
+    // 체크로 확인하는 건 상대가 내 도구를 빼앗은 경우뿐
+    if (t.state === 'ask' && !(stolen && t.taker[0] === 'opp')) return
+    const item = combatantOf(...t.holder)!.item
+    receiveItem(...t.taker, item)
+    receiveItem(...t.holder, '')
+    checkBerry(...t.taker)
+    cureBerry(...t.taker)
+    whiteHerb(...t.taker)
+  }
+  // 벌레먹기·쪼아대기: 맞은 쪽 열매를 먹음 (맞은 쪽이 먹기 전에)
+  function eatFoeBerry(
+    moveId: string,
+    side: BattleSide,
+    userIdx: number,
+    foe: BattleSide,
+    tIdx: number,
+  ) {
+    if ((moveId !== 'bugbite' && moveId !== 'pluck') || isFainted(side, userIdx)) return
+    const item = looseItem([foe, tIdx], resolveAt(side, userIdx)?.ability === 'moldbreaker')
+    if (!item.endsWith('berry')) return
+    mon(foe, tIdx).itemGone = true
+    eatBerry(side, userIdx, item)
+  }
+  // 내던지기: 쓰면(빗나가도) 자기 도구를 잃음. 던진 도구를 돌려줌 (모르면 '')
+  function throwItem(side: BattleSide, userIdx: number) {
+    const c = combatantOf(side, userIdx)
+    if (!c || c.itemLocked || state.value!.rooms.magicroom || c.ability === 'klutz') return ''
+    if (!c.item && !itemUnknown([side, userIdx])) return ''
+    mon(side, userIdx).itemGone = true
+    return c.item
+  }
+  // 던진 도구에 맞은 효과: 열매는 먹고, 화염구슬 등은 상태이상 (인분이면 없음)
+  const FLING_STATUS: Record<string, 'brn' | 'tox' | 'par' | 'psn'> = {
+    flameorb: 'brn',
+    toxicorb: 'tox',
+    lightball: 'par',
+    poisonbarb: 'psn',
+  }
+  function flungAt(item: string, side: BattleSide, userIdx: number, foe: BattleSide, tIdx: number) {
+    if (!item || isFainted(foe, tIdx)) return
+    eatBerry(foe, tIdx, item)
+    const st = FLING_STATUS[item]
+    if (
+      st &&
+      resolveAt(foe, tIdx)?.ability !== 'shielddust' &&
+      resolveAt(side, userIdx)?.ability !== 'sheerforce'
+    )
+      inflictStatus(foe, tIdx, st)
+  }
+
+  // ── 타입 변경 ─────────────
+  const typesOf = (side: BattleSide, idx: number) => resolveAt(side, idx)?.species.types ?? []
+  const setTypes = (side: BattleSide, idx: number, types: TypeId[], added: TypeId | null = null) =>
+    Object.assign(mon(side, idx), { typeChange: types, addedType: added })
+  const TYPE_SET: Record<string, TypeId> = { soak: 'water', magicpowder: 'psychic' }
+  const TYPE_ADD: Record<string, TypeId> = { forestscurse: 'grass', trickortreat: 'ghost' }
+  const TYPE_BURN: Record<string, TypeId> = { burnup: 'fire', doubleshock: 'electric' }
+  // 물붓기·마법가루(그 타입 하나로) / 숲의저주·핼러윈(타입 하나 더함, 먼저 더한 것과 바뀜) /
+  // 미러타입(쓴 쪽이 대상과 같은 타입으로) / 불사르기·전광쌍격(맞히면 자기 불꽃·전기 타입을 잃음)
+  function typeMoves(
+    moveId: string,
+    side: BattleSide,
+    userIdx: number,
+    receivers: Holder[], // 대타·매직미러까지 따진 받는 쪽
+    hitTargets: number[],
+  ) {
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    for (const [sd, i] of receivers) {
+      const now = typesOf(sd, i)
+      const to = TYPE_SET[moveId]
+      const powder = moveId === 'magicpowder'
+      const immune =
+        powder &&
+        (now.includes('grass') ||
+          resolveAt(sd, i)?.ability === 'overcoat' ||
+          heldItem(sd, i) === 'safetygoggles')
+      if (to && !immune && now.join() !== to) setTypes(sd, i, [to])
+      const add = TYPE_ADD[moveId]
+      if (add && !now.includes(add)) {
+        const before = mon(sd, i).addedType
+        setTypes(sd, i, [...now.filter((x) => x !== before), add], add)
+      }
+    }
+    if (moveId === 'reflecttype' && hitTargets.length) {
+      const types = typesOf(foe, hitTargets[0]!)
+      if (types.length) setTypes(side, userIdx, [...types], mon(foe, hitTargets[0]!).addedType)
+    }
+    const burn = TYPE_BURN[moveId]
+    if (burn && hitTargets.length)
+      setTypes(
+        side,
+        userIdx,
+        typesOf(side, userIdx).filter((x) => x !== burn),
+        mon(side, userIdx).addedType,
+      )
+  }
+
   // ── 연속기 맞은 횟수 ─────────────
   // 이 행동의 기술이 때리는 횟수 범위 (연속기가 아니면 1~1). 드래곤애로는 더블에서 상대가 둘이면 한 번씩 나눠 때려 알 수 없음
   function hitSpan(side: BattleSide, userIdx: number, moveId: string) {
@@ -296,11 +477,13 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     const move = gd.move(moveId)
     const r = resolveAt(side, userIdx)
     const m = mon(side, userIdx)
-    if (!move || !r || (r.ability !== 'protean' && r.ability !== 'libero') || m.typeChange) return
+    if (!move || !r || (r.ability !== 'protean' && r.ability !== 'libero') || r.typeChanged) return
     if (CALLER_MOVES.has(moveId) || moveId === 'struggle' || move.flags.includes('futuremove'))
       return
     const type = effectiveMoveType(move, r.ability, fieldFor(side, userIdx), r.species)
-    if (r.species.types.join() !== type) m.typeChange = type
+    if (r.species.types.join() === type) return
+    setTypes(side, userIdx, [type])
+    m.proteanUsed = true
   }
 
   // ── 트릭·바꿔치기 ─────────────
@@ -525,6 +708,13 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if ((moveId === 'icespinner' || moveId === 'steelroller') && hitTargets.length) clearTerrain()
     if ((moveId === 'trick' || moveId === 'switcheroo') && hitTargets.length)
       swapItems(moveId, side, userIdx, hitTargets[0]!)
+    const receivers = hitTargets
+      .filter((tIdx) => !blocked(tIdx))
+      .map((tIdx): Holder => (bounces(tIdx) ? [side, userIdx] : [foe, tIdx]))
+    typeMoves(moveId, side, userIdx, receivers, hitTargets)
+    // 부식가스: 도구를 못 쓰게 됨 (상대는 확정한 도구만)
+    if (moveId === 'corrosivegas')
+      for (const h of receivers) if (looseItem(h, false)) mon(...h).itemGone = true
     if (moveId === 'haze')
       for (const sd of Object.values(s.sides))
         for (const i of sd.active) if (i != null) sd.mons[i]!.boosts = zeroBoosts()
@@ -680,6 +870,9 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
       if (ab === 'thermalexchange' && c.type === 'fire') statChange(tSide, targetIdx, 'atk', hits)
       if (ab === 'berserk' && hpBefore * 2 > full && t.hp * 2 <= full)
         statChange(tSide, targetIdx, 'spa', 1)
+      // 변색: 맞은 기술의 타입으로 (이미 가진 타입이면 그대로)
+      if (ab === 'colorchange' && moveId !== 'struggle' && !r.species.types.includes(c.type))
+        setTypes(tSide, targetIdx, [c.type])
       if (ab === 'electromorphosis') t.volatiles.charge = 1
     }
     if (ab === 'sandspit' && !state.value!.weather.permanent)
@@ -723,6 +916,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     'metalburst',
     'comeuppance',
     'beatup',
+    'fling',
     'spitup',
     'ficklebeam',
     'assurance',
@@ -797,6 +991,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
         itemGone: mm.itemGone,
         item: resolveAt('mine', mineIdx)?.slot.item,
         typeChange: mm.typeChange,
+        proteanUsed: mm.proteanUsed,
       },
       opp: {
         megaOn: om.megaOn,
@@ -807,6 +1002,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
         itemGone: om.itemGone,
         item: om.firstItem === undefined ? undefined : oppItemOf(oppIdx),
         typeChange: om.typeChange,
+        proteanUsed: om.proteanUsed,
       },
       field: fieldFor(foe, targetIdx),
       opts,
@@ -832,6 +1028,11 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     hitChoices,
     changeType,
     swapCheck,
+    theftsOf,
+    steal,
+    eatFoeBerry,
+    throwItem,
+    flungAt,
     absorbAbility,
     THAWS_TARGET,
     applyMoveEffects,

@@ -46,7 +46,11 @@ export interface MonState {
   item?: string
   firstItem?: string | null // (상대만) 도구가 바뀌기 전에 지녔던 도구 (null = 확정 전이라 모름, 없으면 바뀐 적 없음) — 배분 추정용
   itemFresh?: boolean // 도구를 받은 뒤 아직 기술을 안 씀 (받은 구애 도구는 다음에 쓰는 기술부터 고정)
-  typeChange?: TypeId | null // 변환자재·리베로로 바뀐 타입 (나올 때마다 한 번, 물러나거나 메가진화하면 원래대로)
+  // 바뀐 타입 전체 (변환자재·물붓기·불사르기·변색·숲의저주 등, 빈 배열 = 타입 없음). 물러나거나 메가진화하면 원래대로.
+  // 예전 저장분은 변환자재로 바뀐 타입 하나가 문자열로 들어 있음
+  typeChange?: TypeId[] | TypeId | null
+  proteanUsed?: boolean // 변환자재·리베로가 이미 발동함 (나올 때마다 한 번)
+  addedType?: TypeId | null // typeChange 중 숲의저주·핼러윈으로 더해진 타입 (새로 더하면 바뀜)
   // (상대만) 특성 확정: 등장 문구·특성 발동으로 본 특성. 확정 전에는 선출 화면의 특성(추측)으로 계산
   abilityKnown?: boolean
   ability?: string
@@ -78,6 +82,11 @@ export interface MonState {
   hpCheck?: HpCheck | null // 지난 턴 끝 HP 계산 (이번 턴에 고치면 관측)
 }
 
+// 실능치·타입을 풀 때 필요한 폼 상태 (지금 상태 또는 관측 시점)
+export type FormSnap = Pick<MonState, 'megaOn' | 'alt'> &
+  Partial<Pick<MonState, 'transform' | 'typeChange' | 'proteanUsed'>>
+export const NO_TYPE_CHANGE = { typeChange: null, proteanUsed: false, addedType: null }
+
 // 상대 배분 추정용 관측 (주고받은 데미지 1번). 맞은 시점의 상태를 담아 두고 추정할 때 다시 계산한다
 export interface StatObservation {
   kind: 'dealt' | 'taken' // dealt: 내가 상대에게 → 상대 내구 / taken: 상대가 나에게 → 상대 공격
@@ -95,7 +104,8 @@ export interface StatObservation {
     hp: number
     itemGone: boolean
     item?: string // 그때 지닌 도구 (예전 저장분은 없음 → 지금 도구)
-    typeChange?: TypeId | null
+    typeChange?: MonState['typeChange']
+    proteanUsed?: boolean
   }
   opp: {
     megaOn: boolean
@@ -105,7 +115,8 @@ export interface StatObservation {
     hpPct: number
     itemGone: boolean
     item?: string // 트릭 등으로 바뀐 뒤면 그때 지닌 도구
-    typeChange?: TypeId | null
+    typeChange?: MonState['typeChange']
+    proteanUsed?: boolean
   }
   field: FieldState // 맞는 쪽 기준 필드
   hits?: number // 연속기가 맞은 횟수 (없으면 1타)
@@ -155,6 +166,7 @@ export interface ActionState {
   allyAmount: number | null // 더블에서 아군도 맞히는 광역기의 아군 피해 (mine: 실수치, opp: %)
   crit: boolean // 입력한 데미지가 급소였음 (추정에 반영). 연속기는 한 번이라도 급소면
   hits?: number | null // 타수가 정해지지 않은 연속기가 맞은 횟수 (비우면 모름 → 1타로 처리, 배분 추정에는 안 씀)
+  stolen?: boolean // 상대가 내 도구를 빼앗음 (상대 도구를 몰라 자동으로 정할 수 없을 때 체크 — 도둑질·매지션·나쁜손버릇)
   missed: boolean // 빗나감·실패 (데미지 없음, 무릎차기류 반동, 다음 턴 분함의발구르기·열불내기 2배)
   amount2: number | null // 더블: 광역기가 맞힌 다른 상대 칸의 피해 (mine: %, opp: 실수치)
   selfSwitch: number | null // 공격 후 자기가 교체 (유턴·볼트체인지 등 / 상대 레드카드) → 나오는 로스터 인덱스
@@ -446,6 +458,7 @@ export const newAction = (): ActionState => ({
   allyAmount: null,
   crit: false,
   hits: null,
+  stolen: false,
   missed: false,
   amount2: null,
   selfSwitch: null,

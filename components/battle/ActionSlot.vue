@@ -195,6 +195,11 @@
               {{ n }}
             </button>
           </div>
+          <!-- 상대가 빈손인지 몰라 자동으로 정할 수 없을 때 -->
+          <label v-if="canBeRobbed" class="crit robbed" :title="t('battle.stolenHint')">
+            <input v-model="a.stolen" type="checkbox" />
+            {{ t('battle.stolen') }}
+          </label>
           <span v-if="subText(side, slot, a.target)" class="muted small">
             {{ subText(side, slot, a.target) }}
           </span>
@@ -487,6 +492,15 @@ const canMega = (side: BattleSide, slot: number) => {
 // 맞은 횟수를 물어볼 연속기면 최대 타수 (아니면 0)
 const maxHits = computed(() => props.b.hitChoices(props.side, props.slot))
 
+// 상대가 내 도구를 빼앗았는지 물어볼 행동인가 (도둑질·매지션·나쁜손버릇)
+const canBeRobbed = computed(() => {
+  const foe = props.side === 'mine' ? 'opp' : 'mine'
+  const target = s.value.sides[foe].active[a.value.target] ?? null
+  return props.b
+    .theftsOf(props.side, props.slot, target)
+    .some((x) => x.state === 'ask' && x.taker[0] === 'opp')
+})
+
 // 행동 종류를 바꾸면 입력한 HP 값은 비움 (기술 데미지 ↔ 행동 불가로 잃은 HP 는 단위가 다름)
 const setKind = (a: ActionState, kind: ActionState['kind']) => {
   if (a.kind !== kind) a.amount = null
@@ -590,6 +604,7 @@ const onMove = (side: BattleSide, slot: number, moveId: string, writeTeam = true
   a.move = moveId
   a.via = ''
   a.hits = null
+  a.stolen = false
   // 기술이 바뀌면 확률 효과 체크는 비움, 변화기면 데미지 입력도 비움
   if (props.b.isStatusMove(moveId))
     Object.assign(a, { amount: null, amount2: null, allyAmount: null, crit: false })

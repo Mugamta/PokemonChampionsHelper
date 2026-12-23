@@ -39,7 +39,7 @@ export interface ResolvedSlot {
   nature: Nature | null
   stats: StatTable
   ability: string
-  typeChanged?: boolean // 변환자재·리베로로 타입이 바뀐 상태 (배틀, species.types 는 바뀐 타입)
+  typeChanged?: boolean // 변환자재·리베로가 이미 발동함 (배틀)
   transformedFrom?: string // 변신 중인 원래 포켓몬 (메타몽) — 이때 실능치는 복사한 값이라 배분 추정 대상이 아님
 }
 
@@ -143,8 +143,10 @@ export function useTeamCalc() {
   // 공격할 때의 폼: 배틀스위치(킬가르도)는 공격기를 쓰는 순간 블레이드폼이 된다
   const attackForm = (r: ResolvedSlot): ResolvedSlot => {
     if (r.ability !== 'stancechange' || !r.formId || r.isAlt) return r
-    const blade = resolve(r.slot, r.isMega, true)
-    if (!blade) return r
+    const form = resolve(r.slot, r.isMega, true)
+    if (!form) return r
+    // 배틀 중 바뀐 타입(물붓기 등)은 폼이 바뀌어도 그대로
+    const blade = { ...form, species: { ...form.species, types: r.species.types } }
     // 킬가르도로 변신한 메타몽: HP 는 메타몽 것 유지
     return r.transformedFrom
       ? { ...blade, stats: { ...blade.stats, hp: r.stats.hp }, transformedFrom: r.transformedFrom }

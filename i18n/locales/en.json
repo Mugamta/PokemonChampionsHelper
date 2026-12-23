@@ -415,7 +415,7 @@
       "move": "{who}: move",
       "amount": "{who}: damage",
       "amountTo": "{who} → {target}: damage",
-      "item": "{name}: set its original item under \"Confirm opponent item\" to apply the item swap"
+      "item": "{name}: set its original item under \"Confirm opponent item\" to apply the item change"
     },
     "spreadKoHint": "The opponent's spread (nature and SP) is inferred only from damage dealt and taken. Left = the spread most favorable to the attacker, right = least favorable",
     "oppStatHint": "The opponent's stats are the range inferred from damage and move order (the nature and SP on the team preview are not used). HP % is converted using the middle of the range",
@@ -547,6 +547,8 @@
     "critHint": "Check if this hit was a critical hit (used for the opponent estimate)",
     "hitsTaken": "Hits",
     "hitsHint": "How many times the move hit. Used for effects that trigger on every hit (Stamina, Rough Skin…) and for the opponent estimate. If left empty it counts as 1 hit and is not used for the estimate",
+    "stolen": "My item was stolen",
+    "stolenHint": "Check if my item went to the opponent through Thief, Covet, Magician or Pickpocket (it depends on whether the opponent was holding an item, which is not known yet)",
     "est": {
       "title": "Opponent estimate",
       "reset": "Reset estimate",

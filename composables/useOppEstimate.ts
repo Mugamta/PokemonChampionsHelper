@@ -10,7 +10,7 @@
 // 배틀 계산(useBattle)도 이 결과로만 상대 실능치 범위를 정한다 (선출 화면의 성격·능력 포인트는 쓰지 않음): bounds
 
 import { toRaw, type Ref } from 'vue'
-import type { BattleSide, BattleState, MonState, StatObservation } from '~/utils/battleState'
+import type { BattleSide, BattleState, FormSnap, StatObservation } from '~/utils/battleState'
 import { useTeamCalc, type ResolvedSlot } from '~/composables/useTeamCalc'
 import {
   calcDamage,
@@ -48,11 +48,7 @@ import type { Move, StatTable, TeamSlot, TypeId } from '~/utils/types'
 //   resolveSnapshot 의 상대 실능치는 기준값(SP 0·무보정)이라 추정 결과에 기대지 않는다 (서로 부르지 않게)
 export interface EstimateSource {
   state: Ref<BattleState | null>
-  resolveSnapshot: (
-    side: BattleSide,
-    idx: number,
-    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform' | 'typeChange'>>,
-  ) => ResolvedSlot | null
+  resolveSnapshot: (side: BattleSide, idx: number, snap: FormSnap) => ResolvedSlot | null
   oppSlots: { readonly value: TeamSlot[] } // 선출 화면의 상대 파티 (다시 계산할지 판단용)
   oppItemOf: (idx: number) => string
   speedRangesOf: (oi: number, withPending?: boolean) => SpeedRanges
@@ -340,7 +336,7 @@ export function useOppEstimate(b: EstimateSource) {
       m.itemKnown,
       m.item,
       JSON.stringify(m.firstItem),
-      m.typeChange,
+      JSON.stringify([m.typeChange, m.proteanUsed]),
       m.abilityKnown,
       m.ability,
       m.megaOn,

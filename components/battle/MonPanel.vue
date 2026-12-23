@@ -23,6 +23,8 @@
               :types="typesInWeather(r.species, r.ability, b.fieldFor(side).weather ?? '')"
               small
             />
+            <!-- 불사르기 등으로 타입이 없어짐 -->
+            <span v-if="!r.species.types.length" class="muted">—</span>
             <!-- 캐스퐁: 날씨로 정해진 모습 -->
             <span v-if="r.ability === 'forecast'" class="cast-form">{{
               t('form.castform.' + castform)

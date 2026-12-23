@@ -10,6 +10,7 @@ import {
   ENTRY_MESSAGE,
   EXTENDED_TURNS,
   INTIMIDATE_IMMUNE,
+  NO_TYPE_CHANGE,
   PRIMAL_ABILITY,
   TERRAIN_ABILITY,
   WEATHER_ABILITY,
@@ -89,7 +90,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       out.lastMove = ''
       out.moveStreak = 0
       out.transform = null // 변신은 물러나면 풀린다
-      out.typeChange = null // 변환자재로 바뀐 타입도
+      Object.assign(out, NO_TYPE_CHANGE) // 바뀐 타입도
       out.tfPpUsed = {}
       // 배틀 폼: 팔라피는 한 번 물러나면 마이티폼으로 고정, 킬가르도는 물러나면 실드폼, 모르페코는 배부른모양
       const outAbility = resolveAt(side, prev)?.ability
@@ -206,7 +207,8 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     m.transform = { side: tSide, idx: tIdx, megaOn: t.megaOn, alt: t.alt }
     m.tfPpUsed = {}
     m.boosts = { ...t.boosts }
-    m.typeChange = t.typeChange ?? null // 변환자재로 바뀐 타입도 복사
+    // 바뀐 타입도 복사 (변환자재는 이 포켓몬이 새로 발동할 수 있음)
+    Object.assign(m, NO_TYPE_CHANGE, { typeChange: t.typeChange ?? null, addedType: t.addedType })
     onEnter(side, idx, true) // 복사한 특성 발동 (위협·날씨 등)
     return true
   }
@@ -218,7 +220,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     const m = mon(side, idx)
     if (m.transform) {
       m.transform = null
-      m.typeChange = null
+      Object.assign(m, NO_TYPE_CHANGE)
       m.tfPpUsed = {}
       return
     }
@@ -521,9 +523,12 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       m.abilityKnown = false
       delete m.ability
     }
-    const after = resolveAt('opp', idx)?.ability ?? ''
+    const now = resolveAt('opp', idx)
+    const after = now?.ability ?? ''
     if (after === before) return
-    if (after !== 'protean' && after !== 'libero') m.typeChange = null
+    // 추측한 변환자재로 바꿔 둔 타입은 되돌림
+    if (now?.typeChanged && after !== 'protean' && after !== 'libero')
+      Object.assign(m, NO_TYPE_CHANGE)
     const own = (by?: [BattleSide, number] | null) => !!by && by[0] === 'opp' && by[1] === idx
     if (WEATHER_ABILITY[before] === s.weather.key && own(s.weather.by) && !s.weather.permanent)
       clearWeather()
