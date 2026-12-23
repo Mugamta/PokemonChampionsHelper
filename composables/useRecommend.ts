@@ -531,8 +531,6 @@ export function useRecommend(b: Battle) {
         fx.screens.push(e.key as ScreenKey)
       else if (e.type === 'side' && e.side === 'self' && e.key === 'tailwind') fx.tailwind = true
     }
-    // 막말내뱉기: 데이터에 랭크 효과가 없어서 직접 (공격·특공 −1)
-    if (moveId === 'partingshot') fx.target = { atk: -1, spa: -1 }
     return fx
   }
   const addBoosts = (base: BoostTable, ...deltas: Partial<Record<BoostKey, number>>[]) => {

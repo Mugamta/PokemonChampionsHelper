@@ -89,6 +89,12 @@ export function createTurn(
   } = b
 
   const canUndo = computed(() => (state.value?.history.length || 0) > 0)
+  // 되돌리면 같은 턴 안의 변경(교체·화면 인식)만 취소되는지 (버튼 문구용)
+  const undoInTurn = computed(() => {
+    const s = state.value
+    const snap = s?.history.at(-1)
+    return !!s && !!snap && JSON.parse(snap).turn === s.turn
+  })
   const undo = () => {
     const s = state.value
     const snap = s?.history.pop()
@@ -721,6 +727,7 @@ export function createTurn(
 
   return {
     canUndo,
+    undoInTurn,
     undo,
     executeTurn,
   }

@@ -462,10 +462,18 @@ const VOLATILES = new Set([
 ])
 const ratio = (a) => (Array.isArray(a) ? a[0] / a[1] : undefined)
 
+// Showdown 에서 onHit 코드로만 처리돼 boosts 필드가 없는 확정 랭크 변화
+const HIT_BOOSTS = {
+  partingshot: { target: 'target', stats: { atk: -1, spa: -1 } },
+  tidyup: { target: 'self', stats: { atk: 1, spe: 1 } },
+}
+
 function moveEffects(m) {
   const e = []
   const selfTarget = ['self', 'allySide', 'allies', 'adjacentAllyOrSelf'].includes(m.target)
   if (m.boosts) e.push({ type: 'boost', target: selfTarget ? 'self' : 'target', stats: m.boosts })
+  const hb = HIT_BOOSTS[toID(m.name)]
+  if (hb) e.push({ type: 'boost', target: hb.target, stats: hb.stats })
   if (m.self?.boosts) e.push({ type: 'boost', target: 'self', stats: m.self.boosts })
   if (m.selfBoost?.boosts) e.push({ type: 'boost', target: 'self', stats: m.selfBoost.boosts })
   if (m.status) e.push({ type: 'status', target: 'target', status: m.status })

@@ -51,6 +51,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     statChange,
     heldItem,
     healHp,
+    inflictStatus,
   } = b
 
   // how: 'switch' = 실제 교체 (물러남·등장 효과, 설치기), 'correct' = 정정 (필드에 있는 포켓몬만 바꾸고 효과 없음)
@@ -94,6 +95,10 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       // 재생력: 물러나면 최대 HP 1/3 회복 (선두 고르기 제외)
       if (outAbility === 'regenerator' && !lead && out.hp > 0)
         healHp(side, prev, Math.floor(maxHp(side, prev) / 3))
+      // 자연회복: 물러나면 상태이상이 나음 / 맹독은 물러나면 데미지가 처음(1/16)부터 다시 늘어남
+      if (outAbility === 'naturalcure' && out.hp > 0)
+        Object.assign(out, { status: '', toxicTurn: 0, restSleep: false })
+      if (out.status === 'tox') out.toxicTurn = 0
       if (outAbility === 'stancechange' || outAbility === 'hungerswitch') out.alt = false
       if (s.weather.source && s.weather.source[0] === side && s.weather.source[1] === prev)
         clearWeather()
@@ -136,9 +141,16 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     }
   }
 
+  // 화면에서 눌러 내보내기: 잘못 눌러도 되돌릴 수 있게 직전 상태를 남긴다 (선두 고르기는 다시 고르면 되므로 제외)
+  function sendOutByHand(side: BattleSide, slot: number, idx: number, how: 'switch' | 'correct') {
+    if (isFainted(side, idx) || state.value!.sides[side].active.includes(idx)) return
+    if (!isLeadPhase()) pushHistory()
+    sendOut(side, slot, idx, how)
+  }
+
   // ── 설치기 (교체로 들어올 때) ─────────────
   // 스텔스록 = 최대 HP × 1/8 × 바위 상성, 압정뿌리기 = 1/8·1/6·1/4 (겹수), 독압정 = 독 / 2겹 맹독
-  // (땅에 있는 독 타입이 밟으면 사라짐, 강철·이미 상태이상·신비의부적·미스트필드는 무효), 끈적끈적네트 = 스피드 −1.
+  // (땅에 있는 독 타입이 밟으면 사라짐, 강철·이미 상태이상·면역 특성·신비의부적·미스트필드는 무효), 끈적끈적네트 = 스피드 −1.
   // 압정·독압정·네트는 땅에 있는 포켓몬만 (비행·부유·풍선 등 제외). 매직가드는 데미지 없음
   function entryHazards(side: BattleSide, idx: number) {
     const s = state.value!
@@ -165,15 +177,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
         side === 'mine' ? Math.max(0, m.hp - dmg) : Math.max(0, m.hp - (dmg / (max || 1)) * 100)
     if (hz.toxicspikes && grounded && m.hp > 0) {
       if (c.species.types.includes('poison')) delete hz.toxicspikes
-      else if (
-        !c.species.types.includes('steel') &&
-        !m.status &&
-        !sd.screens.safeguard &&
-        field.terrain !== 'misty'
-      ) {
-        m.status = hz.toxicspikes >= 2 ? 'tox' : 'psn'
-        m.toxicTurn = 0
-      }
+      else inflictStatus(side, idx, hz.toxicspikes >= 2 ? 'tox' : 'psn')
     }
     if (hz.stickyweb && grounded && m.hp > 0) {
       const foe = foeOf(side)
@@ -525,6 +529,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
 
   return {
     sendOut,
+    sendOutByHand,
     entryHazards,
     acrossSlot,
     imposter,

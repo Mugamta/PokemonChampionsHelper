@@ -396,6 +396,7 @@
     "takenDmg": "Damage taken",
     "apply": "Apply turn",
     "undo": "Undo turn",
+    "undoChange": "Undo last change",
     "errDealt": "Damage dealt must be between 0 and 100%",
     "errTaken": "Damage taken must be between 0 and {max} (my max HP)",
     "forecastTitle": "① Expected flow this turn",

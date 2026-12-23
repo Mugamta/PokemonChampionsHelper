@@ -39,19 +39,22 @@ export function useTeam(side: Side) {
       if (Array.isArray(saved.megaOn)) megaOn.value = saved.megaOn
       if (Array.isArray(saved.altOn) && saved.altOn.length === 6) altOn.value = saved.altOn
     }
-    watch(
-      [slots, megaOn, altOn],
-      () => {
-        try {
-          localStorage.setItem(
-            STORAGE_KEY[side],
-            JSON.stringify({ slots: slots.value, megaOn: megaOn.value, altOn: altOn.value }),
-          )
-        } catch {
-          // 저장 실패(용량 초과/차단)는 무시
-        }
-      },
-      { deep: true },
+    // 처음 부른 화면을 떠나도 계속 저장되도록 컴포넌트와 분리
+    effectScope(true).run(() =>
+      watch(
+        [slots, megaOn, altOn],
+        () => {
+          try {
+            localStorage.setItem(
+              STORAGE_KEY[side],
+              JSON.stringify({ slots: slots.value, megaOn: megaOn.value, altOn: altOn.value }),
+            )
+          } catch {
+            // 저장 실패(용량 초과/차단)는 무시
+          }
+        },
+        { deep: true },
+      ),
     )
   }
 

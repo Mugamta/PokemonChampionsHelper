@@ -221,6 +221,7 @@ const apply = () => {
   const b = props.b
   const s = b.state.value
   if (!s) return
+  b.checkpoint()
   for (const side of SIDES) {
     const d = diff(side)
     if (!d) continue

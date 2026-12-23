@@ -10,10 +10,12 @@ import { drainLostRange } from '~/utils/statInference'
 import type { MoveEffect, RankKey } from '~/utils/types'
 import {
   BASE_TURNS,
+  DEFOG_SCREENS,
   EXTENDED_TURNS,
   HAZARD_MAX,
   SCREEN_TURNS,
   SCREENS,
+  SPIN_MOVES,
   THAW_MOVES,
   zeroBoosts,
   type ActionState,
@@ -49,6 +51,8 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     drainAfterOf,
     setWeather,
     setTerrain,
+    clearTerrain,
+    useRoom,
     statChange,
     whiteHerb,
     loseHp,
@@ -257,6 +261,48 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     if (c?.immune && c.type === want) healHp(foe, tIdx, Math.floor(maxHp(foe, tIdx) / 4))
   }
 
+  // 설치기를 없애거나 바꾸는 기술: 고속스핀·킬러스핀(자기 쪽) / 안개제거(양쪽 설치기 + 대상 쪽 벽 + 필드, 회피 −1) /
+  // 정리정돈(양쪽 설치기 + 모든 대타) / 코트체인지(양쪽 벽·설치기를 맞바꿈)
+  function clearHazards(
+    moveId: string,
+    side: BattleSide,
+    userIdx: number,
+    hitTargets: number[],
+    hit: boolean,
+    bounces: (tIdx: number) => boolean,
+  ) {
+    const s = state.value!
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    if (SPIN_MOVES.has(moveId)) {
+      if (!hitTargets.length || resolveAt(side, userIdx)?.ability === 'sheerforce') return
+      s.sides[side].hazards = {}
+      const v = mon(side, userIdx).volatiles
+      delete v.leechseed
+      delete v.partiallytrapped
+    }
+    if (moveId === 'defog' && hitTargets.length) {
+      const tIdx = hitTargets[0]!
+      // 매직미러면 되돌아가 쓴 쪽이 대상이 됨
+      const [tSide, tI, src]: [BattleSide, number, [BattleSide, number]] = bounces(tIdx)
+        ? [side, userIdx, [foe, tIdx]]
+        : [foe, tIdx, [side, userIdx]]
+      if (!mon(tSide, tI).volatiles.substitute) statChange(tSide, tI, 'evasion', -1, src)
+      for (const k of DEFOG_SCREENS) delete s.sides[tSide].screens[k]
+      for (const sd of Object.values(s.sides)) sd.hazards = {}
+      clearTerrain()
+    }
+    if (moveId === 'tidyup' && hit)
+      for (const sd of Object.values(s.sides)) {
+        sd.hazards = {}
+        for (const i of sd.active) if (i != null) delete sd.mons[i]!.volatiles.substitute
+      }
+    if (moveId === 'courtchange' && hit) {
+      const { mine, opp } = s.sides
+      ;[mine.hazards, opp.hazards] = [opp.hazards, mine.hazards]
+      ;[mine.screens, opp.screens] = [opp.screens, mine.screens]
+    }
+  }
+
   const THAWS_TARGET = (moveId: string) => {
     const mv = gd.move(moveId)
     return !!mv && mv.category !== 'status' && (mv.type === 'fire' || THAW_MOVES.has(moveId))
@@ -342,12 +388,13 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
       } else if (e.type === 'weather' && !s.weather.permanent)
         setWeather(e.key, { item: user?.slot.item, by: [side, userIdx] })
       else if (e.type === 'terrain') setTerrain(e.key, user?.slot.item, [side, userIdx])
-      else if (e.type === 'room') s.rooms[e.key] = { cur: 0, total: BASE_TURNS }
+      else if (e.type === 'room') useRoom(e.key)
       else if (e.type === 'side') {
         // 공격기(암석액스·비검천중파): 하나라도 맞혔을 때만 (대타에 맞아도 깔림), 우격다짐이면 없음
         if (damaging && (!hitTargets.length || user?.ability === 'sheerforce')) continue
         const sd = s.sides[e.side === 'self' || (e.side === 'foe' && sideBounced) ? side : foe]
         if (SCREENS.has(e.key)) {
+          if (sd.screens[e.key]) continue // 이미 있으면 실패 (남은 턴이 늘지 않음)
           const ext =
             (e.key === 'reflect' || e.key === 'lightscreen' || e.key === 'auroraveil') &&
             user?.slot.item === 'lightclay'
@@ -365,6 +412,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
         mon(side, userIdx).volatiles.mustrecharge = 1
       }
     }
+    clearHazards(moveId, side, userIdx, hitTargets, hit, bounces)
     if (moveId === 'haze')
       for (const sd of Object.values(s.sides))
         for (const i of sd.active) if (i != null) sd.mons[i]!.boosts = zeroBoosts()

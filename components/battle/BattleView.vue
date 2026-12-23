@@ -102,7 +102,9 @@
               compact
               clickable
               @select="
-                b.editMode.value ? b.sendOut('mine', s.focus.mine, i, 'correct') : (s.preview = i)
+                b.editMode.value
+                  ? b.sendOutByHand('mine', s.focus.mine, i, 'correct')
+                  : (s.preview = i)
               "
             >
               <template #extra>
@@ -161,7 +163,9 @@
                 class="mini"
                 :class="{ active: s.sides.opp.active.includes(i) }"
                 :disabled="b.isFainted('opp', i)"
-                @click="b.sendOut('opp', s.focus.opp, i, b.editMode.value ? 'correct' : 'switch')"
+                @click="
+                  b.sendOutByHand('opp', s.focus.opp, i, b.editMode.value ? 'correct' : 'switch')
+                "
               >
                 <UiPokeSprite
                   :id="b.resolveAt('opp', i)?.species.id || null"
@@ -181,7 +185,9 @@
                   :key="i"
                   type="button"
                   class="mini cand"
-                  @click="b.sendOut('opp', s.focus.opp, i, b.editMode.value ? 'correct' : 'switch')"
+                  @click="
+                    b.sendOutByHand('opp', s.focus.opp, i, b.editMode.value ? 'correct' : 'switch')
+                  "
                 >
                   <UiPokeSprite :id="b.resolveAt('opp', i)?.species.id || null" :size="40" />
                   <span>{{ gd.name('pokemon', b.resolveAt('opp', i)?.species.id) }}</span>

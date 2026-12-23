@@ -7,7 +7,8 @@
 //    효과 자동 반영 + 입력한 데미지) → 상태이상 발생 → 턴 종료 데미지 → 턴 경과
 //  - 상대 추정: 선후공 관찰 → 스피드 구간(speedSp), 주고받은 데미지 → 맞은 시점 상태를 관측(obs)으로 저장
 //    (계산은 composables/useOppEstimate.ts, utils/speedInference.ts, utils/statInference.ts)
-//  - 직전 30턴까지 스냅샷으로 되돌리기
+//  - 직전 30단계까지 스냅샷으로 되돌리기 (턴 적용 / 쓰러진 뒤 교체 / 화면에서 누른 교체)
+//  - localStorage 'pch-battle-{mode}' 에 자동 저장 (useBattleSave) → 새로고침해도 이어짐
 //
 // 구현은 composables/battle/ 에 층별로 나뉘어 있고 (아래 층만 부른다), 여기서 조립해 화면용 API 를 만든다:
 //   core(상태 읽기) → order(스피드·행동 순서) → queries(가능한 효과·교체·PP·입력 검증) → field(날씨·필드·벽)
@@ -23,6 +24,7 @@ import { createHp } from '~/composables/battle/hp'
 import { createEntry } from '~/composables/battle/entry'
 import { createMoves } from '~/composables/battle/moves'
 import { createTurn } from '~/composables/battle/turn'
+import { useBattleSave } from '~/composables/useBattleSave'
 import { clampBoost } from '~/utils/stats'
 import { fullRanges } from '~/utils/speedInference'
 import type { RankKey, Status } from '~/utils/types'
@@ -40,6 +42,8 @@ export function useBattle(mode: BattleMode) {
   const entry = createEntry({ ...core, ...order, ...queries, ...field, ...hp })
   const moves = createMoves({ ...core, ...queries, ...field, ...hp })
   const turn = createTurn({ ...core, ...order, ...queries, ...field, ...hp, ...entry, ...moves })
+
+  useBattleSave(mode, core.state)
 
   const { N, calc, state, mineSlots, signature, slotsOf, mon, maxHp, quarterHp, sideMegaUsed } =
     core
@@ -156,6 +160,10 @@ export function useBattle(mode: BattleMode) {
     m.hpObs = []
     m.hpCheck = null
   }
+  // 여러 값을 한꺼번에 고치기 직전 (화면 인식 적용): 한 번에 되돌릴 수 있게 상태를 남김
+  const checkpoint = () => {
+    if (!core.isLeadPhase()) core.pushHistory()
+  }
   // 정정 모드: 필드 포켓몬 바꾸기가 교체 효과 없이 적용됨
   const editMode = useState(`battle-${mode}-edit`, () => false)
 
@@ -175,6 +183,8 @@ export function useBattle(mode: BattleMode) {
     maxHp,
     isFainted: core.isFainted,
     sendOut,
+    sendOutByHand: entry.sendOutByHand,
+    checkpoint,
     setWeather: field.setWeather,
     toggleWeather: field.toggleWeather,
     toggleTerrain: field.toggleTerrain,
@@ -224,6 +234,7 @@ export function useBattle(mode: BattleMode) {
     attackOpts: core.attackOpts,
     validationError: queries.validationError,
     canUndo: turn.canUndo,
+    undoInTurn: turn.undoInTurn,
     undo: turn.undo,
     executeTurn: turn.executeTurn,
     fieldFor: core.fieldFor,

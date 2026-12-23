@@ -396,6 +396,7 @@
     "takenDmg": "받은 데미지",
     "apply": "이번 턴 적용",
     "undo": "이전 턴으로",
+    "undoChange": "방금 변경 취소",
     "errDealt": "입힌 데미지(%)는 0~100 사이여야 합니다",
     "errTaken": "받은 데미지는 0~{max} 사이여야 합니다 (내 최대 HP 기준)",
     "forecastTitle": "① 이번 턴 예상 흐름",

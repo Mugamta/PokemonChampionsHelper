@@ -307,6 +307,11 @@ export const HAZARD_MAX: Record<string, number> = {
   stickyweb: 1,
 }
 
+// 맞히면 자기 쪽 설치기·씨뿌리기·조이기를 없애는 공격기 (우격다짐이면 없음)
+export const SPIN_MOVES = new Set(['rapidspin', 'mortalspin'])
+// 안개제거가 대상 쪽에서 없애는 벽 (순풍은 그대로)
+export const DEFOG_SCREENS = ['reflect', 'lightscreen', 'auroraveil', 'safeguard', 'mist']
+
 export const WEATHER_ABILITY: Record<string, Weather> = {
   drought: 'sun',
   drizzle: 'rain',

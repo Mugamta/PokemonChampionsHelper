@@ -85,7 +85,7 @@
 
     <div class="exec">
       <button type="button" class="btn" :disabled="!b.canUndo.value" @click="b.undo()">
-        ◀ {{ t('battle.undo') }}
+        ◀ {{ t(b.undoInTurn.value ? 'battle.undoChange' : 'battle.undo') }}
       </button>
       <button
         type="button"

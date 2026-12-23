@@ -28,6 +28,8 @@ export function createField(b: BattleCore) {
     } = {},
   ) {
     const w = state.value!.weather
+    // 이미 같은 날씨면 기술·특성 모두 실패 (남은 턴이 늘지 않음)
+    if (w.key === key && !w.permanent && !opts.permanent) return
     w.key = key
     w.cur = 0
     w.total = opts.item && WEATHER_ROCK[key] === opts.item ? EXTENDED_TURNS : BASE_TURNS
@@ -46,12 +48,22 @@ export function createField(b: BattleCore) {
     })
   }
   function setTerrain(key: Terrain, item?: string, by?: [BattleSide, number]) {
+    if (state.value!.terrain.key === key) return // 이미 같은 필드면 실패
     Object.assign(state.value!.terrain, {
       key,
       cur: 0,
       total: item === 'terrainextender' ? EXTENDED_TURNS : BASE_TURNS,
       by: by ?? null,
     })
+  }
+  function clearTerrain() {
+    Object.assign(state.value!.terrain, { key: '', cur: 0, total: BASE_TURNS, by: null })
+  }
+  // 기술로 공간을 만듦: 이미 있으면 트릭룸·매직룸·원더룸은 끝나고, 중력은 실패
+  function useRoom(key: string) {
+    const rooms = state.value!.rooms
+    if (!rooms[key]) rooms[key] = { cur: 0, total: BASE_TURNS }
+    else if (key !== 'gravity') delete rooms[key]
   }
   const toggleWeather = (key: Weather) =>
     state.value!.weather.key === key ? clearWeather() : setWeather(key)
@@ -86,6 +98,8 @@ export function createField(b: BattleCore) {
     setWeather,
     clearWeather,
     setTerrain,
+    clearTerrain,
+    useRoom,
     toggleWeather,
     toggleTerrain,
     toggleRoom,
