@@ -1,22 +1,28 @@
 <!--
   상위 유저 파티 하나: 순위·플레이어·레이팅·전적·리플레이 링크 + 6마리(메가·도구·특성·드러난 기술·선출 횟수).
-  드러나지 않은 도구·특성은 "?" (특성이 하나뿐인 폼은 그 특성) — 가져오기는 부모(pages/teams.vue)가 한다 → emit('import')
+  배틀 기록 칸(플레이어·전적·리플레이·선출·기술)은 있는 출처(Showdown)만, 포챔스 출처는 시즌·순위·레이팅·6마리·도구.
+  모르는 도구·특성은 "?" (특성이 하나뿐인 폼은 그 특성) — 가져오기는 부모(pages/teams.vue)가 한다 → emit('import')
 -->
 <template>
   <article class="team-card panel">
     <header class="tc-head">
-      <span class="tc-rank num" :class="{ none: !team.rank }" :title="t('topTeams.rankHint')">
+      <span class="tc-rank num" :class="{ none: !team.rank }" :title="hint('rankHint')">
         {{ team.rank ? t('topTeams.rankLabel', { n: team.rank }) : '—' }}
       </span>
-      <span class="tc-player">{{ team.player }}</span>
-      <span class="tc-rating num" :title="t('topTeams.ratingHint')">
+      <span v-if="team.season" class="tc-season muted num">
+        {{ t('usageStats.season', { reg: team.season }) }}
+      </span>
+      <span v-if="team.player" class="tc-player">{{ team.player }}</span>
+      <span class="tc-rating num" :title="hint('ratingHint')">
         {{ t('topTeams.rating') }} <b>{{ team.rating }}</b>
       </span>
-      <span class="tc-meta muted num">
-        {{ t('topTeams.record', { games: team.games, wins: team.wins }) }} ·
-        {{ t('topTeams.last', { date: dateText(team.last) }) }}
+      <span v-if="team.games !== undefined" class="tc-meta muted num">
+        {{ t('topTeams.record', { games: team.games, wins: team.wins ?? 0 }) }}
+        <template v-if="team.last">
+          · {{ t('topTeams.last', { date: dateText(team.last) }) }}
+        </template>
       </span>
-      <span v-if="replayUrl" class="tc-links">
+      <span v-if="replayUrl && team.replays?.length" class="tc-links">
         <a
           v-for="(id, i) in team.replays"
           :key="id"
@@ -34,14 +40,16 @@
     </header>
 
     <div class="tc-mons">
-      <div v-for="m in team.mons" :key="m.id" class="tc-mon" :class="{ benched: !m.brought }">
+      <div v-for="m in team.mons" :key="m.id" class="tc-mon" :class="{ benched: m.brought === 0 }">
         <div class="tc-top">
           <UiPokeSprite :id="m.mega ?? m.id" :size="48" />
           <div class="tc-name-wrap">
             <span class="tc-name">{{ gd.name('pokemon', m.id) }}</span>
             <span class="tc-sub num muted">
               <span v-if="m.mega" class="tc-mega">{{ t('topTeams.mega') }}</span>
-              {{ t('topTeams.brought', { n: m.brought, games: team.games }) }}
+              <template v-if="m.brought !== undefined">
+                {{ t('topTeams.brought', { n: m.brought, games: team.games ?? 0 }) }}
+              </template>
             </span>
           </div>
         </div>
@@ -50,17 +58,13 @@
             <UiItemIcon :id="m.item" :size="18" />
             <span>{{ gd.name('items', m.item) }}</span>
           </template>
-          <span v-else class="unknown" :title="t('topTeams.unknown')"
-            >{{ t('topTeams.item') }} ?</span
-          >
+          <span v-else class="unknown" :title="hint('unknown')">{{ t('topTeams.item') }} ?</span>
         </div>
         <div class="tc-row" :title="t('topTeams.abilityLabel')">
           <span v-if="abilityOf(m)">{{ gd.name('abilities', abilityOf(m)!) }}</span>
-          <span v-else class="unknown" :title="t('topTeams.unknown')"
-            >{{ t('topTeams.ability') }} ?</span
-          >
+          <span v-else class="unknown" :title="hint('unknown')">{{ t('topTeams.ability') }} ?</span>
         </div>
-        <ul class="tc-moves">
+        <ul v-if="team.games !== undefined" class="tc-moves">
           <li v-for="mv in m.moves" :key="mv">
             <UiTypeBadge v-if="gd.move(mv)" :type="gd.move(mv)!.type" small class="tc-type" />{{
               gd.name('moves', mv)
@@ -74,13 +78,20 @@
 </template>
 
 <script setup lang="ts">
-import { knownAbility, type TopTeam, type TopTeamMon } from '~/utils/topTeams'
+import { knownAbility, type TeamSource, type TopTeam, type TopTeamMon } from '~/utils/topTeams'
 
+// source = 자료 출처 (순위·레이팅·모름 설명이 출처마다 다름)
 // replayUrl = 출처의 리플레이 주소 (utils/topTeams.ts TEAM_SOURCE_LINKS, 없으면 리플레이 링크를 숨김)
-defineProps<{ team: TopTeam; replayUrl?: (id: string) => string }>()
+const props = defineProps<{
+  team: TopTeam
+  source: TeamSource
+  replayUrl?: (id: string) => string
+}>()
 const emit = defineEmits<{ import: [] }>()
 const { t } = useI18n()
 const gd = useGameData()
+const hint = (key: 'rankHint' | 'ratingHint' | 'unknown') =>
+  t(`topTeams.src.${props.source}.${key}`)
 
 // 드러나지 않았어도 특성이 하나뿐이면 (메가 폼 포함) 그 특성
 const abilityOf = (m: TopTeamMon) => knownAbility(m, (id) => gd.pokemon(id)?.abilities)
@@ -110,6 +121,9 @@ const dateText = (sec: number) => {
 }
 .tc-rank.none {
   color: var(--text-3);
+}
+.tc-season {
+  font-size: 12px;
 }
 .tc-player {
   font-weight: 700;

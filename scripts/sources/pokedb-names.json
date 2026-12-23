@@ -1,0 +1,14 @@
+{
+  "_comment": "PokeDB(バトルデータベース チャンピオンズ) 상위 구축 오픈데이터에서 이름으로 못 찾는 것 (utils/pokedbTeams.ts). pokemon = { 'PokeDB id(도감번호-폼 번호)': 종 id } — 일본어 이름이 같은 폼. 폼 번호는 게임 내 폼 순서(Showdown formeOrder). items = { 일본어 도구 이름: 도구 id } — 우리 데이터에 일본어 이름이 없는 도구. 빌드 경고 'PokeDB: 데이터에 없는 포켓몬/도구' 가 나오면 여기 추가",
+  "pokemon": {
+    "0128-01": "taurospaldeacombat",
+    "0128-02": "taurospaldeablaze",
+    "0128-03": "taurospaldeaaqua",
+    "0711-01": "gourgeistsmall",
+    "0711-02": "gourgeistlarge",
+    "0711-03": "gourgeistsuper"
+  },
+  "items": {
+    "ロゼルのみ": "roseliberry"
+  }
+}

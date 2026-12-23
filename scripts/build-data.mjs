@@ -25,6 +25,7 @@ import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { buildChampions, writeChampions } from './champions.mjs'
+import { buildPokedbTeams, seasonRegOf, writePokedbTeams } from './pokedb.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CACHE = path.join(ROOT, 'scripts', '.cache')
@@ -1283,6 +1284,24 @@ try {
   warn.push(`포챔스 사용률 받기 실패 (기존 usage/champions/·stats/champions/ 유지): ${e.message}`)
 }
 
+// ── 6.9 상위 파티 포챔스 출처 (バトルデータベース チャンピオンズ 오픈데이터) ─────────────
+// scripts/pokedb.mjs — 랭크배틀 시즌 최종 순위 중 구축을 공개한 파티 (6마리 + 도구)
+let pokedbTeams = null
+try {
+  pokedbTeams = await buildPokedbTeams({
+    ROOT,
+    importTS,
+    warn,
+    pokemon,
+    items,
+    jaNames: names.ja,
+    regIds: new Set(regulations.map((r) => r.id)),
+    seasonReg: seasonRegOf(champions),
+  })
+} catch (e) {
+  warn.push(`상위 파티 포챔스 자료 받기 실패 (기존 teams/champions/ 유지): ${e.message}`)
+}
+
 // ── 6.7 상위 유저 파티 (Pokémon Showdown 리플레이 + 래더) ─────────────
 // Smogon 통계에는 완성 파티가 없어서, 사용률 통계와 같은 포맷의 공개 리플레이에서 플레이어별 6마리 + 배틀 중 드러난
 // 기술·도구·특성·메가를 모은다. 리플레이마다 양쪽 플레이어의 배틀 전 레이팅(Elo)이 있고, 래더 TOP 500 으로 순위를 붙인다.
@@ -1482,6 +1501,7 @@ if (topTeams) {
   delete index.double
   write('teams/index.json', { ...index, showdown: topTeams.index })
 }
+if (pokedbTeams) writePokedbTeams(OUT, pokedbTeams)
 for (const L of Object.keys(names)) {
   write(`names.${L}.json`, names[L])
   write(`texts.${L}.json`, texts[L])

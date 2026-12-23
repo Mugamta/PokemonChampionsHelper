@@ -1,7 +1,9 @@
 <!--
-  상위 유저 파티: 맨 위에서 고른 출처(지금은 Pokémon Showdown 리플레이, 포켓몬 챔피언스 자료는 준비 중)의 상위 플레이어 파티 (싱글/더블).
-  기준 = 레이팅 이상(이 파티로 한 배틀 중 최고 배틀 전 레이팅) 또는 래더 순위 TOP N(자료를 받은 날 기준 플레이어 순위).
-  싱글/더블은 통계 화면과 같은 선택(useUsageKind), 출처·레귤레이션·기준은 주소(?src=&reg=&by=&v=)에 남김.
+  상위 유저 파티: 맨 위에서 고른 출처의 상위 플레이어 파티 (싱글/더블).
+    Pokémon Showdown = 공개 리플레이. 기준 = 레이팅 이상(이 파티로 한 배틀 중 최고 배틀 전 레이팅) 또는 래더 순위 TOP N(받은 날 기준)
+    포켓몬 챔피언스 = 랭크배틀 시즌 최종 순위 중 구축을 공개한 파티 (PokeDB 오픈데이터). 레귤레이션 안에서 시즌을 고르고,
+      기준 = 시즌 최종 레이팅 이상 또는 최종 순위 TOP N
+  싱글/더블은 통계 화면과 같은 선택(useUsageKind), 출처·레귤레이션·시즌·기준은 주소(?src=&reg=&s=&by=&v=)에 남김.
   데이터: composables/useTopTeams.ts (public/data/teams/), 고르기: utils/topTeams.ts, 카드: components/teams/TeamCard.vue
 -->
 <template>
@@ -14,7 +16,7 @@
           <template v-if="links.home">
             ·
             <a :href="links.home" target="_blank" rel="noopener">{{
-              t(`topTeams.src.${source}.name`)
+              t(`topTeams.src.${source}.credit`)
             }}</a>
           </template>
         </p>
@@ -35,7 +37,7 @@
           :aria-selected="source === s"
           :class="{ active: source === s }"
           :disabled="!hasData(s)"
-          @click="setQuery({ src: s, reg: undefined, by: undefined, v: undefined })"
+          @click="setQuery({ src: s, reg: undefined, s: undefined, by: undefined, v: undefined })"
         >
           {{ t(`topTeams.src.${s}.name`) }}
           <span v-if="!hasData(s)" class="soon">{{ t('topTeams.src.soon') }}</span>
@@ -57,7 +59,7 @@
               :class="{ active: by === b }"
               @click="setQuery({ by: b, v: undefined })"
             >
-              {{ t('topTeams.by.' + b) }}
+              {{ byLabel(b) }}
             </button>
           </div>
           <TeamUsageKindToggle class="kind" />
@@ -78,12 +80,31 @@
               class="chip"
               :class="{ active: r === regId }"
               :aria-pressed="r === regId"
-              @click="setQuery({ reg: r })"
+              @click="setQuery({ reg: r, s: undefined, v: undefined })"
             >
               {{ t('usageStats.season', { reg: r }) }}
             </button>
           </div>
-          <div class="chip-row steps" role="group" :aria-label="t('topTeams.by.' + by)">
+          <!-- 포챔스: 레귤레이션 안의 시즌 (시즌이 둘 이상일 때) -->
+          <div
+            v-if="seasons.length > 1"
+            class="chip-row steps"
+            role="group"
+            :aria-label="t('topTeams.seasonLabel')"
+          >
+            <button
+              v-for="se in seasons"
+              :key="se.id"
+              type="button"
+              class="chip"
+              :class="{ active: se.id === seasonId }"
+              :aria-pressed="se.id === seasonId"
+              @click="setQuery({ s: se.id, v: undefined })"
+            >
+              {{ t('usageStats.season', { reg: se.id }) }}
+            </button>
+          </div>
+          <div class="chip-row steps" role="group" :aria-label="byLabel(by)">
             <template v-if="by === 'rating'">
               <button
                 v-for="v in [0, ...steps]"
@@ -118,9 +139,10 @@
         <template v-else>
           <p class="summary muted">
             {{
-              t('topTeams.summary', {
-                replays: file.replays.toLocaleString(),
-                date: file.fetched,
+              t(`topTeams.src.${source}.summary`, {
+                replays: (file.replays ?? 0).toLocaleString(),
+                date: season?.updated ?? file.fetched,
+                season: seasonId ?? '',
                 n: shown.length,
               })
             }}
@@ -132,9 +154,10 @@
           <p v-if="!shown.length" class="panel panel-pad muted">{{ t('topTeams.none') }}</p>
           <div class="team-list">
             <TeamsTeamCard
-              v-for="team in shown.slice(0, limit)"
-              :key="team.player + team.replays[0]"
+              v-for="(team, i) in shown.slice(0, limit)"
+              :key="`${team.season ?? ''}${team.rank ?? ''}${team.player ?? ''}${team.replays?.[0] ?? ''}-${i}`"
               :team="team"
+              :source="source"
               :replay-url="links.replay"
               @import="importTeam(team)"
             />
@@ -207,13 +230,25 @@ const regId = computed(() => {
   return cur && list.includes(cur) ? cur : list.at(-1)
 })
 const file = computed(() => top.file(source.value, regId.value))
+
+// ── 시즌 (포챔스 출처만) ─────────────
+// 주소에 없거나 그 레귤레이션에 없으면 가장 최근 시즌
+const seasons = computed(() => file.value?.seasons ?? [])
+const season = computed(() => seasons.value.find((se) => se.id === q('s')) ?? seasons.value.at(-1))
+const seasonId = computed(() => season.value?.id)
+const seasonTeams = computed(() => {
+  const teams = file.value?.teams ?? []
+  return seasonId.value ? teams.filter((tm) => tm.season === seasonId.value) : teams
+})
 const setQuery = (patch: Record<string, string | undefined>) =>
   router.replace({ query: { ...route.query, ...patch } })
 
 // ── 기준 ─────────────
 const BYS = ['rating', 'rank'] as const
 const by = computed(() => (q('by') === 'rank' ? 'rank' : 'rating'))
-const steps = computed(() => ratingSteps(file.value?.teams ?? []))
+const byLabel = (b: 'rating' | 'rank') =>
+  b === 'rating' ? t('topTeams.by.rating') : t(`topTeams.src.${source.value}.rankBy`)
+const steps = computed(() => ratingSteps(seasonTeams.value))
 const filter = computed<TeamFilter & { min?: number; top?: number }>(() => {
   const v = Number(q('v'))
   if (by.value === 'rank')
@@ -234,10 +269,10 @@ const limit = ref(PAGE)
 const shown = computed(() => {
   void locale.value
   const s = norm(query.value)
-  const list = filterTeams(file.value?.teams ?? [], filter.value)
+  const list = filterTeams(seasonTeams.value, filter.value)
   return sortTeams(s ? list.filter((tm) => matchIds(tm, s)) : list, filter.value)
 })
-watch([source, regId, filter, query, kind], () => (limit.value = PAGE))
+watch([source, regId, seasonId, filter, query, kind], () => (limit.value = PAGE))
 
 // ── 내 파티로 가져오기 ─────────────
 const importTeam = async (team: TopTeam) => {

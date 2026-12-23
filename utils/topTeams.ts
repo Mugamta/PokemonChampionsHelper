@@ -35,32 +35,39 @@ export interface TopTeamMon {
   mega?: string
   item?: string
   ability?: string
-  moves: string[] // 드러난 기술 (많이 쓴 순, 최대 4)
-  brought: number // 선출한 배틀 수
+  moves: string[] // 드러난 기술 (많이 쓴 순, 최대 4. 포챔스 출처는 항상 빈 배열)
+  brought?: number // 선출한 배틀 수 (배틀 기록이 있는 출처만)
 }
+// 배틀 기록 칸(player·games·wins·last·replays)은 Showdown 출처만, season 은 포챔스 출처만 있다
 export interface TopTeam {
-  player: string
-  rating: number // 이 파티로 한 배틀 중 가장 높았던 배틀 전 레이팅
-  rank?: number // 플레이어의 래더 순위 (받은 시점, TOP 500 안일 때만)
-  games: number
-  wins: number
-  last: number // 마지막 배틀 시각 (unix 초)
-  replays: string[] // 리플레이 id (최근 순, 최대 REPLAYS_MAX)
+  player?: string
+  rating: number // Showdown = 이 파티로 한 배틀 중 가장 높았던 배틀 전 레이팅, 포챔스 = 시즌 최종 레이트
+  rank?: number // Showdown = 플레이어의 래더 순위 (받은 시점, TOP 500 안일 때만), 포챔스 = 시즌 최종 순위
+  season?: string // 포챔스 시즌 ('M8')
+  games?: number
+  wins?: number
+  last?: number // 마지막 배틀 시각 (unix 초)
+  replays?: string[] // 리플레이 id (최근 순, 최대 REPLAYS_MAX)
   mons: TopTeamMon[]
 }
+// 배틀 기록이 있는 파티 (Showdown 출처, mergeTeams 결과)
+export type BattleTeam = TopTeam &
+  Required<Pick<TopTeam, 'player' | 'games' | 'wins' | 'last' | 'replays'>>
 export interface TopTeamsFile {
   format: string
-  fetched: string // 받은 날 (YYYY-MM-DD) = 래더 순위 기준일
-  replays: number // 읽은 리플레이 수
-  teams: TopTeam[] // 레이팅 높은 순
+  fetched: string // 받은 날 (YYYY-MM-DD) = 래더 순위 기준일 (포챔스 = 가장 최근 시즌 자료의 갱신일)
+  replays?: number // 읽은 리플레이 수 (Showdown)
+  seasons?: { id: string; updated: string }[] // 이 레귤레이션의 포챔스 시즌 (오래된 순, updated = 원본 갱신일)
+  teams: TopTeam[] // Showdown = 레이팅 높은 순, 포챔스 = 시즌 최근 순 → 순위 순
 }
 // ── 출처 ─────────────
 // 화면 맨 위에서 고르는 자료 출처. 파일은 public/data/teams/{출처}/{kind}-{reg}.json, 자료가 없는 출처는 "준비 중"
 //   showdown  = Pokémon Showdown 공개 리플레이 + 래더 (build-data "6.7")
-//   champions = 포켓몬 챔피언스 게임 내 랭크배틀 (아직 자료 없음)
+//   champions = 포켓몬 챔피언스 게임 내 랭크배틀 시즌 최종 순위 중 구축을 공개한 파티
+//               (バトルデータベース チャンピオンズ 오픈데이터, scripts/pokedb.mjs · utils/pokedbTeams.ts)
 export const TEAM_SOURCES = ['showdown', 'champions'] as const
 export type TeamSource = (typeof TEAM_SOURCES)[number]
-// 출처별 링크 (홈 = 부제 옆 링크, replay = 카드의 리플레이 링크. 없으면 표시 안 함)
+// 출처별 링크 (홈 = 부제 옆 출처 링크, replay = 카드의 리플레이 링크. 없으면 표시 안 함)
 export const TEAM_SOURCE_LINKS: Record<
   TeamSource,
   { home?: string; replay?: (id: string) => string }
@@ -69,17 +76,17 @@ export const TEAM_SOURCE_LINKS: Record<
     home: 'https://replay.pokemonshowdown.com/',
     replay: (id) => `https://replay.pokemonshowdown.com/${id}`,
   },
-  champions: {},
+  champions: { home: 'https://champs.pokedb.tokyo/guide/opendata' },
 }
 
-// index.json = { [출처]: { single | double: { [레귤레이션]: { format, fetched, replays, teams(수) } } } }
+// index.json = { [출처]: { single | double: { [레귤레이션]: { format, fetched, replays?, teams(수) } } } }
 export type TopTeamsIndex = Partial<
   Record<
     TeamSource,
     Partial<
       Record<
         'single' | 'double',
-        Record<string, { format: string; fetched: string; replays: number; teams: number }>
+        Record<string, { format: string; fetched: string; replays?: number; teams: number }>
       >
     >
   >
@@ -262,7 +269,7 @@ const best = (m: Map<string, number>) =>
   [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]
 
 // 플레이어 id + 6마리 종(순서 무관)이 같으면 같은 파티. rank: 플레이어 id → 래더 순위
-export function mergeTeams(games: TeamGame[], rank: Map<string, number> = new Map()): TopTeam[] {
+export function mergeTeams(games: TeamGame[], rank: Map<string, number> = new Map()): BattleTeam[] {
   interface Acc {
     player: string
     rating: number
@@ -342,7 +349,7 @@ export function mergeTeams(games: TeamGame[], rank: Map<string, number> = new Ma
   return [...teams.values()]
     .map((t) => {
       const r = rank.get(toID(t.player))
-      const team: TopTeam = {
+      const team: BattleTeam = {
         player: t.player,
         rating: Math.round(t.rating),
         ...(r ? { rank: r } : {}),

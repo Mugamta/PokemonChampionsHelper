@@ -1,18 +1,20 @@
 // scripts/build-champions.mjs
 //
 // 포챔스 랭크배틀 사용률만 다시 받아서 public/data/usage/champions/·stats/champions/ 를 갱신한다.
+// 상위 파티 화면의 포챔스 출처(teams/champions/, scripts/pokedb.mjs)도 같이 갱신한다 — 실패해도 사용률은 쓰고 기존 파일 유지.
 // 게임 데이터(포켓몬·기술·도구·레귤레이션)는 받지 않고 이미 생성된 public/data/*.json 을 쓴다.
 // 진행 중인 시즌(과 끝난 직후의 바로 앞 시즌)만 다시 받고, 끝난 시즌은 scripts/.cache/champions/ 캐시를 쓴다
 // (캐시가 없으면 처음 한 번 전부 받음). 매일 자동 갱신: .github/workflows/champions-daily.yml
 //
 // 실행:  node scripts/build-champions.mjs   (npm run build:champions)
-// 받기에 실패하면 파일을 쓰지 않고 종료 코드 1 (우리 데이터에 없는 이름은 경고만)
+// 사용률 받기에 실패하면 파일을 쓰지 않고 종료 코드 1 (우리 데이터에 없는 이름은 경고만)
 
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { buildChampions, writeChampions } from './champions.mjs'
+import { buildPokedbTeams, seasonRegOf, writePokedbTeams } from './pokedb.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CACHE = path.join(ROOT, 'scripts', '.cache')
@@ -80,3 +82,28 @@ for (const kind of Object.keys(index)) {
   const last = index[kind].at(-1)
   console.log(`포챔스 ${kind}: 시즌 ${index[kind].length}개, 최근 ${last?.period} (${last?.date})`)
 }
+
+// ── 상위 파티 포챔스 출처 ─────────────
+const teamWarn = []
+try {
+  const teams = await buildPokedbTeams({
+    ROOT,
+    importTS,
+    warn: teamWarn,
+    pokemon: read('pokemon.json'),
+    items: read('items.json'),
+    jaNames: read('names.ja.json'),
+    regIds: new Set(read('regulations.json').map((r) => r.id)),
+    seasonReg: seasonRegOf(champions),
+  })
+  writePokedbTeams(OUT, teams)
+  for (const kind of Object.keys(teams.index))
+    console.log(
+      `상위 파티 포챔스 ${kind}: ${Object.entries(teams.index[kind])
+        .map(([reg, m]) => `${reg} ${m.teams}`)
+        .join(', ')}`,
+    )
+} catch (e) {
+  teamWarn.push(`상위 파티 포챔스 자료 받기 실패 (기존 teams/champions/ 유지): ${e.message}`)
+}
+for (const w of teamWarn) console.warn(`  - ${w}`)

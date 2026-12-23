@@ -1608,29 +1608,37 @@
       "showdown": {
         "name": "Pokémon Showdown",
         "sub": "Teams used by high-rated players in Pokémon Showdown ranked battles (public replays)",
-        "note": "These are Showdown records, not in-game ranked battles. Items, Abilities and moves are shown only when revealed in battle; games by the same player with the same six Pokémon are merged."
+        "note": "These are Showdown records, not in-game ranked battles. Items, Abilities and moves are shown only when revealed in battle; games by the same player with the same six Pokémon are merged.",
+        "credit": "Pokémon Showdown",
+        "rankBy": "By ladder rank",
+        "summary": "{replays} replays · ladder rank as of {date} · {n} teams",
+        "rankHint": "Player's Showdown ladder rank (as of the data date, top 500 only)",
+        "ratingHint": "Highest pre-battle rating among games with this team (Showdown Elo)",
+        "unknown": "Not revealed in battle"
       },
       "champions": {
         "name": "Pokémon Champions",
-        "sub": "Teams of top players in Pokémon Champions in-game ranked battles",
-        "note": ""
+        "sub": "Teams published by top finishers of Pokémon Champions ranked battle seasons",
+        "note": "Final rank, rating, Pokémon and items come from バトルデータベース チャンピオンズ open data. Abilities, moves and spreads are not included, so importing fills them from usage stats.",
+        "credit": "バトルデータベース チャンピオンズ",
+        "summary": "{season} season final ranking · updated {date} · {n} teams",
+        "rankBy": "By final rank",
+        "rankHint": "Final season rank",
+        "ratingHint": "Final season rating",
+        "unknown": "Not in the published data"
       }
     },
     "by": {
-      "rating": "By rating",
-      "rank": "By ladder rank"
+      "rating": "By rating"
     },
     "all": "All",
     "ratingMin": "{n}+",
     "rankTop": "Top {n}",
     "search": "Find by Pokémon",
-    "summary": "{replays} replays · ladder rank as of {date} · {n} teams",
     "noData": "No top team data for this regulation.",
     "none": "No teams match these filters.",
     "rating": "Rating",
-    "ratingHint": "Highest pre-battle rating among games with this team (Showdown Elo)",
     "rankLabel": "#{n}",
-    "rankHint": "Player's Showdown ladder rank (as of the data date, top 500 only)",
     "record": "{games} games, {wins} wins",
     "last": "Last {date}",
     "replay": "Watch replay {n} (Showdown)",
@@ -1640,10 +1648,10 @@
     "ability": "Ability",
     "itemLabel": "Held item",
     "abilityLabel": "Ability",
-    "unknown": "Not revealed in battle",
     "import": "Use as my team",
     "importConfirm": "Replace your current team with this team? Unrevealed moves, items, Abilities and spreads are filled from usage stats.",
-    "more": "Show more ({n})"
+    "more": "Show more ({n})",
+    "seasonLabel": "Season"
   },
   "recog": {
     "button": "Screenshot",

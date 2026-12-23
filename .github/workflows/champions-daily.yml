@@ -1,6 +1,7 @@
 # 포챔스 랭크배틀 사용률 매일 갱신 (scripts/build-champions.mjs)
 # 진행 중인 시즌을 다시 받아 public/data/usage/champions/·stats/champions/ 가 바뀌었으면 main 에 커밋하고 배포를 실행한다.
-# 끝난 시즌 원본은 Actions 캐시(scripts/.cache/champions/, 레포에는 안 올라감)에 두고 다시 받지 않는다.
+# 상위 파티 포챔스 출처(public/data/teams/champions/, PokeDB 오픈데이터 — 시즌이 끝나면 새 파일)도 같이 확인한다.
+# 끝난 시즌 원본은 Actions 캐시(scripts/.cache/champions/·pokedb/, 레포에는 안 올라감)에 두고 다시 받지 않는다.
 # GITHUB_TOKEN 으로 한 push 는 push 이벤트 워크플로를 실행하지 않으므로 deploy.yml 을 직접 실행한다.
 name: Update Champions usage
 
@@ -30,17 +31,19 @@ jobs:
       - run: npm install
       - uses: actions/cache@v4
         with:
-          path: scripts/.cache/champions
+          path: |
+            scripts/.cache/champions
+            scripts/.cache/pokedb
           key: champions-${{ github.run_id }}
           restore-keys: champions-
       - run: node scripts/build-champions.mjs
       - name: 바뀐 것 확인
         id: diff
         run: |
-          git add public/data/usage/champions public/data/stats/champions
+          git add public/data/usage/champions public/data/stats/champions public/data/teams/champions public/data/teams/index.json
           if git diff --cached --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.diff.outputs.changed == 'true'
-        run: npx vitest run tests/championsUsage.test.ts
+        run: npx vitest run tests/championsUsage.test.ts tests/pokedbTeams.test.ts
       - if: steps.diff.outputs.changed == 'true'
         name: 커밋 · push · 배포
         env:
