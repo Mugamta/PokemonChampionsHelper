@@ -238,6 +238,20 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     if (tr.ability === 'innardsout' && fainted) lose += realHp(foe, tIdx, hpBefore)
     loseHp(side, userIdx, lose)
   }
+  // 탁쳐서떨구기: 맞은 쪽 도구를 없앰 (열매를 먹기 전). 메가스톤·끈적끈적이면 그대로, 공격한 쪽이 쓰러졌으면 없음.
+  // 상대는 도구를 확정했을 때만 (모르면 필드 패널에서 직접)
+  function knockOff(
+    moveId: string,
+    side: BattleSide,
+    userIdx: number,
+    foe: BattleSide,
+    tIdx: number,
+  ) {
+    const c = combatantOf(foe, tIdx)
+    if (moveId !== 'knockoff' || !c?.item || c.itemLocked || isFainted(side, userIdx)) return
+    if (c.ability === 'stickyhold' && resolveAt(side, userIdx)?.ability !== 'moldbreaker') return
+    mon(foe, tIdx).itemGone = true
+  }
   // 흡수 특성: 저수·건조피부(물), 축전(전기), 흙먹기(땅) 타입 기술을 맞으면 데미지 대신 최대 HP 1/4 회복
   const ABSORB_TYPE: Record<string, string> = {
     waterabsorb: 'water',
@@ -688,6 +702,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     hpMoveEffects,
     afterAttack,
     hitPunish,
+    knockOff,
     absorbAbility,
     THAWS_TARGET,
     applyMoveEffects,

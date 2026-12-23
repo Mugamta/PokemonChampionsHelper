@@ -3,6 +3,7 @@
 import { resetNuxtState, slot } from './nuxt-env'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useBattle } from '../composables/useBattle'
+import { useBattleAnalysis } from '../composables/useBattleAnalysis'
 import { PICK_COUNT, useEntry, type BattleMode } from '../composables/useEntry'
 import { useTeam } from '../composables/useTeam'
 import { packBattle, SAVED_HISTORY, unpackBattle } from '../utils/battleSave'
@@ -216,5 +217,144 @@ describe('배틀 저장', () => {
     for (const x of [null, '', '{', 'null', '{"v":0}', raw.slice(0, -5)])
       expect(unpackBattle(x, 1)).toBeNull()
     expect(unpackBattle(raw, 2)).toBeNull() // 더블 자리에 싱글 저장분
+  })
+})
+
+// 더블: 엘풍(장난꾸러기)·대도각참(느림) vs 한카리아스·어흥염
+const doubles = (ability = 'prankster') => {
+  const b = setup(
+    [slot('whimsicott', { ability }), slot('kingambit'), slot('garchomp'), slot('incineroar')],
+    [slot('garchomp'), slot('incineroar', { ability: 'blaze' })],
+    'double',
+  )
+  b.sendOut('opp', 1, 1)
+  const set = (side: BattleSide, n: number, move: string, x: Partial<ActionState> = {}) =>
+    Object.assign(S(b).actions[side][n]!, { kind: 'move', move, target: 0, ...x })
+  return { b, set }
+}
+const ids = (b: Battle) => b.turnOrder().map((e) => `${e.side}${e.slot}`)
+
+describe('더블: 이번 턴 순풍', () => {
+  const plan = (x: Partial<ActionState> = {}) => {
+    const d = doubles()
+    d.set('mine', 0, 'tailwind', x)
+    d.set('mine', 1, 'ironhead', { target: 1 })
+    d.set('opp', 0, 'dragonclaw', { target: 1 })
+    d.set('opp', 1, 'flareblitz', { target: 1 })
+    return d
+  }
+  it('쓴 뒤 남은 포켓몬은 바로 빨라진 스피드로, 빗나감이면 그대로', () => {
+    const { b } = plan()
+    expect(ids(b)).toEqual(['mine0', 'mine1', 'opp0', 'opp1'])
+    S(b).actions.mine[0]!.missed = true
+    expect(ids(b)).toEqual(['mine0', 'opp0', 'opp1', 'mine1'])
+  })
+  it('먼저 풀죽거나 쓰러지면 순풍이 불지 않음', () => {
+    const { b, set } = plan()
+    set('opp', 1, 'fakeout', { target: 0, amount: 10 })
+    expect(ids(b)).toEqual(['opp1', 'mine0', 'opp0', 'mine1'])
+    b.executeTurn()
+    expect(S(b).sides.mine.screens.tailwind).toBeUndefined()
+  })
+  it('턴 적용도 같은 순서: 빨라진 쪽이 먼저 쓰러뜨리면 상대 공격은 나가지 않음', () => {
+    const { b, set } = plan()
+    set('mine', 1, 'ironhead', { target: 0, amount: 100 })
+    set('opp', 0, 'dragonclaw', { target: 1, amount: 50 })
+    const hp = mon(b, 'mine', 1).hp
+    b.executeTurn()
+    expect(mon(b, 'opp', 0).hp).toBe(0)
+    expect(mon(b, 'mine', 1).hp).toBe(hp)
+    expect(S(b).sides.mine.screens.tailwind).toMatchObject({ cur: 1, total: 4 })
+  })
+  it('본 선후공으로 상대 스피드를 좁힐 때 순풍이 분 스피드로 비교', () => {
+    const { b } = plan()
+    S(b).focus = { mine: 1, opp: 0 }
+    const base = b.speedOf('mine', 1)
+    S(b).observedOrder = 'mine'
+    expect(b.pendingSpeedObservation()?.mySpeed).toBe(base * 2)
+    // 우선도가 같아 순풍이 먼저였는지 모르면 좁히지 않음
+    const c = (resetNuxtState(), doubles('infiltrator'))
+    c.set('mine', 0, 'tailwind')
+    c.set('mine', 1, 'ironhead')
+    c.set('opp', 0, 'dragonclaw')
+    S(c.b).focus = { mine: 1, opp: 0 }
+    S(c.b).observedOrder = 'mine'
+    expect(c.b.pendingSpeedObservation()).toBeNull()
+  })
+})
+
+describe('탁쳐서떨구기', () => {
+  const hit = (opp: TeamSlot, x: Partial<ActionState> = {}, confirm = opp.item) => {
+    resetNuxtState()
+    const b = setup([slot('incineroar')], [opp])
+    if (confirm) b.confirmItem('opp', 0, confirm)
+    use(b, 'mine', 'knockoff', { amount: 60, ...x })
+    return mon(b, 'opp', 0)
+  }
+  it('확정한 상대 도구를 없앰 (열매는 먹기 전에)', () => {
+    expect(hit(slot('dragonite', { item: 'leftovers' })).itemGone).toBe(true)
+    expect(hit(slot('dragonite', { item: 'sitrusberry' }))).toMatchObject({
+      itemGone: true,
+      hp: 40,
+    })
+  })
+  it('빗나감·대타·끈적끈적·메가스톤·미확정이면 그대로', () => {
+    const left = slot('dragonite', { item: 'leftovers' })
+    expect(hit(left, { missed: true }).itemGone).toBe(false)
+    expect(hit(left, {}, '').itemGone).toBe(false)
+    expect(hit(slot('gastrodon', { ability: 'stickyhold', item: 'leftovers' })).itemGone).toBe(
+      false,
+    )
+    expect(hit(slot('garchomp', { item: 'garchompite' })).itemGone).toBe(false)
+    resetNuxtState()
+    const b = setup([slot('incineroar')], [left])
+    b.confirmItem('opp', 0, 'leftovers')
+    mon(b, 'opp', 0).volatiles.substitute = 25
+    use(b, 'mine', 'knockoff', { amount: 25 })
+    expect(mon(b, 'opp', 0).itemGone).toBe(false)
+  })
+  it('내 도구도 떨어짐', () => {
+    const b = setup([slot('garchomp', { item: 'leftovers' })], [slot('incineroar')])
+    use(b, 'opp', 'knockoff', { amount: 20 })
+    expect(mon(b, 'mine', 0).itemGone).toBe(true)
+  })
+})
+
+describe('빠진 입력 안내', () => {
+  const list = (b: Battle) =>
+    useBattleAnalysis(b).missingInputs.value.map((m) => `${m.side}${m.idx}:${m.what}`)
+  const put = (
+    b: Battle,
+    side: BattleSide,
+    n: number,
+    move: string,
+    x: Partial<ActionState> = {},
+  ) => Object.assign(S(b).actions[side][n]!, { kind: 'move', move, target: 0, ...x })
+  it('싱글: 비어 있으면 알리고, 0·빗나감·변화기·무효면 없음. 적용은 막지 않음', () => {
+    const b = basic()
+    expect(list(b)).toEqual([])
+    put(b, 'mine', 0, 'dragonclaw')
+    expect(list(b)).toEqual(['mine0:amount', 'opp0:move'])
+    expect(b.validationError.value).toBe('')
+    put(b, 'opp', 0, 'dragondance')
+    put(b, 'mine', 0, 'dragonclaw', { amount: 0 })
+    expect(list(b)).toEqual([])
+    put(b, 'mine', 0, 'dragonclaw', { amount: null, missed: true })
+    expect(list(b)).toEqual([])
+    put(b, 'mine', 0, 'earthquake', { missed: false }) // 망나뇽(비행)에게 무효
+    expect(list(b)).toEqual([])
+  })
+  it('더블: 광역기는 두 칸, 먼저 쓰러진 상대는 제외', () => {
+    const { b } = doubles()
+    put(b, 'mine', 0, 'protect')
+    put(b, 'mine', 1, 'rockslide', { amount: 30 })
+    put(b, 'opp', 0, 'dragonclaw', { amount: 10 })
+    put(b, 'opp', 1, 'protect')
+    expect(list(b)).toEqual(['mine1:amount'])
+    S(b).actions.mine[1]!.amount2 = 40
+    expect(list(b)).toEqual([])
+    put(b, 'opp', 0, 'dragonclaw', { target: 1, amount: 999 })
+    S(b).actions.mine[1]!.amount = null
+    expect(list(b)).toEqual([])
   })
 })

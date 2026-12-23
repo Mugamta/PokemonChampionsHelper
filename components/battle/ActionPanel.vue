@@ -81,6 +81,8 @@
         ⚠ {{ t('battle.' + b.validationError.value, { max: errMax }) }}
       </p>
       <p v-else-if="orderNeeded" class="bad-text small">⚠ {{ t('battle.orderRequired') }}</p>
+      <!-- 빠진 입력: 알려만 주고 적용은 막지 않음 -->
+      <p v-if="missing" class="missing small">{{ t('battle.missing.title', { list: missing }) }}</p>
     </template>
 
     <div class="exec">
@@ -143,12 +145,7 @@ const orderFixed = computed<{
   const pm = props.b.movePriority('mine', mi, ma.via || ma.move)
   const po = props.b.movePriority('opp', oi, oa.via || oa.move)
   if (pm !== po) return { side: pm > po ? 'mine' : 'opp', key: 'battle.orderPriorityFixed' }
-  const so = props.b.speedOrder(
-    mi,
-    oi,
-    props.b.turnMega('mine', ms, mi),
-    props.b.turnMega('opp', os, oi),
-  )
+  const so = props.b.pairOrder(ms, os)
   if (!so || (so.first !== 'mine' && so.first !== 'opp') || so.random || so.tiePossible) return null
   return {
     side: so.first,
@@ -180,12 +177,7 @@ const orderNeeded = computed(() => {
     props.b.movePriority('opp', oi, oa.via || oa.move)
   )
     return false
-  const so = props.b.speedOrder(
-    mi,
-    oi,
-    props.b.turnMega('mine', ms, mi),
-    props.b.turnMega('opp', os, oi),
-  )
+  const so = props.b.pairOrder(ms, os)
   return so?.first !== 'mine' && so?.first !== 'opp'
 })
 // 순서가 정해졌는데 예전에 고른 관찰이 남아 있으면 지운다 (스피드 범위를 잘못 좁히지 않게)
@@ -201,6 +193,27 @@ watch(
 const reg = useRegulation()
 const usageTable = computed(() =>
   gd.usageTable(props.b.N === 1 ? 'single' : 'double', reg.active.value?.id),
+)
+
+// 빠진 입력 안내 ("상대 어흥염 데미지 · 한카리아스 기술")
+const missing = computed(() =>
+  props.an.missingInputs.value
+    .map((m) => {
+      const name = (side: BattleSide, i: number) =>
+        gd.name('pokemon', props.b.resolveAt(side, i)?.species.id)
+      const who = t(m.side === 'mine' ? 'battle.missing.mine' : 'battle.missing.opp', {
+        name: name(m.side, m.idx),
+      })
+      if (m.what === 'move') return t('battle.missing.move', { who })
+      // 더블은 누구에게 준 데미지인지도
+      return m.target != null && props.b.N > 1
+        ? t('battle.missing.amountTo', {
+            who,
+            target: name(m.side === 'mine' ? 'opp' : 'mine', m.target),
+          })
+        : t('battle.missing.amount', { who })
+    })
+    .join(' · '),
 )
 
 // 데미지 입력 방식 (DamageInput 과 공유)
@@ -291,6 +304,9 @@ const errMax = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.missing {
+  color: var(--warn);
 }
 .small {
   font-size: 12px;

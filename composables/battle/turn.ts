@@ -52,6 +52,7 @@ export function createTurn(
     hitsAlly,
     pushHistory,
     turnOrder,
+    runInOrder,
     actionOpts,
     actsBefore,
     pendingSpeedObservation,
@@ -83,6 +84,7 @@ export function createTurn(
     onHit,
     afterAttack,
     hitPunish,
+    knockOff,
     absorbAbility,
     THAWS_TARGET,
     recordObservation,
@@ -224,7 +226,6 @@ export function createTurn(
     }
 
     // 2b. 행동 순서 + 선후공 관찰로 상대 스피드 구간 좁히기 (변신한 상대는 복사한 스피드라 저장 안 함)
-    const order = turnOrder()
     if (speedObs && speedObs.env.fixedStat == null) {
       const om = mon('opp', speedObs.oi)
       om.speedSp = narrowRanges(
@@ -237,7 +238,8 @@ export function createTurn(
     }
 
     // 2c. 기술 (순서대로: 관측 기록 → 효과 → 입력한 데미지)
-    order.forEach(({ side, slot, idx }) => {
+    runInOrder(({ side, slot, idx }) => {
+      const order = turnOrder()
       const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
       const a = s.actions[side][slot]!
       const userIdx = s.sides[side].active[slot]
@@ -404,6 +406,7 @@ export function createTurn(
           if (a.move)
             onHit(a.move, side, userIdx, foe, tIdx, hpBefore, a.crit && tIdx === targetIdx)
           if (a.move && amount > 0) hitPunish(a.move, side, userIdx, foe, tIdx, hpBefore)
+          if (amount > 0) knockOff(a.move, side, userIdx, foe, tIdx)
           checkBerry(foe, tIdx)
           // 길동무: 공격을 받아 쓰러지면 공격한 포켓몬도 쓰러짐
           if (hpBefore > 0 && t.hp <= 0 && t.volatiles.destinybond) {

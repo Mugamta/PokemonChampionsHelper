@@ -9,7 +9,7 @@
 // 문구는 { key, params } 로 반환하고 화면에서 t() 로 번역한다.
 
 import type { useBattle } from '~/composables/useBattle'
-import type { BattleSide } from '~/utils/battleState'
+import { DELAYED_MOVES, type BattleSide } from '~/utils/battleState'
 import { spanCells, useTeamCalc, type Cell, type CellGuess } from '~/composables/useTeamCalc'
 import {
   hitInfo,
@@ -315,10 +315,7 @@ export function useBattleAnalysis(b: Battle) {
   const orderOf = (mi: number, oi: number, mineMove: string, oppMove: string) => {
     const observed = S().observedOrder !== 'unknown'
     const samePri = b.movePriority('mine', mi, mineMove) === b.movePriority('opp', oi, oppMove)
-    const so =
-      !observed && samePri
-        ? b.speedOrder(mi, oi, megaThisTurn('mine', mi), megaThisTurn('opp', oi))
-        : null
+    const so = !observed && samePri ? b.pairOrder(S().focus.mine, S().focus.opp) : null
     const sure = so?.first === 'mine' || so?.first === 'opp'
     const first: boolean | null | 'unknown' = observed
       ? S().observedOrder === 'mine'
@@ -380,6 +377,45 @@ export function useBattleAnalysis(b: Battle) {
     }
     return assessKo(cell, hpOfTarget(foe, t.idx)) === 'sure' ? hp : null
   }
+
+  // 적용 전에 알려 줄 빠진 입력 (막지는 않음): 기술을 안 고름 / 공격기의 데미지가 비어 있음.
+  // 빗나감·무효·이미 쓰러진 대상처럼 데미지가 없는 게 맞는 경우, 먼저 쓰러지거나 풀죽어 못 움직인 경우는 제외.
+  // 아무 기술도 안 골랐으면(턴 입력 시작 전) 없음
+  const missingInputs = computed(() => {
+    const s = S()
+    const out: { side: BattleSide; idx: number; what: 'move' | 'amount'; target?: number }[] = []
+    if (
+      !(['mine', 'opp'] as const).some((sd) =>
+        s.actions[sd].some((a) => a.move || a.kind !== 'move'),
+      )
+    )
+      return out
+    for (const side of ['mine', 'opp'] as const) {
+      const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+      s.actions[side].forEach((a, slot) => {
+        const idx = s.sides[side].active[slot]
+        if (a.kind !== 'move' || idx == null || b.isFainted(side, idx)) return
+        const at = order.value.findIndex((e) => e.side === side && e.slot === slot)
+        if (at >= 0 && b.stoppedBefore(order.value[at]!, order.value.slice(0, at))) return
+        if (slot === s.focus[side] && faintsFirst.value === side) return
+        if (!a.move) return void out.push({ side, idx, what: 'move' })
+        if (a.missed || b.isStatusMove(a.move) || DELAYED_MOVES.has(a.move)) return
+        if (b.sleepsThrough(side, idx, a.via || a.move)) return
+        const hits: [number, number | null][] = [[a.target, a.amount]]
+        if (b.N > 1 && isSpreadMove(gd.move(a.move))) hits.push([1 - a.target, a.amount2])
+        for (const [k, amount] of hits) {
+          const t = b.hitTarget(side, slot, order.value, k).idx
+          if (typeof amount === 'number' || t == null) continue
+          if (s.sides[foe].mons[t]!.hp - b.earlierDamage(side, slot, k) <= 0) continue
+          const atk = b.combatantOf(side, idx, b.turnMega(side, slot, idx), true)
+          const def = b.combatantOf(foe, t)
+          if (atk && def && calc.cell(a.move, atk, def, b.fieldFor(foe, t))?.immune) continue
+          out.push({ side, idx, what: 'amount', target: t })
+        }
+      })
+    }
+    return out
+  })
 
   // ① 이번 턴 입력 기준 흐름
   const forecast = computed<Line[]>(() => {
@@ -1030,6 +1066,7 @@ export function useBattleAnalysis(b: Battle) {
     mineActionPreview,
     oppActionPreview,
     faintsFirst,
+    missingInputs,
     fixedAmount,
     allyCell,
     riskLines,

@@ -220,6 +220,8 @@ export function useBattle(mode: BattleMode) {
     pendingSpeedObservation: order.pendingSpeedObservation,
     speedRangesOf: order.speedRangesOf,
     speedOrder: order.speedOrder,
+    pairOrder: order.pairOrder,
+    stoppedBefore: order.stoppedBefore,
     entryPairsNow: entry.entryPairsNow,
     entryObsOf: entry.entryObsOf,
     setEntryOrder: entry.setEntryOrder,

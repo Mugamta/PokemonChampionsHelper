@@ -20,11 +20,16 @@ import {
   INTIMIDATE_IMMUNE,
   parseBoostKey,
   slowStartOn,
+  WAKE_CHANCE,
   zeroBoosts,
   type BattleSide,
   type TurnEntry,
 } from '~/utils/battleState'
 import type { BattleCore } from '~/composables/battle/core'
+
+// 이번 턴 새로 순풍이 분 진영 (배틀 상태에는 아직 없는 것)
+type Winds = ReadonlySet<BattleSide>
+const NO_WINDS: Winds = new Set()
 
 export function createOrder(b: BattleCore) {
   const {
@@ -57,6 +62,7 @@ export function createOrder(b: BattleCore) {
     idx: number,
     megaOverride?: boolean,
     itemOverride?: string,
+    winds: Winds = NO_WINDS,
   ) => {
     const s = state.value!
     const r = resolveAt(side, idx, megaOverride)
@@ -71,7 +77,7 @@ export function createOrder(b: BattleCore) {
       ability: r.ability,
       weather: s.weather.key,
       terrain: s.terrain.key,
-      tailwind: !!s.sides[side].screens.tailwind,
+      tailwind: !!s.sides[side].screens.tailwind || winds.has(side),
     })
   }
   // 우선도 (장난꾸러기: 변화기 +1 / 질풍날개: HP 가득일 때 비행 기술 +1 / 힐링시프트: 회복 기술 +3)
@@ -96,47 +102,138 @@ export function createOrder(b: BattleCore) {
     return a?.kind === 'move' && a.useMega && canMegaEvolve(side, idx) ? true : undefined
   }
   // 이번 턴 기술을 쓰는 순서: 우선도 → 스피드(트릭룸이면 느린 쪽부터, 내 쪽 vs 상대는 speedOrder 로 확정되면 그대로).
-  // 분석 대상 칸끼리는 관찰한 선후공이 있으면 그대로 (우선도가 같을 때). 교체하는 칸은 기술을 안 씀
-  const turnOrder = (): TurnEntry[] => {
+  // 분석 대상 칸끼리는 관찰한 선후공이 있으면 그대로 (우선도가 같을 때). 교체하는 칸은 기술을 안 씀.
+  // 순풍이 불면 아직 행동하지 않은 포켓몬은 그 턴부터 빨라진 스피드로 다시 정렬한다 (8세대부터)
+  type OrderItem = TurnEntry & { pri: number; mega?: true }
+  const sortItems = (items: OrderItem[], winds: Winds): OrderItem[] => {
     const s = state.value!
-    const list: (TurnEntry & { pri: number; spe: number; mega?: true })[] = []
+    const list = items.map((e) => ({ e, spe: speedOf(e.side, e.idx, e.mega, undefined, winds) }))
+    const tr = !!s.rooms.trickroom
+    // 내 쪽 vs 상대: 스피드 범위로 선후공이 정해지면 그대로, 아니면 상대 스피드 범위의 가운데로 (화면은 이때 본 순서를 입력받는다)
+    const bySpeed = (x: (typeof list)[number], y: (typeof list)[number]) => {
+      if (x.e.side !== y.e.side) {
+        const [m, o] = x.e.side === 'mine' ? [x.e, y.e] : [y.e, x.e]
+        const v = speedOrder(m.idx, o.idx, m.mega, o.mega, winds)?.first
+        if (v === 'mine' || v === 'opp') return v === x.e.side ? -1 : 1
+      }
+      return tr ? x.spe - y.spe : y.spe - x.spe
+    }
+    const out = list
+      .sort((x, y) => y.e.pri - x.e.pri || bySpeed(x, y) || (x.e.side === 'mine' ? -1 : 1))
+      .map((x) => x.e)
+    if (s.observedOrder !== 'unknown') {
+      const a = out.findIndex((e) => e.side === 'mine' && e.slot === s.focus.mine)
+      const b = out.findIndex((e) => e.side === 'opp' && e.slot === s.focus.opp)
+      if (a >= 0 && b >= 0 && out[a]!.pri === out[b]!.pri) {
+        const wantFirst = s.observedOrder === 'mine' ? a : b
+        const other = wantFirst === a ? b : a
+        if (wantFirst > other) [out[a], out[b]] = [out[b]!, out[a]!]
+      }
+    }
+    return out
+  }
+  // 입력한 결과로 보아 e 가 행동하지 못하는지: 먼저 행동한 것(done)에게 쓰러지거나 풀죽음 (예상용)
+  const stoppedBefore = (e: TurnEntry, done: TurnEntry[]) => {
+    const s = state.value!
+    let left = mon(e.side, e.idx).hp
+    for (const d of done) {
+      const a = s.actions[d.side][d.slot]
+      const mv = gd.move(d.move)
+      if (d.side === e.side || !a || !mv || a.missed || mv.category === 'status') continue
+      const main = a.target === e.slot
+      if (!main && !isSpreadMove(mv)) continue
+      const amount = main ? a.amount : a.amount2
+      if (amount === 0) continue
+      const flinch =
+        (main ? a.inflicts : a.inflicts2)?.includes('flinch') ||
+        mv.effects.some((f) => f.type === 'volatile' && f.status === 'flinch' && f.chance === 100)
+      const ab = resolveAt(e.side, e.idx)?.ability ?? ''
+      if (flinch && ab !== 'innerfocus' && ab !== 'shielddust') return true
+      left -= amount ?? 0
+      if (left <= 0) return true
+    }
+    return false
+  }
+  // e 가 이번 턴 새로 순풍을 일으키는지
+  const raisesTailwind = (e: TurnEntry, done: TurnEntry[]) => {
+    const s = state.value!
+    if (e.move !== 'tailwind' || s.sides[e.side].screens.tailwind) return false
+    const m = mon(e.side, e.idx)
+    const asleep =
+      m.status === 'slp' && WAKE_CHANCE[m.restSleep ? 'rest' : 'slp'][m.toxicTurn] === 0
+    return !s.actions[e.side][e.slot]!.missed && !asleep && !stoppedBefore(e, done)
+  }
+  const planOrder = (): OrderItem[] => {
+    const s = state.value!
+    const list: OrderItem[] = []
     for (const side of ['mine', 'opp'] as const) {
       s.actions[side].forEach((a, slot) => {
         const idx = s.sides[side].active[slot]
         if (a.kind !== 'move' || idx == null || isFainted(side, idx)) return
         const mega = turnMega(side, slot, idx)
-        list.push({
-          side,
-          slot,
-          idx,
-          move: a.move,
-          mega,
-          pri: movePriority(side, idx, a.via || a.move),
-          spe: speedOf(side, idx, mega),
-        })
+        const pri = movePriority(side, idx, a.via || a.move)
+        list.push({ side, slot, idx, move: a.move, mega, pri })
       })
     }
-    const tr = !!s.rooms.trickroom
-    // 내 쪽 vs 상대: 스피드 범위로 선후공이 정해지면 그대로, 아니면 상대 스피드 범위의 가운데로 (화면은 이때 본 순서를 입력받는다)
-    const bySpeed = (x: (typeof list)[number], y: (typeof list)[number]) => {
-      if (x.side !== y.side) {
-        const [m, o] = x.side === 'mine' ? [x, y] : [y, x]
-        const v = speedOrder(m.idx, o.idx, m.mega, o.mega)?.first
-        if (v === 'mine' || v === 'opp') return v === x.side ? -1 : 1
+    const winds = new Set<BattleSide>()
+    const out: OrderItem[] = []
+    let rest = sortItems(list, winds)
+    while (rest.length) {
+      const e = rest.shift()!
+      if (raisesTailwind(e, out)) {
+        winds.add(e.side)
+        rest = sortItems(rest, winds)
       }
-      return tr ? x.spe - y.spe : y.spe - x.spe
+      out.push(e)
     }
-    list.sort((x, y) => y.pri - x.pri || bySpeed(x, y) || (x.side === 'mine' ? -1 : 1))
-    if (s.observedOrder !== 'unknown') {
-      const a = list.findIndex((e) => e.side === 'mine' && e.slot === s.focus.mine)
-      const b = list.findIndex((e) => e.side === 'opp' && e.slot === s.focus.opp)
-      if (a >= 0 && b >= 0 && list[a]!.pri === list[b]!.pri) {
-        const wantFirst = s.observedOrder === 'mine' ? a : b
-        const other = wantFirst === a ? b : a
-        if (wantFirst > other) [list[a], list[b]] = [list[b]!, list[a]!]
+    return out
+  }
+  // 턴 적용 중에는 처음 정한 순서로 고정 (도중에 바뀐 스피드로 이미 행동한 포켓몬까지 다시 정렬되지 않게)
+  let running: OrderItem[] | null = null
+  const turnOrder = (): TurnEntry[] =>
+    (running ?? planOrder()).map(({ side, slot, idx, move }) => ({ side, slot, idx, move }))
+  // 순서대로 실행. 순풍을 쓴 뒤에는 실제 결과(기절·풀죽음이면 안 붐)에 맞춰 남은 순서를 다시 정한다
+  const runInOrder = (run: (e: TurnEntry) => void) => {
+    running = planOrder()
+    try {
+      for (let i = 0; i < running.length; i++) {
+        const e = running[i]!
+        run(e)
+        if (e.move === 'tailwind')
+          running = [...running.slice(0, i + 1), ...sortItems(running.slice(i + 1), NO_WINDS)]
       }
+    } finally {
+      running = null
     }
-    return list.map(({ side, slot, idx, move }) => ({ side, slot, idx, move }))
+  }
+  // 분석 대상 짝이 스피드를 겨루기 전에 이번 턴 새로 부는 순풍 (둘 중 하나가 쓰는 순풍은 겨룬 뒤라 제외).
+  // sure: 우선도가 높아 반드시 먼저 (장난꾸러기·질풍날개), maybe: 우선도가 같아 먼저인지 스피드에 달림
+  const pairWinds = (ms: number, os: number) => {
+    const sure = new Set<BattleSide>()
+    const maybe = new Set<BattleSide>()
+    if (N < 2) return { sure, maybe }
+    const order = running ?? planOrder()
+    const inPair = (e: TurnEntry) => e.slot === (e.side === 'mine' ? ms : os)
+    const pri = Math.max(...order.filter(inPair).map((e) => e.pri))
+    order.forEach((e, i) => {
+      if (inPair(e) || e.pri < pri || !raisesTailwind(e, order.slice(0, i))) return
+      ;(e.pri > pri ? sure : maybe).add(e.side)
+    })
+    return { sure, maybe }
+  }
+  // 분석 대상 짝의 이번 턴 선후공 (speedOrder + 이번 턴 부는 순풍). 순풍이 먼저인지에 따라 달라지면 모름(first null)
+  const pairOrder = (ms: number, os: number) => {
+    const s = state.value!
+    const mi = s.sides.mine.active[ms]
+    const oi = s.sides.opp.active[os]
+    if (mi == null || oi == null) return null
+    const { sure, maybe } = pairWinds(ms, os)
+    const at = (w: Winds) =>
+      speedOrder(mi, oi, turnMega('mine', ms, mi), turnMega('opp', os, oi), w)
+    const base = at(sure)
+    if (!maybe.size || !base) return base
+    const alt = at(new Set([...sure, ...maybe]))
+    return alt?.first === base.first ? base : { ...base, first: null }
   }
   // 순서에서 이 기술의 그때 보정: 대상이 먼저 행동 / 이번 턴 교체로 등장 / 대상에게 먼저 맞음
   // side 의 slot 행동이 맞히는 포켓몬: 대상 칸이 이번 턴 교체하면 들어오는 포켓몬 (교체는 기술보다 먼저),
@@ -444,6 +541,7 @@ export function createOrder(b: BattleCore) {
   const speedEnvOf = (
     oi: number,
     megaOverride?: boolean,
+    winds: Winds = NO_WINDS,
   ): { base: number; env: SpeedEnv } | null => {
     const s = state.value!
     const r = resolveAt('opp', oi, megaOverride)
@@ -457,7 +555,7 @@ export function createOrder(b: BattleCore) {
         ability: r.ability,
         weather: s.weather.key,
         terrain: s.terrain.key,
-        tailwind: !!s.sides.opp.screens.tailwind,
+        tailwind: !!s.sides.opp.screens.tailwind || winds.has('opp'),
         slowStart: slowStartOn(m.enteredTurn, s.turn),
         itemLost: m.itemGone,
         magicRoom: !!s.rooms.magicroom,
@@ -485,12 +583,22 @@ export function createOrder(b: BattleCore) {
       )
         return null
     }
-    const se = speedEnvOf(oi, bothSwitch ? undefined : turnMega('opp', os, oi))
+    // 이번 턴 순풍이 먼저 불었으면 빨라진 스피드로 비교한 것. 순풍이 먼저였는지 모르면 스피드를 좁히지 않음
+    const { sure, maybe } = pairWinds(ms, os)
+    if (!bothSwitch && maybe.size) return null
+    const winds = bothSwitch ? NO_WINDS : sure
+    const se = speedEnvOf(oi, bothSwitch ? undefined : turnMega('opp', os, oi), winds)
     if (!se) return null
     return {
       oi,
       ...se,
-      mySpeed: speedOf('mine', mi, bothSwitch ? undefined : turnMega('mine', ms, mi)),
+      mySpeed: speedOf(
+        'mine',
+        mi,
+        bothSwitch ? undefined : turnMega('mine', ms, mi),
+        undefined,
+        winds,
+      ),
       // 트릭룸에서는 느린 쪽이 먼저
       oppAtLeast: (s.observedOrder === 'opp') !== !!s.rooms.trickroom,
     }
@@ -518,9 +626,15 @@ export function createOrder(b: BattleCore) {
   //   tiePossible: 동속일 수도 있음 (그러면 무작위)
   //   random: 선제공격손톱(상대 도구 미확정이면 가능)·퀵드로로 순서가 바뀔 수 있음
   //   선공하수(sableye 등)는 다루지 않음 → null
-  const speedOrder = (mi: number, oi: number, megaMine?: boolean, megaOpp?: boolean) => {
+  const speedOrder = (
+    mi: number,
+    oi: number,
+    megaMine?: boolean,
+    megaOpp?: boolean,
+    winds: Winds = NO_WINDS,
+  ) => {
     const s = state.value!
-    const se = speedEnvOf(oi, megaOpp)
+    const se = speedEnvOf(oi, megaOpp, winds)
     const r = resolveAt('opp', oi, megaOpp)
     const mr = resolveAt('mine', mi, megaMine)
     if (!se || !r || !mr) return null
@@ -539,7 +653,7 @@ export function createOrder(b: BattleCore) {
       !om.speedSp && se.env.fixedStat == null,
     )
     if (!span) return null
-    const my = speedOf('mine', mi, megaMine)
+    const my = speedOf('mine', mi, megaMine, undefined, winds)
     const c = compareSpeed(my, span)
     const tr = !!s.rooms.trickroom
     const first =
@@ -594,6 +708,9 @@ export function createOrder(b: BattleCore) {
     movePriority,
     turnMega,
     turnOrder,
+    runInOrder,
+    stoppedBefore,
+    pairOrder,
     hitTarget,
     actionOpts,
     formAtHit,
