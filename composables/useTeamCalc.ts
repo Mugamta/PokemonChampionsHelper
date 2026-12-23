@@ -39,6 +39,7 @@ export interface ResolvedSlot {
   nature: Nature | null
   stats: StatTable
   ability: string
+  typeChanged?: boolean // 변환자재·리베로로 타입이 바뀐 상태 (배틀, species.types 는 바뀐 타입)
   transformedFrom?: string // 변신 중인 원래 포켓몬 (메타몽) — 이때 실능치는 복사한 값이라 배분 추정 대상이 아님
 }
 
@@ -180,6 +181,7 @@ export function useTeamCalc() {
     ability: r.ability,
     item: extra.item ?? r.slot.item,
     itemLocked: !!gd.data.value?.items[r.slot.item]?.megaStone,
+    typeChanged: r.typeChanged,
     status: extra.status,
     boosts: extra.boosts,
     hp: extra.hp,

@@ -120,6 +120,15 @@ export function speedVerdict(ranges: SpeedRanges): SpeedVerdict {
   }
 }
 
+// 도구가 바뀐 뒤: 스카프 구간과 아닌 구간의 SP 범위를 합쳐 양쪽에 (SP·성격은 그대로, 스카프 여부만 새 도구가 정함)
+export function mergeScarf(ranges: SpeedRanges): SpeedRanges {
+  const join = (a: SpRange, b: SpRange): SpRange =>
+    a && b ? [Math.min(a[0], b[0]), Math.max(a[1], b[1])] : (a ?? b)
+  const neutral = join(ranges.neutral, ranges.neutralScarf)
+  const plus = join(ranges.plus, ranges.plusScarf)
+  return { neutral, plus, neutralScarf: neutral, plusScarf: plus }
+}
+
 // 남아 있는 구간에서 가능한 가장 작은 SP (다른 능력치 배분의 상한 계산용)
 export const minSpeedSp = (ranges: SpeedRanges) => {
   const lows = SPEED_BANDS.map((b) => ranges[b.key]?.[0]).filter((v): v is number => v != null)

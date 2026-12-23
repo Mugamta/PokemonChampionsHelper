@@ -83,6 +83,9 @@
       <p v-else-if="orderNeeded" class="bad-text small">⚠ {{ t('battle.orderRequired') }}</p>
       <!-- 빠진 입력: 알려만 주고 적용은 막지 않음 -->
       <p v-if="missing" class="missing small">{{ t('battle.missing.title', { list: missing }) }}</p>
+      <p v-if="missingItem" class="missing small">
+        {{ t('battle.missing.item', { name: missingItem }) }}
+      </p>
     </template>
 
     <div class="exec">
@@ -198,6 +201,7 @@ const usageTable = computed(() =>
 // 빠진 입력 안내 ("상대 어흥염 데미지 · 한카리아스 기술")
 const missing = computed(() =>
   props.an.missingInputs.value
+    .filter((m) => m.what !== 'item')
     .map((m) => {
       const name = (side: BattleSide, i: number) =>
         gd.name('pokemon', props.b.resolveAt(side, i)?.species.id)
@@ -213,6 +217,13 @@ const missing = computed(() =>
           })
         : t('battle.missing.amount', { who })
     })
+    .join(' · '),
+)
+
+// 트릭·바꿔치기: 도구를 확정해야 교환이 반영되는 상대
+const missingItem = computed(() =>
+  [...new Set(props.an.missingInputs.value.filter((m) => m.what === 'item').map((m) => m.idx))]
+    .map((i) => gd.name('pokemon', props.b.resolveAt('opp', i)?.species.id))
     .join(' · '),
 )
 

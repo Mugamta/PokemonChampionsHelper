@@ -3,13 +3,22 @@
 // 맞은 직후(도구 소모·맞았을 때 특성), 공격한 쪽 HP 변화(반동·생명의구슬·접촉 데미지), 흡수 특성, 배분 추정 관측 기록.
 
 import { critChance } from '~/utils/accuracy'
-import { hasSecondary, hitInfo, RESIST_BERRIES, type DamageOptions } from '~/utils/damage'
+import {
+  effectiveMoveType,
+  hasSecondary,
+  hitInfo,
+  isSpreadMove,
+  RESIST_BERRIES,
+  type DamageOptions,
+} from '~/utils/damage'
 import { holdsOnAtFull } from '~/utils/ko'
 import { applyBoost, highestStat } from '~/utils/stats'
+import { mergeScarf } from '~/utils/speedInference'
 import { drainLostRange } from '~/utils/statInference'
 import type { MoveEffect, RankKey } from '~/utils/types'
 import {
   BASE_TURNS,
+  CALLER_MOVES,
   DEFOG_SCREENS,
   EXTENDED_TURNS,
   HAZARD_MAX,
@@ -23,11 +32,12 @@ import {
   type StatObservation,
 } from '~/utils/battleState'
 import type { BattleCore } from '~/composables/battle/core'
+import type { BattleOrder } from '~/composables/battle/order'
 import type { BattleQueries } from '~/composables/battle/queries'
 import type { BattleField } from '~/composables/battle/field'
 import type { BattleHp } from '~/composables/battle/hp'
 
-export function createMoves(b: BattleCore & BattleQueries & BattleField & BattleHp) {
+export function createMoves(b: BattleCore & BattleOrder & BattleQueries & BattleField & BattleHp) {
   const {
     gd,
     calc,
@@ -58,6 +68,10 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     loseHp,
     healHp,
     checkBerry,
+    cureBerry,
+    oppItemOf,
+    spreadActive,
+    speedRangesOf,
     absorbHeal,
     inflictStatus,
     inflictYawn,
@@ -209,7 +223,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     if (item === 'shellbell' && !mon(side, userIdx).volatiles.healblock)
       healHp(side, userIdx, Math.max(1, Math.floor(dealt / 8)))
   }
-  // 맞은 쪽 때문에 공격한 쪽이 잃는 HP: 접촉이면 까칠한피부 1/8·울퉁불퉁멧 1/6 (타수만큼, 가변 타수는 1타로),
+  // 맞은 쪽 때문에 공격한 쪽이 잃는 HP: 접촉이면 까칠한피부 1/8·울퉁불퉁멧 1/6 (맞은 횟수 hits 만큼),
   // 쓰러뜨리면 유폭(접촉) 1/4·내용물분출(맞기 전 HP 만큼). 매직가드면 없음
   function hitPunish(
     moveId: string,
@@ -218,6 +232,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     foe: BattleSide,
     tIdx: number,
     hpBefore: number,
+    hits = 1,
   ) {
     const move = gd.move(moveId)
     const ur = resolveAt(side, userIdx)
@@ -227,9 +242,6 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     const fainted = hpBefore > 0 && mon(foe, tIdx).hp <= 0
     let lose = 0
     if (move.flags.includes('contact')) {
-      const atkC = combatantOf(side, userIdx, undefined, true)
-      const info = atkC ? hitInfo(move, atkC, false) : null
-      const hits = info && info.min === info.max ? info.max : 1
       if (tr.ability === 'roughskin' || tr.ability === 'ironbarbs')
         lose += Math.floor(max / 8) * hits
       if (heldItem(foe, tIdx) === 'rockyhelmet') lose += Math.floor(max / 6) * hits
@@ -251,6 +263,87 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     if (moveId !== 'knockoff' || !c?.item || c.itemLocked || isFainted(side, userIdx)) return
     if (c.ability === 'stickyhold' && resolveAt(side, userIdx)?.ability !== 'moldbreaker') return
     mon(foe, tIdx).itemGone = true
+  }
+  // ── 연속기 맞은 횟수 ─────────────
+  // 이 행동의 기술이 때리는 횟수 범위 (연속기가 아니면 1~1). 드래곤애로는 더블에서 상대가 둘이면 한 번씩 나눠 때려 알 수 없음
+  function hitSpan(side: BattleSide, userIdx: number, moveId: string) {
+    const move = gd.move(moveId)
+    const atk = combatantOf(side, userIdx, undefined, true)
+    if (!move || !atk || move.category === 'status') return { min: 1, max: 1 }
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    const spread = isSpreadMove(move) && spreadActive(foe)
+    const { min, max } = hitInfo(move, atk, spread, attackOpts(side, userIdx, moveId))
+    return moveId === 'dragondarts' && spreadActive(foe) ? { min: 1, max } : { min, max }
+  }
+  // 맞은 횟수: 타수가 정해진 기술은 그대로, 아니면 입력한 값 (비었으면 null)
+  function hitsOf(side: BattleSide, userIdx: number, a: ActionState): number | null {
+    const { min, max } = hitSpan(side, userIdx, a.move)
+    if (min === max) return max
+    return a.hits ? Math.min(max, Math.max(1, Math.round(a.hits))) : null
+  }
+  // 화면에서 맞은 횟수를 물어볼 기술이면 최대 타수, 아니면 0
+  function hitChoices(side: BattleSide, slot: number) {
+    const a = state.value!.actions[side][slot]
+    const ui = state.value!.sides[side].active[slot]
+    if (a?.kind !== 'move' || !a.move || ui == null) return 0
+    const { min, max } = hitSpan(side, ui, a.move)
+    return min === max ? 0 : max
+  }
+
+  // ── 변환자재·리베로 ─────────────
+  // 기술을 쓰기 직전 그 기술 타입이 됨 (나올 때마다 한 번, 변화기도. 이미 그 타입 하나뿐이면 발동 안 함). 빗나가도 바뀜
+  function changeType(moveId: string, side: BattleSide, userIdx: number) {
+    const move = gd.move(moveId)
+    const r = resolveAt(side, userIdx)
+    const m = mon(side, userIdx)
+    if (!move || !r || (r.ability !== 'protean' && r.ability !== 'libero') || m.typeChange) return
+    if (CALLER_MOVES.has(moveId) || moveId === 'struggle' || move.flags.includes('futuremove'))
+      return
+    const type = effectiveMoveType(move, r.ability, fieldFor(side, userIdx), r.species)
+    if (r.species.types.join() !== type) m.typeChange = type
+  }
+
+  // ── 트릭·바꿔치기 ─────────────
+  // 서로 도구를 바꿈. 대타·끈적끈적·메가스톤·둘 다 도구 없음이면 실패('fail'), 상대 도구를 확정하지 않았으면 'unknown' (바꾸지 않음)
+  function swapCheck(moveId: string, side: BattleSide, userIdx: number, tIdx: number) {
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    const uc = combatantOf(side, userIdx)
+    const tc = combatantOf(foe, tIdx)
+    if (!uc || !tc || behindSub(side, userIdx, foe, tIdx, moveId)) return 'fail'
+    if (tc.ability === 'stickyhold' || tc.ability === 'goodasgold') return 'fail'
+    if ((uc.item && uc.itemLocked) || (tc.item && tc.itemLocked)) return 'fail'
+    const oi = side === 'opp' ? userIdx : tIdx
+    const om = mon('opp', oi)
+    if (!om.itemKnown && !om.itemGone) return 'unknown'
+    return uc.item || tc.item ? 'ok' : 'fail'
+  }
+  function receiveItem(side: BattleSide, idx: number, item: string) {
+    const m = mon(side, idx)
+    if (side === 'opp') {
+      // 지금까지의 관측은 원래 도구로 계산하고, 스피드는 스카프 여부와 떼어 놓는다
+      if (m.speedSp) m.speedSp = mergeScarf(speedRangesOf(idx, false))
+      if (m.firstItem === undefined) m.firstItem = m.itemKnown ? oppItemOf(idx) : null
+    }
+    if (item) Object.assign(m, { item, itemKnown: true, itemGone: false })
+    else m.itemGone = true
+    m.itemFresh = true
+  }
+  function swapItems(moveId: string, side: BattleSide, userIdx: number, tIdx: number) {
+    if (swapCheck(moveId, side, userIdx, tIdx) !== 'ok') return
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    const mine = combatantOf(side, userIdx)!.item
+    const theirs = combatantOf(foe, tIdx)!.item
+    receiveItem(side, userIdx, theirs)
+    receiveItem(foe, tIdx, mine)
+    // 받자마자 쓰는 도구
+    for (const [sd, i] of [
+      [side, userIdx],
+      [foe, tIdx],
+    ] as const) {
+      checkBerry(sd, i)
+      cureBerry(sd, i)
+      whiteHerb(sd, i)
+    }
   }
   // 흡수 특성: 저수·건조피부(물), 축전(전기), 흙먹기(땅) 타입 기술을 맞으면 데미지 대신 최대 HP 1/4 회복
   const ABSORB_TYPE: Record<string, string> = {
@@ -397,6 +490,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
               ((e.status === 'taunt' || e.status === 'attract') && ab === 'oblivious') ||
               (e.status === 'attract' && attractable(other[0], other[1], tSide, tIdx) !== 'yes')
             if (!tm.volatiles[e.status] && !immune) tm.volatiles[e.status] = 1
+            if (e.status === 'confusion') cureBerry(tSide, tIdx)
           }
         }
       } else if (e.type === 'weather' && !s.weather.permanent)
@@ -427,6 +521,10 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
       }
     }
     clearHazards(moveId, side, userIdx, hitTargets, hit, bounces)
+    // 아이스스피너·아이언롤러: 맞히면(대타 포함) 필드를 없앰
+    if ((moveId === 'icespinner' || moveId === 'steelroller') && hitTargets.length) clearTerrain()
+    if ((moveId === 'trick' || moveId === 'switcheroo') && hitTargets.length)
+      swapItems(moveId, side, userIdx, hitTargets[0]!)
     if (moveId === 'haze')
       for (const sd of Object.values(s.sides))
         for (const i of sd.active) if (i != null) sd.mons[i]!.boosts = zeroBoosts()
@@ -466,6 +564,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
       um.status = prev
       if (um.hp < max && !blockedSleep)
         Object.assign(um, { hp: max, status: 'slp', toxicTurn: 0, restSleep: true })
+      cureBerry(side, userIdx)
     }
     // 대타출동: 최대 HP 1/4 를 깎아 대타 (HP 가 1/4 이하이거나 이미 대타면 실패)
     if (moveId === 'substitute' && hit && !um.volatiles.substitute) {
@@ -518,6 +617,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
   //     도구를 확정하지 않았어도 추측 도구가 기합의띠면 확정하고 소모)
   //   맞은 쪽 특성: 분노의경혈(급소에 맞고 버티면 공격 +6) 지구력(방어+1) 깨어진갑옷(물리: 방어−1 스피드+2) 정의의마음(악: 공격+1) 열교환(불꽃: 공격+1)
   //     발끈(HP 절반 이하로: 특공+1) 모래뿜기(모래바람) 넘치는씨(그래스필드) 전기로바꾸기(충전) 독치장(물리: 공격 측에 독압정)
+  //   연속기는 맞은 횟수(hits)만큼: 지구력·깨어진갑옷·꾸덕꾸덕굳기·정의의마음·열교환·독치장
   //   공격한 쪽: 자기과신(쓰러뜨리면 공격+1)
   function onHit(
     moveId: string,
@@ -527,6 +627,7 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     targetIdx: number,
     hpBefore: number,
     crit = false, // 입력에서 급소 체크 (반드시 급소인 경우는 아래에서 판정)
+    hits = 1,
   ) {
     const t = mon(tSide, targetIdx)
     const r = resolveAt(tSide, targetIdx)
@@ -562,30 +663,33 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
           (!!atk && !!def && critChance(move, atk, def, attackOpts(side, userIdx, moveId)) >= 1))
       )
         t.boosts.atk = 6
-      if (ab === 'stamina') statChange(tSide, targetIdx, 'def', 1)
+      if (ab === 'stamina') statChange(tSide, targetIdx, 'def', hits)
       if (ab === 'weakarmor' && physical) {
-        statChange(tSide, targetIdx, 'def', -1)
-        statChange(tSide, targetIdx, 'spe', 2)
+        statChange(tSide, targetIdx, 'def', -hits)
+        statChange(tSide, targetIdx, 'spe', 2 * hits)
       }
-      if (ab === 'watercompaction' && c.type === 'water') statChange(tSide, targetIdx, 'def', 2)
+      if (ab === 'watercompaction' && c.type === 'water')
+        statChange(tSide, targetIdx, 'def', 2 * hits)
       // 약점보험: 효과굉장이면 공격·특공 +2 하고 소모
       if (heldItem(tSide, targetIdx) === 'weaknesspolicy' && c.effectiveness > 1) {
         t.itemGone = true
         statChange(tSide, targetIdx, 'atk', 2)
         statChange(tSide, targetIdx, 'spa', 2)
       }
-      if (ab === 'justified' && c.type === 'dark') statChange(tSide, targetIdx, 'atk', 1)
-      if (ab === 'thermalexchange' && c.type === 'fire') statChange(tSide, targetIdx, 'atk', 1)
+      if (ab === 'justified' && c.type === 'dark') statChange(tSide, targetIdx, 'atk', hits)
+      if (ab === 'thermalexchange' && c.type === 'fire') statChange(tSide, targetIdx, 'atk', hits)
       if (ab === 'berserk' && hpBefore * 2 > full && t.hp * 2 <= full)
         statChange(tSide, targetIdx, 'spa', 1)
       if (ab === 'electromorphosis') t.volatiles.charge = 1
     }
     if (ab === 'sandspit' && !state.value!.weather.permanent)
       setWeather('sand', { item, by: [tSide, targetIdx] })
-    if (ab === 'seedsower') setTerrain('grassy', item, [tSide, targetIdx])
+    // (아이스스피너는 필드가 깔린 뒤에 없앰)
+    if (ab === 'seedsower' && moveId !== 'icespinner')
+      setTerrain('grassy', item, [tSide, targetIdx])
     if (ab === 'toxicdebris' && physical && side !== tSide) {
       const hz = state.value!.sides[side].hazards
-      hz.toxicspikes = Math.min(2, (hz.toxicspikes || 0) + 1)
+      hz.toxicspikes = Math.min(2, (hz.toxicspikes || 0) + hits)
     }
     if (!alive && side !== tSide) {
       const u = resolveAt(side, userIdx)
@@ -627,6 +731,14 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     'lashout',
     'round',
   ])
+  // 연속기를 맞는 도중에 다음 타의 데미지가 달라지는 특성 → 관측으로 쓰지 않음
+  const SHIFTS_PER_HIT = new Set([
+    'stamina',
+    'weakarmor',
+    'watercompaction',
+    'multiscale',
+    'shadowshield',
+  ])
   function recordObservation(
     side: BattleSide,
     a: ActionState,
@@ -643,9 +755,17 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     const om = mon('opp', oppIdx)
     const mm = mon('mine', mineIdx)
     if (om.transform) return // 변신한 상대의 실능치는 내 포켓몬에서 복사한 값
-    // 연속기는 맞은 횟수를 알 수 없어 제외
     const atkC = combatantOf(side, userIdx, undefined, true)
-    if (!atkC || hitInfo(move, atkC, !!opts.spread).max > 1) return
+    if (!atkC) return
+    // 연속기는 맞은 횟수를 알 때만. 타마다 데미지가 달라지는 상대(지구력·반감열매 등)는 제외
+    const hits = hitsOf(side, userIdx, a)
+    if (hits == null) return
+    if (
+      hits > 1 &&
+      (SHIFTS_PER_HIT.has(resolveAt(foe, targetIdx)?.ability ?? '') ||
+        RESIST_BERRIES[heldItem(foe, targetIdx)])
+    )
+      return
     // 탈이 막은 공격은 최대 HP 1/8 고정이라 실능치와 무관
     const tm = mon(foe, targetIdx)
     if (
@@ -675,6 +795,8 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
         status: mm.status,
         hp: mm.hp,
         itemGone: mm.itemGone,
+        item: resolveAt('mine', mineIdx)?.slot.item,
+        typeChange: mm.typeChange,
       },
       opp: {
         megaOn: om.megaOn,
@@ -683,14 +805,17 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
         status: om.status,
         hpPct: om.hp,
         itemGone: om.itemGone,
+        item: om.firstItem === undefined ? undefined : oppItemOf(oppIdx),
+        typeChange: om.typeChange,
       },
       field: fieldFor(foe, targetIdx),
       opts,
     }
+    if (hits > 1) obs.hits = hits
     // 내 흡수기: 입력한 흡수 후 HP − 지금 HP = 회복량 → 상대가 잃은 실수치 HP 범위 (가득 찼으면 회복량이 잘려서 모름)
     const after = drainAfterOf(side, userIdx, targetIdx, a)
     const eff = move.effects.find((e) => e.type === 'drain')
-    if (after != null && eff?.type === 'drain' && after < maxHp('mine', mineIdx)) {
+    if (hits === 1 && after != null && eff?.type === 'drain' && after < maxHp('mine', mineIdx)) {
       const bigRoot = heldItem('mine', mineIdx) === 'bigroot'
       const range = drainLostRange(after - mm.hp, eff.ratio, bigRoot)
       if (range) obs.drainLost = range
@@ -703,6 +828,10 @@ export function createMoves(b: BattleCore & BattleQueries & BattleField & Battle
     afterAttack,
     hitPunish,
     knockOff,
+    hitsOf,
+    hitChoices,
+    changeType,
+    swapCheck,
     absorbAbility,
     THAWS_TARGET,
     applyMoveEffects,

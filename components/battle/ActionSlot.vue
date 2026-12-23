@@ -179,6 +179,22 @@
             :disabled="a.missed"
             :locked="fixedOf(side, slot) != null"
           />
+          <!-- 타수가 정해지지 않은 연속기: 맞은 횟수 (다시 누르면 지움) -->
+          <div v-if="maxHits" class="chip-row hits-row" :title="t('battle.hitsHint')">
+            <span class="section-label">{{ t('battle.hitsTaken') }}</span>
+            <button
+              v-for="n in maxHits"
+              :key="n"
+              type="button"
+              class="chip num"
+              :class="{ active: a.hits === n }"
+              :aria-pressed="a.hits === n"
+              :disabled="a.missed"
+              @click="a.hits = a.hits === n ? null : n"
+            >
+              {{ n }}
+            </button>
+          </div>
           <span v-if="subText(side, slot, a.target)" class="muted small">
             {{ subText(side, slot, a.target) }}
           </span>
@@ -468,6 +484,9 @@ const canMega = (side: BattleSide, slot: number) => {
   return !!userOf(side, slot)?.megaId && props.b.canMegaEvolve(side, i) && !other?.useMega
 }
 
+// 맞은 횟수를 물어볼 연속기면 최대 타수 (아니면 0)
+const maxHits = computed(() => props.b.hitChoices(props.side, props.slot))
+
 // 행동 종류를 바꾸면 입력한 HP 값은 비움 (기술 데미지 ↔ 행동 불가로 잃은 HP 는 단위가 다름)
 const setKind = (a: ActionState, kind: ActionState['kind']) => {
   if (a.kind !== kind) a.amount = null
@@ -570,6 +589,7 @@ const onMove = (side: BattleSide, slot: number, moveId: string, writeTeam = true
   const a = s.value.actions[side][slot]!
   a.move = moveId
   a.via = ''
+  a.hits = null
   // 기술이 바뀌면 확률 효과 체크는 비움, 변화기면 데미지 입력도 비움
   if (props.b.isStatusMove(moveId))
     Object.assign(a, { amount: null, amount2: null, allyAmount: null, crit: false })

@@ -27,6 +27,7 @@ export interface Combatant {
   stats: StatTable // 랭크/도구 보정 전 실능치
   ability: string
   item: string
+  typeChanged?: boolean // 변환자재·리베로가 이미 발동함 (나올 때마다 한 번 → 자속은 바뀐 타입만)
   itemLocked?: boolean // 떨어뜨릴 수 없는 도구 (메가스톤) — 탁쳐서떨구기 위력 보정 제외
   status?: Status
   boosts?: Partial<BoostTable>
@@ -827,7 +828,7 @@ function finishDamage(x: FinishArgs): DamageResult {
   }
   if (crit) base = tr(base * 1.5)
 
-  const stab = ab === 'protean' || ab === 'libero' || attacker.species.types.includes(type)
+  const stab = hasStab(attacker, type)
   const stabMod = stab ? (ab === 'adaptability' ? M.x2 : M.x1_5) : 4096
   const burned = attacker.status === 'brn' && physical && ab !== 'guts' && move.id !== 'facade'
 
@@ -917,8 +918,7 @@ export function powerIndex(
   )
   let v = power * attack
   const ab = attacker.ability
-  if (ab === 'protean' || ab === 'libero' || attacker.species.types.includes(type))
-    v *= ab === 'adaptability' ? 2 : 1.5
+  if (hasStab(attacker, type)) v *= ab === 'adaptability' ? 2 : 1.5
   if (weather === 'sun' || weather === 'harshsun')
     v *= type === 'fire' ? 1.5 : type === 'water' ? 0.5 : 1
   else if (weather === 'rain' || weather === 'heavyrain')
@@ -979,6 +979,42 @@ export function hitInfo(
   if (skillLink) return { min: mh.max, max: mh.max }
   if (dice && mh.max === 5) return { min: 4, max: 5 }
   return { min: mh.min, max: mh.max }
+}
+
+// 자속: 변환자재·리베로는 아직 발동 전이면 무슨 기술이든 (쓰는 순간 그 타입이 됨)
+const hasStab = (c: Combatant, type: TypeId) =>
+  ((c.ability === 'protean' || c.ability === 'libero') && !c.typeChanged) ||
+  c.species.types.includes(type)
+
+// 연속기가 hits 번 맞았을 때 나올 수 있는 데미지 합 (작은 순, 중복 없음).
+// opts.crit 이면 어느 타가 급소였는지 모르므로 한 번 이상 급소인 모든 경우
+export function multiHitTotals(
+  move: Move,
+  attacker: Combatant,
+  defender: Combatant,
+  chart: TypeChart,
+  field: FieldState,
+  opts: DamageOptions,
+  hits: number,
+): number[] {
+  const info = hitInfo(move, attacker, !!opts.spread, opts)
+  const rollsOf = (crit: boolean) =>
+    perHitRolls(move, attacker, defender, chart, field, { ...opts, crit }, info)
+      .slice(0, hits)
+      .map((r) => [...new Set(r)])
+  const add = (sums: Set<number>, rolls: number[], into = new Set<number>()) => {
+    for (const s of sums) for (const r of rolls) into.add(s + r)
+    return into
+  }
+  const normal = rollsOf(false)
+  const crits = opts.crit ? rollsOf(true) : null
+  let plain = new Set([0]) // 아직 급소 없음
+  let critical = new Set<number>() // 한 번 이상 급소
+  normal.forEach((rolls, i) => {
+    if (crits) critical = add(plain, crits[i]!, add(critical, [...rolls, ...crits[i]!]))
+    plain = add(plain, rolls)
+  })
+  return [...(crits ? critical : plain)].sort((a, b) => a - b)
 }
 
 // 히트별 16단계 난수 (maxHits 길이)

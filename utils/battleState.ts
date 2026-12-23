@@ -5,7 +5,15 @@
 import type { DamageOptions, FieldState } from '~/utils/damage'
 import type { HpCheck, HpObservation } from '~/utils/hpDisplay'
 import type { SpeedEnv, SpeedRanges } from '~/utils/speedInference'
-import type { BoostTable, RankKey, StatTable, Status, Terrain, Weather } from '~/utils/types'
+import type {
+  BoostTable,
+  RankKey,
+  StatTable,
+  Status,
+  Terrain,
+  TypeId,
+  Weather,
+} from '~/utils/types'
 
 export type BattleSide = 'mine' | 'opp'
 
@@ -31,10 +39,14 @@ export interface MonState {
   megaUsed: boolean // 실제로 메가진화함 → 되돌릴 수 없음
   alt: boolean // 배틀 폼 (팔라피 마이티폼 / 킬가르도 블레이드폼)
   itemGone: boolean // 도구를 잃음 (소모 / 탁쳐서떨구기 등) → 계산에서 도구 없음
+  // 배틀 중 도구가 바뀐 경우(트릭·바꿔치기)는 내 쪽도 item + itemKnown 에 새 도구를 둔다
   // (상대만) 도구 확정: 턴 끝 회복 메시지 등으로 본 도구 (item). 배틀 상태에만 저장하고 선출 화면 파티는 바꾸지 않는다.
   // 배틀 계산은 확정한 도구만 쓰고, 선출 화면의 도구는 추측(guessedItem)으로 범위 안내에만 쓴다
   itemKnown?: boolean
   item?: string
+  firstItem?: string | null // (상대만) 도구가 바뀌기 전에 지녔던 도구 (null = 확정 전이라 모름, 없으면 바뀐 적 없음) — 배분 추정용
+  itemFresh?: boolean // 도구를 받은 뒤 아직 기술을 안 씀 (받은 구애 도구는 다음에 쓰는 기술부터 고정)
+  typeChange?: TypeId | null // 변환자재·리베로로 바뀐 타입 (나올 때마다 한 번, 물러나거나 메가진화하면 원래대로)
   // (상대만) 특성 확정: 등장 문구·특성 발동으로 본 특성. 확정 전에는 선출 화면의 특성(추측)으로 계산
   abilityKnown?: boolean
   ability?: string
@@ -82,6 +94,8 @@ export interface StatObservation {
     status: Status
     hp: number
     itemGone: boolean
+    item?: string // 그때 지닌 도구 (예전 저장분은 없음 → 지금 도구)
+    typeChange?: TypeId | null
   }
   opp: {
     megaOn: boolean
@@ -90,8 +104,11 @@ export interface StatObservation {
     status: Status
     hpPct: number
     itemGone: boolean
+    item?: string // 트릭 등으로 바뀐 뒤면 그때 지닌 도구
+    typeChange?: TypeId | null
   }
   field: FieldState // 맞는 쪽 기준 필드
+  hits?: number // 연속기가 맞은 횟수 (없으면 1타)
   opts: DamageOptions // 광역 / 도우미 / 행동 순서 등 그때의 공격 보정
   // 내 흡수기로 회복한 양에서 거꾸로 구한, 상대가 실제로 잃은 HP(실수치) 범위 (쓰러뜨렸으면 = 맞기 전 남은 HP)
   drainLost?: [number, number]
@@ -136,7 +153,8 @@ export interface ActionState {
   useMega: boolean
   amount: number | null // mine: 입힌 데미지(%), opp: 받은 데미지(실수치). 행동 불가(혼란 자해·기타)면 자기가 잃은 HP (mine: 실수치, opp: %)
   allyAmount: number | null // 더블에서 아군도 맞히는 광역기의 아군 피해 (mine: 실수치, opp: %)
-  crit: boolean // 입력한 데미지가 급소였음 (추정에 반영)
+  crit: boolean // 입력한 데미지가 급소였음 (추정에 반영). 연속기는 한 번이라도 급소면
+  hits?: number | null // 타수가 정해지지 않은 연속기가 맞은 횟수 (비우면 모름 → 1타로 처리, 배분 추정에는 안 씀)
   missed: boolean // 빗나감·실패 (데미지 없음, 무릎차기류 반동, 다음 턴 분함의발구르기·열불내기 2배)
   amount2: number | null // 더블: 광역기가 맞힌 다른 상대 칸의 피해 (mine: %, opp: 실수치)
   selfSwitch: number | null // 공격 후 자기가 교체 (유턴·볼트체인지 등 / 상대 레드카드) → 나오는 로스터 인덱스
@@ -427,6 +445,7 @@ export const newAction = (): ActionState => ({
   amount: null,
   allyAmount: null,
   crit: false,
+  hits: null,
   missed: false,
   amount2: null,
   selfSwitch: null,

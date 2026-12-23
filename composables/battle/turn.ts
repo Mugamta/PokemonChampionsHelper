@@ -69,6 +69,7 @@ export function createTurn(
     whiteHerb,
     healHp,
     checkBerry,
+    cureBerry,
     applyResidual,
     drainHeal,
     inflictStatus,
@@ -88,6 +89,8 @@ export function createTurn(
     absorbAbility,
     THAWS_TARGET,
     recordObservation,
+    hitsOf,
+    changeType,
   } = b
 
   const canUndo = computed(() => (state.value?.history.length || 0) > 0)
@@ -216,6 +219,7 @@ export function createTurn(
         if (canMegaEvolve(side, userIdx)) {
           m.megaOn = true
           m.megaUsed = true
+          m.typeChange = null
           // 다른 포켓몬의 메가 미리보기는 끔 (더는 메가진화할 수 없음)
           s.sides[side].mons.forEach((x, i) => {
             if (i !== userIdx && !x.megaUsed) x.megaOn = false
@@ -259,7 +263,10 @@ export function createTurn(
       {
         const targetIdx = s.sides[foe].active[a.target] ?? null
         const user = mon(side, userIdx)
-        // 이번 턴 데미지에 영향을 주는 그때의 보정 (행동 순서 포함) → 관측 기록
+        // 이번 턴 데미지에 영향을 주는 그때의 보정 (행동 순서 포함) → 관측 기록.
+        // 광역기의 두 번째 상대도 같은 보정이라 효과·데미지를 적용하기 전에 구해 둔다
+        const opts = actionOpts(side, slot, userIdx, a.move, order)
+        const hits = hitsOf(side, userIdx, a) ?? 1
         if (
           a.move &&
           targetIdx != null &&
@@ -268,14 +275,9 @@ export function createTurn(
           !a.missed &&
           !behindSub(side, userIdx, foe, targetIdx, a.move)
         )
-          recordObservation(
-            side,
-            a,
-            userIdx,
-            foe,
-            targetIdx,
-            actionOpts(side, slot, userIdx, a.move, order),
-          )
+          recordObservation(side, a, userIdx, foe, targetIdx, opts)
+        // 변환자재·리베로: 쓰는 기술의 타입으로 (자속은 관측 기록에서 이미 적용)
+        if (a.move) changeType(a.move, side, userIdx)
         // 벽 깨기 (깨뜨리다·사이코팽·레이징불): 맞기 전에 대상 쪽 벽이 사라진다 (무효인 상대면 그대로)
         if (a.move && targetIdx != null && SCREEN_BREAKERS.has(a.move)) {
           const atkC = combatantOf(side, userIdx, undefined, true)
@@ -300,6 +302,7 @@ export function createTurn(
           // 메트로놈(도구) 연속 횟수
           if (user.lastMove === caller) user.moveStreak += 1
           else Object.assign(user, { lastMove: caller, moveStreak: 0 })
+          user.itemFresh = false
           const mv = gd.move(a.move)
           // PP: 빗나가도 1 (부른 기술이면 부른 기술에서). 상대를 노리는 기술이면 노린 상대(광역기는 필드의 상대 모두) 중 프레셔마다 1 더
           const foeTargets =
@@ -394,7 +397,7 @@ export function createTurn(
           // 얼음 상태에서 불꽃 기술(열탕·열사의대지 등 포함)에 맞으면 녹음
           if (amount > 0 && t.status === 'frz' && THAWS_TARGET(a.move)) t.status = ''
           if (amount > 0) {
-            t.timesHit = (t.timesHit || 0) + 1
+            t.timesHit = (t.timesHit || 0) + hits
             t.turnDamaged = true
             const mv = gd.move(a.move)
             const hp = side === 'mine' ? Math.round((amount / 100) * maxHp(foe, tIdx)) : amount
@@ -404,8 +407,8 @@ export function createTurn(
             taken.last = hp
           }
           if (a.move)
-            onHit(a.move, side, userIdx, foe, tIdx, hpBefore, a.crit && tIdx === targetIdx)
-          if (a.move && amount > 0) hitPunish(a.move, side, userIdx, foe, tIdx, hpBefore)
+            onHit(a.move, side, userIdx, foe, tIdx, hpBefore, a.crit && tIdx === targetIdx, hits)
+          if (a.move && amount > 0) hitPunish(a.move, side, userIdx, foe, tIdx, hpBefore, hits)
           if (amount > 0) knockOff(a.move, side, userIdx, foe, tIdx)
           checkBerry(foe, tIdx)
           // 길동무: 공격을 받아 쓰러지면 공격한 포켓몬도 쓰러짐
@@ -448,14 +451,7 @@ export function createTurn(
         if (targetIdx != null && a.amount && !a.missed) hitTarget(targetIdx, a.amount)
         if (otherIdx != null && a.amount2 && !a.missed && isSpreadMove(gd.move(a.move))) {
           if (!behindSub(side, userIdx, foe, otherIdx, a.move))
-            recordObservation(
-              side,
-              { ...a, amount: a.amount2 },
-              userIdx,
-              foe,
-              otherIdx,
-              actionOpts(side, slot, userIdx, a.move, order),
-            )
+            recordObservation(side, { ...a, amount: a.amount2 }, userIdx, foe, otherIdx, opts)
           hitTarget(otherIdx, a.amount2)
         }
         if (a.move && !a.missed) {
@@ -485,8 +481,10 @@ export function createTurn(
               const ta = s.actions[foe][tSlot]
               if (ta?.kind === 'move' && s.sides[foe].active[tSlot] === tIdx)
                 Object.assign(ta, { kind: 'cant', cantReason: 'flinch' })
-            } else if (k === 'confusion' || k === 'attract') tm.volatiles[k] ??= 1
-            else inflictStatus(foe, tIdx, k as Exclude<Status, ''>)
+            } else if (k === 'confusion' || k === 'attract') {
+              tm.volatiles[k] ??= 1
+              cureBerry(foe, tIdx)
+            } else inflictStatus(foe, tIdx, k as Exclude<Status, ''>)
           }
         }
         applyInflicts(a.target, targetIdx, inflictMain)
@@ -666,6 +664,7 @@ export function createTurn(
         a.allyAmount = null
         a.amount2 = null
         a.crit = false
+        a.hits = null
         a.missed = false
         a.drainAfter = null
         a.selfSwitch = null

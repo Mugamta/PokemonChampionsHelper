@@ -12,7 +12,13 @@
 import { toRaw, type Ref } from 'vue'
 import type { BattleSide, BattleState, MonState, StatObservation } from '~/utils/battleState'
 import { useTeamCalc, type ResolvedSlot } from '~/composables/useTeamCalc'
-import { calcDamage, effectiveMoveType } from '~/utils/damage'
+import {
+  calcDamage,
+  effectiveMoveType,
+  multiHitTotals,
+  type Combatant,
+  type DamageOptions,
+} from '~/utils/damage'
 import { hpCorrection, hpStepsMatch } from '~/utils/hpDisplay'
 import { calcStat } from '~/utils/stats'
 import { minSpeedSp, SPEED_BANDS, speedVerdict, type SpeedRanges } from '~/utils/speedInference'
@@ -36,7 +42,7 @@ import {
   type BulkSummary,
   type Range,
 } from '~/utils/statInference'
-import type { StatTable, TeamSlot, TypeId } from '~/utils/types'
+import type { Move, StatTable, TeamSlot, TypeId } from '~/utils/types'
 
 // 추정에 필요한 배틀 상태 (useBattle 이 자기 것을 넘긴다).
 //   resolveSnapshot 의 상대 실능치는 기준값(SP 0·무보정)이라 추정 결과에 기대지 않는다 (서로 부르지 않게)
@@ -45,7 +51,7 @@ export interface EstimateSource {
   resolveSnapshot: (
     side: BattleSide,
     idx: number,
-    snap: { megaOn: boolean; alt: boolean; transform?: MonState['transform'] },
+    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform' | 'typeChange'>>,
   ) => ResolvedSlot | null
   oppSlots: { readonly value: TeamSlot[] } // 선출 화면의 상대 파티 (다시 계산할지 판단용)
   oppItemOf: (idx: number) => string
@@ -118,6 +124,15 @@ export function useOppEstimate(b: EstimateSource) {
   const calc = useTeamCalc()
   const chart = () => gd.data.value!.types.chart
 
+  // 도구가 바뀐(트릭 등) 상대가 원래 지녔던 도구: undefined = 바뀐 적 없음, null = 확정 전에 바뀌어 모름
+  const firstItem = (oi: number) => b.state.value?.sides.opp.mons[oi]?.firstItem
+  // 그 관측의 데미지로 나올 수 있는 값 (작은 순): 한 번 맞으면 난수 16개, 연속기면 맞은 횟수만큼 더한 값
+  const rollsOf = (move: Move, atk: Combatant, def: Combatant, o: StatObservation) => {
+    const opts: DamageOptions = { ...o.opts, crit: o.crit }
+    return (o.hits ?? 1) > 1
+      ? multiHitTotals(move, atk, def, chart(), o.field, opts, o.hits!)
+      : calcDamage(move, atk, def, chart(), o.field, opts).rolls
+  }
   // 관측 시점 상태로 내 포켓몬 / 상대 포켓몬(미지수 제외) 다시 만들기
   const mineAt = (o: StatObservation, attacking: boolean) => {
     const r = b.resolveSnapshot('mine', o.mine.idx, o.mine)
@@ -126,7 +141,7 @@ export function useOppEstimate(b: EstimateSource) {
       status: o.mine.status,
       boosts: o.mine.boosts,
       hp: o.mine.hp,
-      item: o.mine.itemGone ? '' : undefined,
+      item: o.mine.itemGone ? '' : o.mine.item,
     })
   }
   const oppAt = (oi: number, o: StatObservation, attacking: boolean) => {
@@ -143,7 +158,9 @@ export function useOppEstimate(b: EstimateSource) {
   const itemCandidates = (oi: number, obs: StatObservation[], r: ResolvedSlot) => {
     // 확정한 도구만 고정 (선출 화면의 도구는 추측이라 후보로 계산)
     const m = b.state.value?.sides.opp.mons[oi]
-    if (m?.itemKnown) return { list: [b.oppItemOf(oi)], fixed: true }
+    const first = firstItem(oi)
+    if (first != null) return { list: [first], fixed: true }
+    if (m?.itemKnown && first === undefined) return { list: [b.oppItemOf(oi)], fixed: true }
     const have = gd.data.value?.items || {}
     const types = new Set<TypeId>()
     const cats = new Set<string>()
@@ -195,14 +212,17 @@ export function useOppEstimate(b: EstimateSource) {
             status: o.opp.status,
             boosts: o.opp.boosts,
             hp: Math.round((hpRef * o.opp.hpPct) / 100),
-            item: o.opp.itemGone ? '' : undefined,
+            // 도구가 바뀌기 전 관측은 원래 도구 (모르면 없음)
+            item: o.opp.itemGone
+              ? ''
+              : (o.opp.item ?? (firstItem(oi) === null ? '' : (firstItem(oi) ?? undefined))),
           })
-          const res = calcDamage(move, atk, def, chart(), o.field, { ...o.opts, crit: o.crit })
+          const rolls = rollsOf(move, atk, def, o)
           for (let h = 0; h < SP_COUNT; h++) {
             const maxHp = calcStat('hp', base.species.stats.hp, h)
             if (
-              !dealtMatches(res.rolls, maxHp, o.opp.hpPct, o.amount, o.ko) ||
-              (o.drainLost && !drainMatches(res.rolls, maxHp, o.opp.hpPct, o.drainLost, o.ko))
+              !dealtMatches(rolls, maxHp, o.opp.hpPct, o.amount, o.ko) ||
+              (o.drainLost && !drainMatches(rolls, maxHp, o.opp.hpPct, o.drainLost, o.ko))
             )
               grid[bulkCell(h, d, n)] = 0
           }
@@ -237,10 +257,10 @@ export function useOppEstimate(b: EstimateSource) {
               status: o.opp.status,
               boosts: o.opp.boosts,
               hp: Math.round((base.stats.hp * o.opp.hpPct) / 100),
-              item: o.opp.itemGone ? '' : item,
+              item: o.opp.itemGone ? '' : (o.opp.item ?? item),
             })
-            const res = calcDamage(move, atk, def, chart(), o.field, { ...o.opts, crit: o.crit })
-            if (!takenMatches(res.rolls, o.amount, o.ko)) grid[attackCell(ii, a, n)] = 0
+            if (!takenMatches(rollsOf(move, atk, def, o), o.amount, o.ko))
+              grid[attackCell(ii, a, n)] = 0
           }
         }
       })
@@ -281,7 +301,9 @@ export function useOppEstimate(b: EstimateSource) {
     const speed = b.speedRangesOf(oi, false)
     // 스피드가 스카프로 확정이면 데미지 도구는 없다
     const sv = speedVerdict(speed)
-    const allowedBySpeed = (i: number) => fixed || sv.scarf !== true || items[i] === ''
+    // (도구가 바뀐 뒤의 스피드 구간은 새 도구 기준이라 원래 도구와 무관)
+    const swapped = m.firstItem !== undefined
+    const allowedBySpeed = (i: number) => fixed || swapped || sv.scarf !== true || items[i] === ''
     // 물리·특수 관측 모두와 맞는 도구만
     const itemOk = (i: number) => {
       const has = (g: Uint8Array | null) => {
@@ -317,6 +339,8 @@ export function useOppEstimate(b: EstimateSource) {
       JSON.stringify(hpCorrection(m.hpCheck, m.hp, b.state.value!.turn)), // 이번 턴에 고친 HP
       m.itemKnown,
       m.item,
+      JSON.stringify(m.firstItem),
+      m.typeChange,
       m.abilityKnown,
       m.ability,
       m.megaOn,

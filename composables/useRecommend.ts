@@ -819,6 +819,7 @@ export function useRecommend(b: Battle) {
     const m = mon(side, idx)
     const item =
       side === 'mine' ? (m.itemGone ? '' : resolveAt('mine', idx)?.slot.item) : oppItemOf(idx)
+    if (m.itemFresh) return '' // 트릭으로 방금 받은 도구는 다음에 쓰는 기술부터 고정
     return item && CHOICE_ITEMS.has(item) && !S().rooms.magicroom ? m.lastMove || '' : ''
   }
   // 나온 첫 턴인가 (속이기·만나자마자)

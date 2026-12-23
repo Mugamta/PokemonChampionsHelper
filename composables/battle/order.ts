@@ -42,7 +42,6 @@ export function createOrder(b: BattleCore) {
     maxHp,
     isFainted,
     foeOf,
-    slotsOf,
     oppItemOf,
     canMegaEvolve,
     combatantOf,
@@ -670,8 +669,7 @@ export function createOrder(b: BattleCore) {
         ((!om.itemKnown && !om.itemGone) || (oppItemOf(oi) === 'quickclaw' && !om.itemGone))) ||
       abilities.includes('quickdraw')
     const mineCan =
-      (itemsOn && slotsOf('mine')[mi]?.item === 'quickclaw' && !mm.itemGone) ||
-      mr.ability === 'quickdraw'
+      (itemsOn && mr.slot.item === 'quickclaw' && !mm.itemGone) || mr.ability === 'quickdraw'
     const random = first === 'mine' ? oppCan : first === 'opp' ? mineCan : oppCan || mineCan
     return { first, tiePossible: c.tiePossible, random, mySpeed: my, span }
   }

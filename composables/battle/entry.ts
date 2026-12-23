@@ -52,6 +52,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     heldItem,
     healHp,
     inflictStatus,
+    cureBerry,
   } = b
 
   // how: 'switch' = 실제 교체 (물러남·등장 효과, 설치기), 'correct' = 정정 (필드에 있는 포켓몬만 바꾸고 효과 없음)
@@ -88,6 +89,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       out.lastMove = ''
       out.moveStreak = 0
       out.transform = null // 변신은 물러나면 풀린다
+      out.typeChange = null // 변환자재로 바뀐 타입도
       out.tfPpUsed = {}
       // 배틀 폼: 팔라피는 한 번 물러나면 마이티폼으로 고정, 킬가르도는 물러나면 실드폼, 모르페코는 배부른모양
       const outAbility = resolveAt(side, prev)?.ability
@@ -204,6 +206,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     m.transform = { side: tSide, idx: tIdx, megaOn: t.megaOn, alt: t.alt }
     m.tfPpUsed = {}
     m.boosts = { ...t.boosts }
+    m.typeChange = t.typeChange ?? null // 변환자재로 바뀐 타입도 복사
     onEnter(side, idx, true) // 복사한 특성 발동 (위협·날씨 등)
     return true
   }
@@ -215,6 +218,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     const m = mon(side, idx)
     if (m.transform) {
       m.transform = null
+      m.typeChange = null
       m.tfPpUsed = {}
       return
     }
@@ -500,6 +504,8 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       mine(w.by)
     )
       w.total = EXTENDED_TURNS
+    // 상태 회복 열매를 먹은 걸 보고 확정한 경우
+    cureBerry(side, idx)
   }
 
   // 상대 특성 확정 ('' = 확정 취소). 특성이 바뀌면: 이 포켓몬의 예전 특성이 깐 날씨·필드는 지우고,
@@ -517,6 +523,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     }
     const after = resolveAt('opp', idx)?.ability ?? ''
     if (after === before) return
+    if (after !== 'protean' && after !== 'libero') m.typeChange = null
     const own = (by?: [BattleSide, number] | null) => !!by && by[0] === 'opp' && by[1] === idx
     if (WEATHER_ABILITY[before] === s.weather.key && own(s.weather.by) && !s.weather.permanent)
       clearWeather()

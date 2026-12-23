@@ -40,7 +40,7 @@ export function useBattle(mode: BattleMode) {
   const field = createField(core)
   const hp = createHp({ ...core, ...queries })
   const entry = createEntry({ ...core, ...order, ...queries, ...field, ...hp })
-  const moves = createMoves({ ...core, ...queries, ...field, ...hp })
+  const moves = createMoves({ ...core, ...order, ...queries, ...field, ...hp })
   const turn = createTurn({ ...core, ...order, ...queries, ...field, ...hp, ...entry, ...moves })
 
   useBattleSave(mode, core.state)
@@ -194,6 +194,8 @@ export function useBattle(mode: BattleMode) {
     setStatus,
     toggleVolatile,
     confirmItem: entry.confirmItem,
+    hitChoices: moves.hitChoices,
+    swapCheck: moves.swapCheck,
     confirmAbility: entry.confirmAbility,
     oppAbilityOf: core.oppAbilityOf,
     residualPlan: hp.residualPlan,

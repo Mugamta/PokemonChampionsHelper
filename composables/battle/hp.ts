@@ -169,6 +169,13 @@ export function createHp(b: BattleCore & BattleQueries) {
   // 회복 열매: HP 가 절반 이하가 되면 자뭉열매 최대 HP 1/4, 오랭열매 10 (숙성 2배, 볼주머니 +1/3).
   // 상대 필드에 긴장감이 있거나 회복봉인이면 먹지 않음
   const UNNERVE = new Set(['unnerve', 'asoneglastrier', 'asonespectrier'])
+  // 상대 필드의 긴장감 때문에 열매를 못 먹는가
+  const unnerved = (side: BattleSide) => {
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    return state.value!.sides[foe].active.some(
+      (i) => i != null && !isFainted(foe, i) && UNNERVE.has(resolveAt(foe, i)?.ability || ''),
+    )
+  }
   function checkBerry(side: BattleSide, idx: number) {
     const m = mon(side, idx)
     const r = resolveAt(side, idx)
@@ -177,16 +184,35 @@ export function createHp(b: BattleCore & BattleQueries) {
     const item = heldItem(side, idx)
     if (item !== 'sitrusberry' && item !== 'oranberry') return
     if (side === 'mine' ? m.hp * 2 > max : m.hp > 50) return
-    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
-    const unnerved = state.value!.sides[foe].active.some(
-      (i) => i != null && !isFainted(foe, i) && UNNERVE.has(resolveAt(foe, i)?.ability || ''),
-    )
-    if (unnerved) return
+    if (unnerved(side)) return
     let amt = item === 'sitrusberry' ? Math.floor(max / 4) : 10
     if (r.ability === 'ripen') amt *= 2
     m.itemGone = true
     healHp(side, idx, amt)
     if (r.ability === 'cheekpouch') healHp(side, idx, Math.floor(max / 3))
+  }
+  // 상태 회복 열매: 걸리자마자 먹고 나음 (리샘열매는 상태이상·혼란 모두). 긴장감이면 못 먹음, 상대는 확정한 도구만
+  const CURE_BERRY: Record<string, readonly string[]> = {
+    lumberry: ['psn', 'tox', 'brn', 'par', 'slp', 'frz', 'confusion'],
+    pechaberry: ['psn', 'tox'],
+    rawstberry: ['brn'],
+    cheriberry: ['par'],
+    chestoberry: ['slp'],
+    aspearberry: ['frz'],
+    persimberry: ['confusion'],
+  }
+  function cureBerry(side: BattleSide, idx: number) {
+    const m = mon(side, idx)
+    const cures = CURE_BERRY[heldItem(side, idx)]
+    if (!cures || m.hp <= 0) return
+    const status = !!m.status && cures.includes(m.status)
+    const confused = !!m.volatiles.confusion && cures.includes('confusion')
+    if ((!status && !confused) || unnerved(side)) return
+    if (status) Object.assign(m, { status: '', toxicTurn: 0, restSleep: false })
+    if (confused) delete m.volatiles.confusion
+    m.itemGone = true
+    if (resolveAt(side, idx)?.ability === 'cheekpouch' && !m.volatiles.healblock)
+      healHp(side, idx, Math.floor(maxHp(side, idx) / 3))
   }
   // 빼앗아 회복 (흡수기·힘흡수): 큰뿌리 1.3배, 회복봉인이면 없음, 대상이 해감액이면 그만큼 데미지(매직가드면 없음)
   function absorbHeal(
@@ -251,6 +277,7 @@ export function createHp(b: BattleCore & BattleQueries) {
     m.status = st
     m.toxicTurn = 0
     m.restSleep = false
+    cureBerry(side, idx)
   }
   // n 만큼 PP 를 씀 (0 아래로는 안 내려감). 과사열매: PP 가 0 이 되면 10 회복하고 소모
   function spendPp(side: BattleSide, idx: number, moveId: string, n: number) {
@@ -280,6 +307,7 @@ export function createHp(b: BattleCore & BattleQueries) {
     healHp,
     loseHp,
     checkBerry,
+    cureBerry,
     absorbHeal,
     applyResidual,
     drainHeal,

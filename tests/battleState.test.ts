@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { useBattle } from '../composables/useBattle'
 import { useBattleAnalysis } from '../composables/useBattleAnalysis'
 import { PICK_COUNT, useEntry, type BattleMode } from '../composables/useEntry'
+import { useGameData } from '../composables/useGameData'
 import { useTeam } from '../composables/useTeam'
 import { packBattle, SAVED_HISTORY, unpackBattle } from '../utils/battleSave'
 import type { ActionState, BattleSide } from '../utils/battleState'
+import { calcDamage, multiHitTotals, powerIndex } from '../utils/damage'
 import { emptySlot, type TeamSlot } from '../utils/types'
 
 const pad6 = (s: TeamSlot[]) => [...s, ...Array.from({ length: 6 - s.length }, emptySlot)]
@@ -356,5 +358,223 @@ describe('빠진 입력 안내', () => {
     put(b, 'opp', 0, 'dragonclaw', { target: 1, amount: 999 })
     S(b).actions.mine[1]!.amount = null
     expect(list(b)).toEqual([])
+  })
+})
+
+describe('연속기 맞은 횟수', () => {
+  const stamina = slot('archaludon', { ability: 'stamina' })
+  const vs = (opp: TeamSlot, move: string, x: Partial<ActionState>, mine = slot('garchomp')) => {
+    resetNuxtState()
+    const b = setup([mine], [opp])
+    use(b, 'mine', move, { amount: 10, ...x })
+    return b
+  }
+  it('지구력·까칠한피부·맞은 횟수는 타수만큼, 비우면 1번', () => {
+    expect(mon(vs(stamina, 'rockblast', { hits: 4 }), 'opp', 0).boosts.def).toBe(4)
+    expect(mon(vs(stamina, 'rockblast', {}), 'opp', 0).boosts.def).toBe(1)
+    expect(mon(vs(stamina, 'dualwingbeat', {}), 'opp', 0).boosts.def).toBe(2)
+    const b = vs(slot('garchomp', { ability: 'roughskin' }), 'tailslap', { hits: 3 })
+    const max = b.maxHp('mine', 0)
+    expect(mon(b, 'mine', 0).hp).toBe(max - Math.floor(max / 8) * 3)
+    expect(mon(b, 'opp', 0).timesHit).toBe(3)
+    expect(S(b).actions.mine[0]!.hits).toBeNull()
+  })
+  it('타수를 물어볼 기술만', () => {
+    const b = basic()
+    const ask = (move: string) => {
+      Object.assign(S(b).actions.mine[0]!, { kind: 'move', move })
+      return b.hitChoices('mine', 0)
+    }
+    expect(['rockblast', 'tripleaxel', 'dualwingbeat', 'earthquake', ''].map(ask)).toEqual([
+      5, 3, 0, 0, 0,
+    ])
+  })
+  it('나올 수 있는 데미지 합: 급소면 한 번 이상 급소인 모든 경우', () => {
+    const b = basic()
+    const atk = b.combatantOf('mine', 0, undefined, true)!
+    const def = b.combatantOf('opp', 0)!
+    const mv = useGameData().move('rockblast')!
+    const chart = useGameData().data.value!.types.chart
+    const one = (crit: boolean) => calcDamage(mv, atk, def, chart, {}, { crit }).rolls
+    const [n, c] = [one(false), one(true)]
+    const sums = (...xs: number[][]) =>
+      [...new Set(xs[0]!.flatMap((x) => xs[1]!.map((y) => x + y)))].sort((x, y) => x - y)
+    const got = (crit: boolean) => multiHitTotals(mv, atk, def, chart, {}, { crit }, 2)
+    expect(got(false)).toEqual(sums(n, n))
+    expect(got(true)).toEqual([...new Set([...sums(n, c), ...sums(c, c)])].sort((x, y) => x - y))
+  })
+  it('타수를 넣으면 배분 추정에 쓰고, 비우거나 지구력이면 쓰지 않는다', () => {
+    const dragonite = slot('dragonite', { ability: 'innerfocus' })
+    expect(mon(vs(dragonite, 'rockblast', {}), 'opp', 0).obs).toHaveLength(0)
+    expect(mon(vs(stamina, 'rockblast', { hits: 3 }), 'opp', 0).obs).toHaveLength(0)
+    // 실제 계산한 데미지의 합을 넣으면 그 배분이 남는다
+    const b = setup([slot('garchomp')], [dragonite])
+    const [weak] = b.combatantRange('opp', 0, undefined, false, undefined, 'def')
+    const atk = b.combatantOf('mine', 0, undefined, true)!
+    const mv = useGameData().move('rockblast')!
+    const chart = useGameData().data.value!.types.chart
+    const totals = multiHitTotals(mv, atk, weak!, chart, b.fieldFor('opp', 0), {}, 3)
+    const amount = 100 - Math.floor(((weak!.stats.hp - totals[0]!) * 100) / weak!.stats.hp)
+    use(b, 'mine', 'rockblast', { amount, hits: 3 })
+    expect(mon(b, 'opp', 0).obs[0]).toMatchObject({ hits: 3 })
+    const e = b.oppEstimate(0)!
+    expect(e).toMatchObject({ dealt: 1, bulk: { feasible: true } })
+    expect(e.bulk.def!.min).toBe(weak!.stats.def)
+  })
+})
+
+describe('아이스스피너·아이언롤러', () => {
+  it.each(['icespinner', 'steelroller'])('%s: 맞히면 필드가 사라짐, 빗나가면 그대로', (move) => {
+    const b = basic()
+    S(b).terrain = { key: 'grassy', cur: 0, total: 5, by: null }
+    use(b, 'mine', move, { amount: 10, missed: true })
+    expect(S(b).terrain.key).toBe('grassy')
+    use(b, 'mine', move, { amount: 10 })
+    expect(S(b).terrain.key).toBe('')
+  })
+})
+
+describe('상태 회복 열매', () => {
+  const vs = (item: string, move: string, foe = slot('garchomp')) => {
+    resetNuxtState()
+    const b = setup([slot('incineroar', { item })], [foe])
+    use(b, 'opp', move)
+    return mon(b, 'mine', 0)
+  }
+  it('걸리자마자 낫고 열매가 없어짐', () => {
+    expect(vs('lumberry', 'thunderwave')).toMatchObject({ status: '', itemGone: true })
+    expect(vs('cheriberry', 'thunderwave')).toMatchObject({ status: '', itemGone: true })
+    expect(vs('chestoberry', 'thunderwave')).toMatchObject({ status: 'par', itemGone: false })
+    const m = vs('lumberry', 'confuseray')
+    expect(m.volatiles.confusion).toBeUndefined()
+    expect(m.itemGone).toBe(true)
+  })
+  it('긴장감이면 못 먹고, 상대는 확정한 열매만', () => {
+    const tense = slot('tyranitar', { ability: 'unnerve' })
+    expect(vs('lumberry', 'thunderwave', tense)).toMatchObject({ status: 'par', itemGone: false })
+    resetNuxtState()
+    const b = setup([slot('garchomp')], [slot('incineroar', { item: 'lumberry' })])
+    use(b, 'mine', 'thunderwave')
+    expect(mon(b, 'opp', 0).status).toBe('par')
+    b.confirmItem('opp', 0, 'lumberry')
+    expect(mon(b, 'opp', 0)).toMatchObject({ status: '', itemGone: true })
+  })
+  it('잠자기도 바로 깸', () => {
+    const b = setup([slot('incineroar', { item: 'lumberry' })], [slot('garchomp')])
+    mon(b, 'mine', 0).hp = 10
+    use(b, 'mine', 'rest')
+    expect(mon(b, 'mine', 0)).toMatchObject({ status: '', hp: b.maxHp('mine', 0) })
+  })
+})
+
+describe('변환자재', () => {
+  const ninja = slot('greninja', { ability: 'protean' })
+  const types = (b: Battle, side: BattleSide) => b.resolveAt(side, 0)!.species.types
+  it('나올 때마다 한 번, 쓴 기술의 타입으로. 자속도 바뀐 타입만', () => {
+    const b = setup([ninja, slot('garchomp')], [slot('dragonite')])
+    use(b, 'mine', 'icebeam', { amount: 10, missed: true })
+    expect(types(b, 'mine')).toEqual(['ice'])
+    use(b, 'mine', 'uturn', { amount: 10 })
+    expect(types(b, 'mine')).toEqual(['ice'])
+    const power = (move: string) => {
+      const c = b.combatantOf('mine', 0, undefined, true)!
+      return powerIndex(useGameData().move(move)!, c)
+    }
+    const stab = power('icebeam')! / useGameData().move('icebeam')!.power
+    const plain = power('surf')! / useGameData().move('surf')!.power
+    expect(stab / plain).toBeCloseTo(1.5, 1)
+    swap(b, 'mine', 1)
+    swap(b, 'mine', 0)
+    expect(types(b, 'mine')).toEqual(['water', 'dark'])
+    use(b, 'mine', 'spikes')
+    expect(types(b, 'mine')).toEqual(['ground'])
+  })
+  it('메가진화하면 메가 폼 타입에서 다시 한 번', () => {
+    const b = setup([slot('greninja', { ability: 'protean', item: 'greninjite' })], [ninja])
+    use(b, 'mine', 'spikes')
+    expect(types(b, 'mine')).toEqual(['ground'])
+    use(b, 'mine', 'icebeam', { amount: 10, useMega: true })
+    expect(b.resolveAt('mine', 0)!.isMega).toBe(true)
+    expect(types(b, 'mine')).toEqual(['ice'])
+  })
+  it('상대 특성이 아닌 걸로 확정하면 되돌림', () => {
+    const b = setup([slot('garchomp')], [ninja])
+    use(b, 'opp', 'icebeam', { amount: 10 })
+    expect(types(b, 'opp')).toEqual(['ice'])
+    b.confirmAbility(0, 'torrent')
+    expect(types(b, 'opp')).toEqual(['water', 'dark'])
+  })
+})
+
+describe('트릭·바꿔치기', () => {
+  const scarf = slot('gholdengo', { item: 'choicescarf' })
+  const start = (mine = scarf, opp = slot('dragonite'), item = 'leftovers') => {
+    resetNuxtState()
+    const b = setup([mine], [opp])
+    if (item) b.confirmItem('opp', 0, item)
+    return b
+  }
+  const held = (b: Battle, side: BattleSide) => b.combatantOf(side, 0)!.item
+  it('서로 도구를 바꿈 (파티는 그대로), 한쪽이 없으면 잃음', () => {
+    const b = start()
+    const before = b.speedOf('opp', 0)
+    use(b, 'mine', 'trick')
+    expect([held(b, 'mine'), held(b, 'opp')]).toEqual(['leftovers', 'choicescarf'])
+    expect(b.speedOf('opp', 0)).toBe(Math.floor(before * 1.5))
+    expect(b.mineSlots.value[0]!.item).toBe('choicescarf')
+    expect(b.staleReason.value).toBe('')
+    use(b, 'opp', 'switcheroo')
+    expect([held(b, 'mine'), held(b, 'opp')]).toEqual(['choicescarf', 'leftovers'])
+    const c = start(slot('gholdengo'))
+    use(c, 'mine', 'trick')
+    expect([held(c, 'mine'), held(c, 'opp')]).toEqual(['leftovers', ''])
+  })
+  it('메가스톤·끈적끈적·대타면 실패, 미확정이면 그대로 두고 알려 줌', () => {
+    const fails = (b: Battle) => {
+      use(b, 'mine', 'trick')
+      expect(held(b, 'mine')).toBe('choicescarf')
+    }
+    fails(start(scarf, slot('garchomp', { item: 'garchompite' }), ''))
+    fails(start(scarf, slot('gastrodon', { ability: 'stickyhold' })))
+    const sub = start()
+    mon(sub, 'opp', 0).volatiles.substitute = 25
+    fails(sub)
+    const b = start(scarf, slot('dragonite'), '')
+    Object.assign(S(b).actions.mine[0]!, { kind: 'move', move: 'trick', target: 0 })
+    const items = () => useBattleAnalysis(b).missingInputs.value.filter((m) => m.what === 'item')
+    expect(items()).toEqual([{ side: 'opp', idx: 0, what: 'item' }])
+    b.confirmItem('opp', 0, 'leftovers')
+    expect(items()).toEqual([])
+    b.confirmItem('opp', 0, '')
+    fails(b)
+  })
+  it('받은 열매는 바로 씀', () => {
+    const b = start(scarf, slot('dragonite'), 'lumberry')
+    mon(b, 'mine', 0).status = 'par'
+    use(b, 'mine', 'trick')
+    expect(mon(b, 'mine', 0)).toMatchObject({ status: '', itemGone: true })
+  })
+  it('바꾸기 전 관측은 원래 도구로 계산하고, 스피드 범위는 이어짐', () => {
+    const b = start(scarf, slot('dragonite'), 'choiceband')
+    S(b).observedOrder = 'mine'
+    Object.assign(S(b).actions.mine[0]!, {
+      kind: 'move',
+      move: 'shadowball',
+      target: 0,
+      amount: 30,
+    })
+    use(b, 'opp', 'dragonclaw', { amount: 60 })
+    const before = b.oppEstimate(0)!
+    const spe = b.oppBoundsNow(0)!.spe
+    use(b, 'mine', 'trick')
+    const after = b.oppEstimate(0)!
+    expect(after.atk).toEqual(before.atk)
+    expect(after.bulk).toEqual(before.bulk)
+    expect(after.items).toEqual(['choiceband'])
+    expect(b.oppBoundsNow(0)!.spe).toEqual(spe)
+    // 바꾼 뒤 공격은 받은 도구(스카프)로
+    use(b, 'opp', 'dragonclaw', { amount: 40 })
+    expect(mon(b, 'opp', 0).obs.at(-1)!.opp.item).toBe('choicescarf')
+    expect(b.oppEstimate(0)!.atk!.feasible).toBe(true)
   })
 })

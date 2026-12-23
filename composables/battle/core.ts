@@ -93,7 +93,12 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   // 배틀 계산에 쓰는 슬롯 (상대는 도구·특성·기술을 위 규칙으로 바꾸고, 성격·능력 포인트는 기준값으로 비운 사본)
   const battleSlot = (side: BattleSide, idx: number) => {
     const slot = slotsOf(side)[idx]
-    if (side === 'mine' || !slot) return slot
+    if (!slot) return slot
+    if (side === 'mine') {
+      // 트릭 등으로 도구가 바뀌었으면 받은 도구 (파티는 그대로)
+      const m = state.value?.sides.mine.mons[idx]
+      return m?.itemKnown && m.item != null ? { ...slot, item: m.item } : slot
+    }
     const item = oppItemOf(idx)
     const ability = oppAbilityOf(idx) || slot.ability
     const moves = oppMoves(idx, item)
@@ -160,6 +165,8 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
         mon.transform && altOverride != null
           ? { ...mon.transform, alt: altOverride }
           : mon.transform,
+      // 메가진화하면 타입이 메가 폼 것으로 (이번 턴 메가진화 예정·미리보기)
+      typeChange: (megaOverride ?? mon.megaOn) === mon.megaOn ? mon.typeChange : null,
     }
     const r = resolveSnapshot(side, idx, snap)
     if (side === 'opp') return withOppStats(idx, r)
@@ -179,7 +186,18 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   const resolveSnapshot = (
     side: BattleSide,
     idx: number,
-    snap: { megaOn: boolean; alt: boolean; transform?: MonState['transform'] },
+    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform' | 'typeChange'>>,
+  ): ResolvedSlot | null => {
+    const r = resolveForm(side, idx, snap)
+    // 변환자재·리베로로 바뀐 타입
+    return r && snap.typeChange
+      ? { ...r, species: { ...r.species, types: [snap.typeChange] }, typeChanged: true }
+      : r
+  }
+  const resolveForm = (
+    side: BattleSide,
+    idx: number,
+    snap: Pick<MonState, 'megaOn' | 'alt'> & Partial<Pick<MonState, 'transform'>>,
   ): ResolvedSlot | null => {
     const tf = snap.transform
     if (tf) {
