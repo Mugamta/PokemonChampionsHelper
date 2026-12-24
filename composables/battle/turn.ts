@@ -27,7 +27,7 @@ import type { BattleCore } from '~/composables/battle/core'
 import type { BattleOrder } from '~/composables/battle/order'
 import type { BattleQueries } from '~/composables/battle/queries'
 import type { BattleField } from '~/composables/battle/field'
-import type { BattleHp } from '~/composables/battle/hp'
+import { RESIDUAL_ORDER, type BattleHp } from '~/composables/battle/hp'
 import type { BattleEntry } from '~/composables/battle/entry'
 import type { BattleMoves } from '~/composables/battle/moves'
 
@@ -72,10 +72,13 @@ export function createTurn(
     checkBerry,
     cureBerry,
     applyResidual,
+    hydrate,
     drainHeal,
     inflictStatus,
+    mentalHerb,
     spendPp,
     sendOut,
+    releaseHeld,
     transformInto,
     onEnter,
     newBatch,
@@ -191,6 +194,9 @@ export function createTurn(
     // 기술 단계 시작 때 필드에 있던 포켓몬 (도중에 유턴·드래곤테일 등으로 바뀐 칸은 행동 입력을 비움)
     const activeAtMoves = { mine: [...s.sides.mine.active], opp: [...s.sides.opp.active] }
 
+    const steadfast = (side: BattleSide, idx: number) => {
+      if (resolveAt(side, idx)?.ability === 'steadfast') statChange(side, idx, 'spe', 1)
+    }
     // 행동 불가: 이유가 잠듦·얼음·마비인데 상태이상이 없으면 그 상태이상으로 (관찰한 사실).
     // 기술이 안 나간 것은 "실패"가 아니므로 분함의발구르기·열불내기 2배 조건은 풀린다
     for (const side of sides)
@@ -204,6 +210,8 @@ export function createTurn(
           else if (!m.status) Object.assign(m, { status: a.cantReason, toxicTurn: 1 })
         } else if (!m.status && a.cantReason === 'par')
           Object.assign(m, { status: 'par', toxicTurn: 0 })
+        // 불굴의마음: 풀죽으면 스피드 +1
+        if (a.cantReason === 'flinch') steadfast(side, ui)
         // 혼란 자해: 혼란이 안 붙어 있었으면 붙임 (관찰한 사실)
         if (a.cantReason === 'confusion' && !m.volatiles.confusion) m.volatiles.confusion = 1
         // 혼란 자해·기타로 잃은 HP
@@ -479,6 +487,14 @@ export function createTurn(
           for (const tIdx of [targetIdx, spread ? otherIdx : null])
             if (tIdx != null) absorbAbility(a.move, side, userIdx, foe, tIdx)
         }
+        // 체크로 걸린 헤롱헤롱. from: 건 쪽 (물러나면 풀림)
+        const charm = (sd: BattleSide, i: number, from: number | null) => {
+          const m = mon(sd, i)
+          if (m.volatiles.attract) return
+          m.volatiles.attract = 1
+          if (from != null) m.heldBy = { ...m.heldBy, attract: from }
+          mentalHerb(sd, i)
+        }
         // 확률 효과 적용 (빗나가면 없음, 쓰러진 상대는 제외). 풀죽음은 그 상대의 이번 턴 행동을 "행동 불가(풀죽음)"로
         const applyInflicts = (tSlot: number, tIdx: number | null, list: string[]) => {
           if (tIdx == null || a.missed) return
@@ -499,12 +515,15 @@ export function createTurn(
             const tm = mon(foe, tIdx)
             if (k === 'flinch') {
               const ta = s.actions[foe][tSlot]
-              if (ta?.kind === 'move' && s.sides[foe].active[tSlot] === tIdx)
+              if (ta?.kind === 'move' && s.sides[foe].active[tSlot] === tIdx) {
                 Object.assign(ta, { kind: 'cant', cantReason: 'flinch' })
-            } else if (k === 'confusion' || k === 'attract') {
+                steadfast(foe, tIdx)
+              }
+            } else if (k === 'confusion') {
               tm.volatiles[k] ??= 1
               cureBerry(foe, tIdx)
-            } else inflictStatus(foe, tIdx, k as Exclude<Status, ''>)
+            } else if (k === 'attract') charm(foe, tIdx, userIdx)
+            else inflictStatus(foe, tIdx, k as Exclude<Status, ''>, false, [side, userIdx])
           }
         }
         applyInflicts(a.target, targetIdx, inflictMain)
@@ -512,8 +531,15 @@ export function createTurn(
         // 접촉 특성으로 공격한 쪽에게 (빗나가면 없음)
         if (!a.missed && a.amount !== 0 && !isFainted(side, userIdx))
           for (const k of contactFx) {
-            if (k === 'attract') user.volatiles.attract ??= 1
-            else inflictStatus(side, userIdx, k as Exclude<Status, ''>)
+            if (k === 'attract') charm(side, userIdx, targetIdx)
+            else
+              inflictStatus(
+                side,
+                userIdx,
+                k as Exclude<Status, ''>,
+                false,
+                targetIdx == null ? undefined : [foe, targetIdx],
+              )
           }
         // 아군 피해 (mine: 내 아군 실수치, opp: 상대 아군 %)
         const allyIdx = allyOf(side, slot)
@@ -592,37 +618,73 @@ export function createTurn(
         hpSteps.set(i, [])
       }
     }
+    // 상태이상 데미지 (독·맹독 / 화상). 맹독은 여기서 턴을 셈
+    const statusTick = (side: BattleSide, idx: number, list: Status[]) => {
+      const m = mon(side, idx)
+      if (!list.includes(m.status)) return
+      if (m.status === 'tox') m.toxicTurn += 1
+      const r = resolveAt(side, idx)
+      const max = r?.stats.hp || 0
+      const dmg = statusDamage(max, m.status, r?.ability, m.toxicTurn)
+      if (!dmg) return
+      if (side === 'opp')
+        hpSteps
+          .get(idx)
+          ?.push({ status: m.status, ability: r?.ability || '', toxicTurn: m.toxicTurn })
+      m.hp =
+        side === 'mine' ? Math.max(0, m.hp - dmg) : Math.max(0, m.hp - (dmg / (max || 1)) * 100)
+    }
+    // 희망사항: 쓴 다음 턴 끝에 그 칸의 포켓몬 회복 (회복봉인이면 없음)
+    const wishHeal = () => {
+      for (const side of sides)
+        for (const [k, v] of Object.entries(s.sides[side].wishes ?? {})) {
+          if (v.turn >= s.turn) continue
+          delete s.sides[side].wishes![+k]
+          const i = s.sides[side].active[+k]
+          if (i != null && !isFainted(side, i) && !mon(side, i).volatiles.healblock)
+            healHp(side, i, v.hp)
+        }
+    }
+    // 필드의 (쓰러지지 않은) 포켓몬 모두에게
+    const eachActive = (run: (side: BattleSide, idx: number) => void) => {
+      for (const side of sides)
+        for (const idx of s.sides[side].active)
+          if (idx != null && !isFainted(side, idx)) run(side, idx)
+    }
+    // 이번 턴 쓰러진 포켓몬이 건 교체 제한·헤롱헤롱은 풀림
+    for (const side of sides)
+      for (const idx of s.sides[side].active)
+        if (idx != null && isFainted(side, idx)) releaseHeld(side, idx)
+    // 5a. HP 변화: 게임 순서대로 한 단계씩 (날씨 → 희망사항 → 그래스필드 → 먹다남은음식 → 씨뿌리기 → 독 → 화상 → …)
+    for (const order of Object.values(RESIDUAL_ORDER)) {
+      if (order === RESIDUAL_ORDER.wish) wishHeal()
+      eachActive((side, idx) => {
+        if (order === RESIDUAL_ORDER.hydration) hydrate(side, idx)
+        if (order === RESIDUAL_ORDER.poison) statusTick(side, idx, ['psn', 'tox'])
+        if (order === RESIDUAL_ORDER.burn) statusTick(side, idx, ['brn'])
+        applyResidual(side, idx, order, side === 'opp' ? hpSteps.get(idx) : undefined)
+        // 문어굳히기: 턴 끝마다 방어·특방 −1
+        if (order === RESIDUAL_ORDER.octolock && mon(side, idx).volatiles.octolock) {
+          const foe = s.sides[side === 'mine' ? 'opp' : 'mine'].active
+          const from = mon(side, idx).heldBy?.octolock ?? foe.find((i) => i != null)
+          const src: [BattleSide, number] | undefined =
+            from == null ? undefined : [side === 'mine' ? 'opp' : 'mine', from]
+          for (const k of ['def', 'spd'] as const) statChange(side, idx, k, -1, src, true)
+          whiteHerb(side, idx)
+        }
+      })
+    }
+    // 5b. 그 밖의 턴 끝 처리: 하품 → 멸망의노래 → 가속 → 구슬 → 꼬르륵스위치, 특수 상태 경과
     for (const side of sides) {
       for (const idx of s.sides[side].active) {
         if (idx == null || isFainted(side, idx)) continue
         const m = mon(side, idx)
-        if (m.status === 'tox') m.toxicTurn += 1
-        const r = resolveAt(side, idx)
-        const max = r?.stats.hp || 0
-        const dmg = statusDamage(max, m.status, r?.ability, m.toxicTurn)
-        const log = side === 'opp' ? hpSteps.get(idx) : undefined
-        if (dmg) {
-          log?.push({ status: m.status, ability: r?.ability || '', toxicTurn: m.toxicTurn })
-          m.hp =
-            side === 'mine' ? Math.max(0, m.hp - dmg) : Math.max(0, m.hp - (dmg / (max || 1)) * 100)
-        }
-        // 가속: 이번 턴에 나온 포켓몬은 제외
-        if (r?.ability === 'speedboost' && m.hp > 0 && m.enteredTurn < s.turn)
-          statChange(side, idx, 'spe', 1)
-        // 꼬르륵스위치(모르페코): 턴이 끝날 때마다 배부른모양 ↔ 배고픈모양 (변신 중이면 그대로)
-        if (r?.ability === 'hungerswitch' && m.hp > 0 && !m.transform) m.alt = !m.alt
-        // 턴 끝 회복·데미지 (먹다남은음식·그래스필드·씨뿌리기 등)
-        if (m.hp > 0) applyResidual(side, idx, log)
         checkBerry(side, idx)
-        // 화염구슬·맹독구슬: 턴이 끝날 때 자신이 화상·맹독
-        const orb = m.hp > 0 ? heldItem(side, idx) : ''
-        if (orb === 'flameorb') inflictStatus(side, idx, 'brn', true)
-        if (orb === 'toxicorb') inflictStatus(side, idx, 'tox', true)
-        // 하품: 걸린 다음 턴이 끝날 때까지 필드에 있으면 잠듦 (교체하면 졸음이 풀림)
+        // 하품: 걸린 다음 턴이 끝날 때까지 필드에 있으면 잠듦 (교체하면 졸음이 풀림. 신비의부적은 못 막음)
         if (m.volatiles.yawn) {
           if (m.volatiles.yawn >= 2) {
             delete m.volatiles.yawn
-            if (m.hp > 0) inflictStatus(side, idx, 'slp')
+            inflictStatus(side, idx, 'slp', true)
           } else m.volatiles.yawn = 2
         }
         // 멸망의노래: 카운트가 1 줄고 0 이 되면 쓰러짐
@@ -634,6 +696,15 @@ export function createTurn(
             m.hp = 0
           }
         }
+        const ability = m.hp > 0 ? resolveAt(side, idx)?.ability : ''
+        // 가속: 이번 턴에 나온 포켓몬은 제외
+        if (ability === 'speedboost' && m.enteredTurn < s.turn) statChange(side, idx, 'spe', 1)
+        // 화염구슬·맹독구슬: 턴이 끝날 때 자신이 화상·맹독
+        const orb = m.hp > 0 ? heldItem(side, idx) : ''
+        if (orb === 'flameorb') inflictStatus(side, idx, 'brn', true)
+        if (orb === 'toxicorb') inflictStatus(side, idx, 'tox', true)
+        // 꼬르륵스위치(모르페코): 턴이 끝날 때마다 배부른모양 ↔ 배고픈모양 (변신 중이면 그대로)
+        if (ability === 'hungerswitch' && !m.transform) m.alt = !m.alt
         // 반동·게으름: 쓴 턴 끝에 2 (다음 턴 행동 불가), 그 턴이 끝나면 풀림
         for (const k of LOAF_VOLATILES) {
           if (!m.volatiles[k]) continue
@@ -646,19 +717,6 @@ export function createTurn(
           if (turn + 1 > total) delete m.volatiles[k]
           else m.volatiles[k] = turn + 1
         }
-      }
-    }
-
-    // 5b. 희망사항: 쓴 다음 턴 끝에 그 칸의 포켓몬 회복 (회복봉인이면 없음)
-    for (const side of sides) {
-      const w = s.sides[side].wishes
-      if (!w) continue
-      for (const [k, v] of Object.entries(w)) {
-        if (v.turn >= s.turn) continue
-        delete w[+k]
-        const i = s.sides[side].active[+k]
-        if (i != null && !isFainted(side, i) && !mon(side, i).volatiles.healblock)
-          healHp(side, i, v.hp)
       }
     }
 

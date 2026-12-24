@@ -98,6 +98,7 @@
     "ingrain": "Ingrain",
     "partiallytrapped": "Bind / Wrap",
     "charge": "Charge",
+    "flashfire": "Flash Fire",
     "focusenergy": "Focus Energy",
     "stockpile": "Stockpile",
     "yawn": "Drowsy",
@@ -562,6 +563,10 @@
     "critHint": "Check if this hit was a critical hit (used for the opponent estimate)",
     "hitsTaken": "Hits",
     "hitsHint": "How many times the move hit. Used for effects that trigger on every hit (Stamina, Rough Skin…) and for the opponent estimate. If left empty it counts as 1 hit and is not used for the estimate",
+    "moveFails": "No effect on {name}",
+    "moveFailsBy": "No effect on {name} ({reason})",
+    "moveBounced": "{name} bounces it back (Magic Bounce)",
+    "typeReason": "{type} type",
     "stolen": "My item was stolen",
     "stolenHint": "Check if my item went to the opponent through Thief, Covet, Magician or Pickpocket (it depends on whether the opponent was holding an item, which is not known yet)",
     "est": {
@@ -791,34 +796,107 @@
   "help": {
     "title": "How to use",
     "flowTitle": "Workflow",
-    "flow1": "On the Party screen, set ability, nature, item, Stat Points and moves for your 6 Pokémon. Everything is saved in your browser.",
-    "flow2": "On Singles or Doubles Team Preview, enter the opponent's 6 Pokémon and tap yours to set the bring order.",
-    "flow3": "On the Battle screen, enter each turn's actions and results; HP, stat stages and field effects are tracked for you.",
+    "flow": [
+      {
+        "h": "Party",
+        "p": [
+          "Set the Ability, nature, item, Stat Points and moves of your 6 Pokémon",
+          "Saved automatically in your browser"
+        ]
+      },
+      {
+        "h": "Team Preview (Singles / Doubles)",
+        "p": [
+          "Enter the opponent's 6 Pokémon, then tap yours in the order you bring them",
+          "The opponent's team can also be read from a screenshot or screen share"
+        ]
+      },
+      {
+        "h": "Battle",
+        "p": [
+          "Enter the actions and results of each turn; HP, stat stages, weather and field are tracked for you",
+          "Entering who moved first and the damage narrows down the opponent's Speed and spread",
+          "In singles, HP can be read from a screen share, and a small window can stay on top of the game"
+        ]
+      }
+    ],
+    "screensTitle": "Other screens",
+    "screen": {
+      "stats": "Bulk, best attack by type and Speed ranking of every allowed Pokémon",
+      "usage": "Usage of moves, items, Abilities and spreads for each Pokémon, with rankings",
+      "vs": "Damage and turn order between two Pokémon",
+      "tune": "Adjust a spread against the most used Pokémon",
+      "teams": "Top players' teams",
+      "dex": "Details of Pokémon, moves and items",
+      "patch": "What changed in each regulation",
+      "guide": "Battle rules such as type matchups, status conditions and turn order"
+    },
     "calcTitle": "How it calculates",
-    "calc1": "Level 50, IVs 31. HP = base + SP + 75; other stats = (base + SP + 20) × nature.",
-    "calc2": "Damage follows the Gen 9 formula (power, stats, STAB, type matchup, weather, terrain, crits, items, abilities) with 16 random rolls (85–100%) for KO chances.",
-    "calc3": "Spread moves that hit multiple targets in doubles deal 0.75×.",
-    "dataTitle": "Data sources",
-    "data1": "Pokémon, move and item data: Pokémon Showdown (Champions mod); localized names: PokeAPI",
-    "data2": "Images: Pokémon Champions in-game sprites (Bulbagarden Archives)",
-    "limitsTitle": "Known limitations",
-    "limits1": "Some special ability or item effects may not be reflected in calculations.",
-    "limits2": "Moves marked * next to PP use an estimated Champions PP value.",
-    "flow4": "In battle, enter who moved first and the damage dealt and taken; the opponent's speed (Scarf / nature) and bulk and attack spreads narrow down every turn.",
-    "flow5": "The Stats Table lets you search and compare bulk, the best attack of each type, and speed tiers (with Scarf, Tailwind, Sticky Web and abilities) for every allowed Pokémon."
+    "calc": [
+      {
+        "h": "Damage",
+        "p": [
+          "Gen 9 formula with STAB, type matchups, weather, terrain, critical hits, stat stages, items and Abilities",
+          "16 random rolls (85–100%) decide whether a KO is guaranteed or a roll",
+          "Spread moves that hit several Pokémon in doubles deal ×0.75"
+        ]
+      },
+      {
+        "h": "Stats",
+        "p": [
+          "Level 50, 31 IVs",
+          "HP = base + points + 75",
+          "Others = (base + points + 20) × nature"
+        ]
+      },
+      {
+        "h": "* next to PP",
+        "p": ["An estimate; the Champions PP has not been confirmed"]
+      },
+      {
+        "h": "Limits",
+        "p": ["Some special effects of Abilities and items may not be included"]
+      }
+    ],
+    "dataLink": "See data sources"
   },
   "about": {
     "title": "About",
     "body1": "Pokémon Champions Helper is an unofficial fan tool for quick damage calculations and opponent analysis during ranked battles.",
     "body2": "It is non-commercial. Pokémon images and names belong to Nintendo, Creatures, GAME FREAK and The Pokémon Company.",
     "sourcesTitle": "Data sources",
-    "srcGame": "Game data (base stats, moves, abilities, items, learnsets): Pokémon Showdown (smogon/pokemon-showdown) Champions mod",
-    "srcNames": "Korean/Japanese names and descriptions: PokeAPI",
-    "srcSprites": "Icons: Bulbagarden Archives",
-    "srcUsage": "Usage stats (opponent auto-fill, stats suggestion): Smogon monthly stats — Pokémon Showdown simulator Champions singles, weighted for rating 1500+. Not in-game ranked stats",
     "usageRow": "{reg}: \"{format}\", {month} data ({battles} battles)",
-    "srcUsageChamp": "Usage stats (Champions): in-game ranked battle stats — top-10 moves, items, Abilities, natures and spreads per Pokémon plus season ranks (no usage %, counts or matchups). Only the last day of each season is used ·",
-    "usageRowChamp": "{reg}: {basis}"
+    "usageRowChamp": "{reg}: {basis}",
+    "sources": [
+      {
+        "h": "Game data",
+        "p": [
+          "Base stats, moves, Abilities, items, learnsets: Pokémon Showdown (smogon/pokemon-showdown) Champions mod"
+        ]
+      },
+      {
+        "h": "Names & descriptions",
+        "p": ["Korean and Japanese: PokeAPI"]
+      },
+      {
+        "h": "Images",
+        "p": ["Bulbagarden Archives"]
+      }
+    ],
+    "srcSmogon": {
+      "h": "Usage stats (Smogon)",
+      "p": [
+        "Monthly stats from the Pokémon Showdown simulator, weighted for ratings of 1500+",
+        "Not in-game ranked stats"
+      ]
+    },
+    "srcChamp": {
+      "h": "Usage stats (Champions)",
+      "p": [
+        "In-game ranked stats: top 10 moves, items, Abilities, natures and spreads per Pokémon, plus season ranks",
+        "No usage rates, counts or matchups. Only the last day of each season is used"
+      ]
+    }
   },
   "contact": {
     "title": "Contact",
@@ -1356,10 +1434,10 @@
   },
   "guide": {
     "title": "Battle Guide",
-    "sub": "Battle rules that are hard to find in-game (Pokémon Champions)",
+    "sub": "Battle rules in Pokémon Champions. Click an underlined name to open it in the Pokédex.",
     "toc": "Contents",
     "chartTitle": "Type chart",
-    "chartHint": "Rows = attacking move type, columns = defending Pokémon type. Hover a cell for names",
+    "chartHint": "Rows = type of the attacking move, columns = type of the target",
     "chartShort": {
       "normal": "NOR",
       "fire": "FIR",
@@ -1382,201 +1460,721 @@
     },
     "chartCell": "{atk} → {def}: ×{m}",
     "calcTitle": "Type combination",
-    "calcHint": "Pick a Pokémon’s type(s) to see the damage it takes (abilities and items not included)",
+    "calcHint": "Pick one or two types to see the damage taken (Abilities and items not included)",
     "calcNone": "None",
     "typeCol": "Type",
     "immuneCol": "Immune to",
     "notesCol": "Traits",
     "sec": {
       "stats": {
-        "title": "Stat basics",
+        "title": "Stats",
         "items": [
-          "Level is fixed at 50 and all IVs are 31.",
-          "Instead of EVs you distribute Stat Points: up to 32 per stat, 66 in total.",
-          "A nature raises one non-HP stat by 10% and lowers another by 10% (some natures change nothing)."
+          {
+            "h": "Level & IVs",
+            "p": ["Always level 50 with 31 IVs"]
+          },
+          {
+            "h": "Stat Points",
+            "p": ["Up to 32 in one stat, 66 in total", "1 point = +1 to the stat (before nature)"]
+          },
+          {
+            "h": "Nature",
+            "p": ["One stat ×1.1 and another ×0.9 (never HP)"]
+          },
+          {
+            "h": "Formula",
+            "p": ["HP = base + points + 75", "Others = (base + points + 20) × nature"]
+          }
+        ]
+      },
+      "diff": {
+        "title": "Changes from the main series",
+        "intro": "Rules that differ from Scarlet and Violet and are easy to get wrong.",
+        "items": [
+          {
+            "h": "Stat Points",
+            "p": ["Replace EVs (32 per stat, 66 in total)"]
+          },
+          {
+            "h": "Mega Evolution",
+            "p": ["Used instead of Terastallization"]
+          },
+          {
+            "h": "Paralysis",
+            "p": ["12.5% chance to lose the turn (was 25%)"]
+          },
+          {
+            "h": "Sleep",
+            "p": ["Loses 2 turns at most (was 3)"]
+          },
+          {
+            "h": "Freeze",
+            "p": ["25% chance to thaw, always thaws on the third try (was 20%, no limit)"]
+          },
+          {
+            "h": "[m:saltcure]",
+            "p": ["Half the usual damage: 1/16 per turn, 1/8 for [t:water] [t:steel]"]
+          },
+          {
+            "h": "[m:ragefist]",
+            "p": ["The hit counter resets on switching out (used to be kept)"]
+          },
+          {
+            "h": "[m:fakeout] / [m:firstimpression]",
+            "p": ["Cannot even be selected once the user has acted"]
+          },
+          {
+            "h": "[a:healer]",
+            "p": ["50% chance to cure the ally (was 30%)"]
+          },
+          {
+            "h": "PP",
+            "p": ["Max PP is always 8, 12, 16 or 20"]
+          },
+          {
+            "h": "Missing items",
+            "p": [
+              "Heavy-Duty Boots, Safety Goggles, Covert Cloak, Clear Amulet, Loaded Dice, Eviolite, Eject Pack"
+            ]
+          }
         ]
       },
       "stab": {
-        "title": "STAB (same-type attack bonus)",
+        "title": "STAB",
         "items": [
-          "Moves that match one of the user’s types get 1.5× power.",
-          "With Adaptability it is 2× instead of 1.5×.",
-          "Protean and Libero change the user’s type to the move’s type right before it attacks, so it always gets STAB (once per switch-in).",
-          "If Mega Evolution changes the type, STAB uses the new type.",
-          "Status moves and fixed-damage moves are unaffected by STAB."
+          {
+            "h": "Basics",
+            "p": ["Attacks that share a type with the user deal ×1.5"]
+          },
+          {
+            "h": "[a:adaptability]",
+            "p": ["×2 instead of ×1.5"]
+          },
+          {
+            "h": "[a:protean] / [a:libero]",
+            "p": [
+              "The user becomes the move's type just before attacking, so it gets STAB",
+              "Once per switch-in"
+            ]
+          },
+          {
+            "h": "Not affected",
+            "p": ["Status moves and fixed-damage moves"]
+          }
         ]
       },
       "types": {
-        "title": "Type effectiveness",
+        "title": "Type matchups",
         "items": [
-          "Super effective = 2×, not very effective = 0.5×, no effect = 0×.",
-          "With two types the multipliers stack: 4× and 0.25× are possible, and any immunity makes it 0×.",
-          "Immunities can change: Scrappy and Mind’s Eye let Normal and Fighting hit Ghost, Levitate and Air Balloon avoid Ground moves, and Roost removes the Flying type for that turn.",
-          "Some status moves fail because of type: Thunder Wave does not affect Ground types, and poisoning moves do not affect Poison or Steel types."
+          {
+            "h": "Multipliers",
+            "p": [
+              "Super effective ×2, not very effective ×0.5, no effect ×0",
+              "Two types multiply (×4 to ×0.25). One ×0 makes the total ×0"
+            ]
+          },
+          {
+            "h": "Immunity by Ability",
+            "p": [
+              "[t:fire] [a:flashfire]",
+              "[t:water] [a:waterabsorb], [a:stormdrain], [a:dryskin]",
+              "[t:electric] [a:voltabsorb], [a:lightningrod], [a:motordrive]",
+              "[t:grass] [a:sapsipper]",
+              "[t:ground] [a:levitate], [a:eartheater], [a:eelevate]"
+            ]
+          },
+          {
+            "h": "Getting past immunity",
+            "p": [
+              "[a:moldbreaker]: ignores the Abilities above",
+              "[a:scrappy]: Normal and Fighting moves hit Ghost types"
+            ]
+          },
+          {
+            "h": "Status moves",
+            "p": ["Ignore type matchups", "Exception: [m:thunderwave] fails on Ground types"]
+          }
         ]
       },
       "typeNotes": {
         "title": "Type traits",
-        "items": ["Effects each type has besides effectiveness."]
+        "items": []
       },
       "status": {
         "title": "Status conditions",
+        "intro": "Only one at a time, and it stays after switching out. Damage is a fraction of max HP.",
         "items": [
-          "Burn: loses 1/16 of max HP at the end of each turn, physical damage halved (except Guts and Facade). Fire types cannot be burned.",
-          "Paralysis: Speed halved, 12.5% chance to be unable to move when using a move (lower than 25% in the main series). Electric types cannot be paralyzed.",
-          "Poison: 1/8 per turn. Bad poison: starts at 1/16 and grows by 1/16 each turn (up to 15/16), resetting to 1/16 on switch-out. Poison and Steel types cannot be poisoned.",
-          "Sleep: the first attempt to act always fails, the second wakes up 33% of the time, the third always wakes up. Sleep from Rest lasts through the second attempt.",
-          "Freeze: 25% chance to thaw on the first and second attempts, always thaws on the third. Being hit by a Fire-type attack or moves like Scald also thaws. Ice types cannot be frozen.",
-          "Only one status condition at a time, and it stays after switching. Volatile conditions such as confusion (33% self-hit) and infatuation (50% immobile) end when switching out."
+          {
+            "h": "Burn",
+            "p": [
+              "1/16 at the end of each turn",
+              "Physical damage ×0.5 (except [a:guts] and [m:facade])",
+              "Immune: [t:fire]"
+            ]
+          },
+          {
+            "h": "Paralysis",
+            "p": ["Speed ×0.5", "12.5% chance to lose the turn", "Immune: [t:electric]"]
+          },
+          {
+            "h": "Poison",
+            "p": [
+              "1/8 at the end of each turn",
+              "Immune: [t:poison] [t:steel] (not against [a:corrosion])"
+            ]
+          },
+          {
+            "h": "Bad poison",
+            "p": [
+              "1/16 → 2/16 → 3/16 … up to 15/16 at the end of each turn",
+              "Starts over at 1/16 after switching out",
+              "Same immunities as poison"
+            ]
+          },
+          {
+            "h": "Sleep",
+            "p": ["Chance to wake on each action: 0% → 33% → 100%", "From [m:rest]: 0% → 0% → 100%"]
+          },
+          {
+            "h": "Freeze",
+            "p": [
+              "Chance to thaw on each action: 25% → 25% → 100%",
+              "Thaws at once when hit by a Fire attack or [m:scald]",
+              "Immune: [t:ice], anyone in the sun"
+            ]
+          }
         ]
       },
-      "weather": {
-        "title": "Weather",
+      "volatile": {
+        "title": "Other conditions",
+        "intro": "These stack with status conditions and all end on switching out.",
         "items": [
-          "Lasts 5 turns, or 8 if set by a Pokémon holding the matching weather rock. New weather replaces the old one.",
-          "Sun: Fire moves 1.5×, Water moves 0.5×, no freezing, Solar Beam fires without charging.",
-          "Rain: Water moves 1.5×, Fire moves 0.5×, Thunder and Hurricane never miss.",
-          "Sandstorm: non-Rock/Ground/Steel Pokémon lose 1/16 of max HP each turn, Rock types get 1.5× Sp. Def.",
-          "Snow: Ice types get 1.5× Defense, Blizzard never misses (no end-of-turn damage)."
-        ]
-      },
-      "terrain": {
-        "title": "Terrain",
-        "items": [
-          "Only affects grounded Pokémon. Lasts 5 turns, or 8 if set by a Pokémon holding Terrain Extender.",
-          "Electric Terrain: Electric moves 1.3×, cannot fall asleep (Yawn included).",
-          "Grassy Terrain: Grass moves 1.3×, restores 1/16 of max HP each turn, Earthquake and Bulldoze deal 0.5×.",
-          "Misty Terrain: Dragon moves deal 0.5×, no status conditions or confusion.",
-          "Psychic Terrain: Psychic moves 1.3×, priority moves (+1 or higher) aimed at grounded Pokémon fail."
-        ]
-      },
-      "grounded": {
-        "title": "Ungrounded Pokémon",
-        "items": [
-          "Flying types, Levitate, Air Balloon holders and Pokémon under Magnet Rise are not grounded.",
-          "Ground moves miss them, and they ignore terrain effects, Spikes, Toxic Spikes and Sticky Web.",
-          "Gravity, being hit by Smack Down, or Ingrain makes them grounded."
-        ]
-      },
-      "crit": {
-        "title": "Critical hits",
-        "items": [
-          "1.5× damage.",
-          "Ignores the attacker’s stat drops and the target’s stat boosts, and ignores Reflect, Light Screen and Aurora Veil. Burn still halves damage.",
-          "Chance: stage 0 = 1/24, +1 = 1/8, +2 = 1/2, +3 or more = always. High-crit moves +1, Super Luck and Scope Lens +1, Focus Energy +2.",
-          "Battle Armor and Shell Armor block critical hits."
+          {
+            "h": "Confusion",
+            "p": ["Lasts 1–4 turns", "33% chance to hit itself on each action (40-power physical)"]
+          },
+          {
+            "h": "Infatuation",
+            "p": [
+              "50% chance to lose the turn",
+              "Only works on the opposite gender",
+              "Ends when the Pokémon that caused it leaves"
+            ]
+          },
+          {
+            "h": "Flinch",
+            "p": ["Loses that turn (only if hit before acting)"]
+          },
+          {
+            "h": "[m:taunt]",
+            "p": ["No status moves for 3 turns"]
+          },
+          {
+            "h": "[m:encore]",
+            "p": ["Locked into its last move for 3 turns"]
+          },
+          {
+            "h": "[m:disable]",
+            "p": ["Cannot use its last move for 4 turns"]
+          },
+          {
+            "h": "[m:yawn]",
+            "p": ["Falls asleep at the end of the next turn", "Avoided by switching out first"]
+          },
+          {
+            "h": "[m:perishsong]",
+            "p": [
+              "Everyone who heard it faints 3 turns later, at the end of the turn",
+              "Avoided by switching out first"
+            ]
+          },
+          {
+            "h": "[m:leechseed]",
+            "p": [
+              "Loses 1/8 each turn, healing the Pokémon in the opponent's slot",
+              "Immune: [t:grass]"
+            ]
+          },
+          {
+            "h": "Binding moves",
+            "p": [
+              "1/8 each turn for 4–5 turns ([i:bindingband]: 1/6), and no switching out",
+              "Ends when the Pokémon that used it leaves",
+              "[m:firespin], [m:whirlpool], [m:infestation], [m:sandtomb], etc."
+            ]
+          },
+          {
+            "h": "[m:substitute]",
+            "p": [
+              "Pays 1/4 of max HP for a decoy that takes hits",
+              "Also blocks most status moves and added effects",
+              "Does not stop sound moves or [a:infiltrator]"
+            ]
+          }
         ]
       },
       "ranks": {
         "title": "Stat stages",
         "items": [
-          "Attack, Defense, Sp. Atk, Sp. Def, Speed: +1 = 1.5×, +2 = 2× … +6 = 4× / −1 = 2/3, −2 = 1/2 … −6 = 1/4.",
-          "Accuracy and evasion: (3 + stage) / 3, using your accuracy stage minus the target’s evasion stage.",
-          "All stat stages reset when switching out."
+          {
+            "h": "Range",
+            "p": ["−6 to +6. Back to 0 on switching out ([m:batonpass] passes them on)"]
+          },
+          {
+            "h": "Hit chance",
+            "p": ["Uses the attacker's accuracy stage minus the target's evasion stage"]
+          }
+        ]
+      },
+      "crit": {
+        "title": "Critical hits",
+        "items": [
+          {
+            "h": "Damage",
+            "p": ["×1.5 ([a:sniper]: ×2.25)"]
+          },
+          {
+            "h": "What it ignores",
+            "p": [
+              "The attacker's lowered Attack / Sp. Atk and the target's raised Defense / Sp. Def",
+              "[m:reflect], [m:lightscreen], [m:auroraveil]"
+            ]
+          },
+          {
+            "h": "Raising the crit stage",
+            "p": [
+              "Moves with a high crit ratio +1",
+              "[a:superluck] +1, [i:scopelens] +1",
+              "[m:focusenergy] +2"
+            ]
+          },
+          {
+            "h": "Never hit critically",
+            "p": ["[a:battlearmor], [a:shellarmor]"]
+          }
+        ]
+      },
+      "weather": {
+        "title": "Weather",
+        "intro": "Lasts 5 turns, or 8 if the setter holds the rock shown next to the name. New weather replaces the old one.",
+        "items": [
+          {
+            "h": "Sun [i:heatrock]",
+            "p": [
+              "[t:fire] ×1.5, [t:water] ×0.5",
+              "No one can be frozen",
+              "[m:solarbeam] needs no charging turn",
+              "[m:thunder] and [m:hurricane] drop to 50% accuracy"
+            ]
+          },
+          {
+            "h": "Rain [i:damprock]",
+            "p": ["[t:water] ×1.5, [t:fire] ×0.5", "[m:thunder] and [m:hurricane] never miss"]
+          },
+          {
+            "h": "Sandstorm [i:smoothrock]",
+            "p": [
+              "1/16 of max HP each turn (except [t:rock] [t:ground] [t:steel])",
+              "[t:rock] Sp. Def ×1.5"
+            ]
+          },
+          {
+            "h": "Snow [i:icyrock]",
+            "p": ["[t:ice] Defense ×1.5", "[m:blizzard] never misses"]
+          },
+          {
+            "h": "Speed ×2 Abilities",
+            "p": [
+              "Sun [a:chlorophyll], rain [a:swiftswim]",
+              "Sandstorm [a:sandrush], snow [a:slushrush]"
+            ]
+          },
+          {
+            "h": "Healing moves",
+            "p": [
+              "[m:synthesis], [m:moonlight], [m:morningsun]",
+              "Sun 2/3, no weather 1/2, any other weather 1/4"
+            ]
+          }
+        ]
+      },
+      "terrain": {
+        "title": "Terrain",
+        "intro": "Only affects Pokémon on the ground. Lasts 5 turns, or 8 if the setter holds [i:terrainextender].",
+        "items": [
+          {
+            "h": "Electric Terrain",
+            "p": ["[t:electric] ×1.3", "No one falls asleep (including from [m:yawn])"]
+          },
+          {
+            "h": "Grassy Terrain",
+            "p": [
+              "[t:grass] ×1.3",
+              "Heals 1/16 of max HP each turn",
+              "[m:earthquake] and [m:bulldoze] damage ×0.5"
+            ]
+          },
+          {
+            "h": "Misty Terrain",
+            "p": ["[t:dragon] damage taken ×0.5", "No status conditions or confusion"]
+          },
+          {
+            "h": "Psychic Terrain",
+            "p": ["[t:psychic] ×1.3", "Blocks the opponent's priority moves (+1 or higher)"]
+          }
+        ]
+      },
+      "grounded": {
+        "title": "Pokémon off the ground",
+        "items": [
+          {
+            "h": "Which ones",
+            "p": ["[t:flying], [a:levitate], [a:eelevate], [i:airballoon], [m:magnetrise]"]
+          },
+          {
+            "h": "Not affected by",
+            "p": [
+              "[t:ground] moves and terrain",
+              "[m:spikes], [m:toxicspikes], [m:stickyweb] ([m:stealthrock] still hits)"
+            ]
+          },
+          {
+            "h": "Brought back down by",
+            "p": ["[m:gravity], [m:smackdown], [m:ingrain], [i:ironball]"]
+          }
+        ]
+      },
+      "hazards": {
+        "title": "Entry hazards",
+        "intro": "Affect each Pokémon that enters on that side. There is no turn limit.",
+        "items": [
+          {
+            "h": "[m:stealthrock]",
+            "p": [
+              "1/8 of max HP × Rock effectiveness (1/32 to 1/2)",
+              "Hits Pokémon off the ground too"
+            ]
+          },
+          {
+            "h": "[m:spikes]",
+            "p": ["1/8 with 1 layer, 1/6 with 2, 1/4 with 3"]
+          },
+          {
+            "h": "[m:toxicspikes]",
+            "p": [
+              "Poison with 1 layer, bad poison with 2",
+              "Removed when a grounded Poison type enters"
+            ]
+          },
+          {
+            "h": "[m:stickyweb]",
+            "p": ["Speed −1"]
+          },
+          {
+            "h": "Clearing moves",
+            "p": [
+              "[m:rapidspin], [m:mortalspin]: the user's side",
+              "[m:defog]: both sides (also the target's screens and the terrain)",
+              "[m:tidyup]: both sides (also substitutes)",
+              "[m:courtchange]: swaps sides, screens and [m:tailwind] included"
+            ]
+          },
+          {
+            "h": "[a:magicguard]",
+            "p": ["Takes no damage (still poisoned or slowed)"]
+          }
         ]
       },
       "order": {
         "title": "Turn order",
         "items": [
-          "Switching happens before moves. Higher-priority moves go first; within the same priority the faster Pokémon moves first, and ties are random.",
-          "Under Trick Room (5 turns) slower Pokémon move first within the same priority. Priority itself is unchanged.",
-          "Speed modifiers: stat stages, Choice Scarf 1.5×, Tailwind 2× (4 turns), paralysis 1/2.",
-          "Mega Evolution happens at the start of the turn, so the Mega’s Speed already decides order on the turn it evolves."
+          {
+            "h": "One turn",
+            "p": ["Switches → Mega Evolution → moves"]
+          },
+          {
+            "h": "Between moves",
+            "p": ["Higher priority → higher Speed → random if tied"]
+          },
+          {
+            "h": "Speed changes",
+            "p": [
+              "Stat stages, [i:choicescarf] ×1.5, [m:tailwind] ×2 (4 turns), paralysis ×0.5",
+              "A Mega-Evolved Pokémon uses its new Speed on that same turn"
+            ]
+          },
+          {
+            "h": "[m:trickroom]",
+            "p": ["For 5 turns, the slower one goes first when priority is equal"]
+          },
+          {
+            "h": "Priority +1",
+            "p": [
+              "[a:prankster]: status moves (fail on Dark-type opponents)",
+              "[a:galewings]: Flying moves at full HP",
+              "[m:grassyglide]: on Grassy Terrain"
+            ]
+          },
+          {
+            "h": "Blocking priority",
+            "p": [
+              "Psychic Terrain: Pokémon on the ground",
+              "[a:armortail], [a:queenlymajesty]: itself and its ally",
+              "[m:quickguard]: itself and its ally, that turn only"
+            ]
+          }
+        ]
+      },
+      "turnEnd": {
+        "title": "End-of-turn order",
+        "intro": "Handled from top to bottom; within a step, faster Pokémon go first. Healing comes before poison and burn, so [i:leftovers] can save a Pokémon on very low HP.",
+        "items": [
+          {
+            "h": "Weather",
+            "p": ["Sandstorm damage, [a:icebody], [a:raindish], [a:dryskin], [a:solarpower]"]
+          },
+          {
+            "h": "[m:futuresight]",
+            "p": ["Lands at the end of the turn, 2 turns after use"]
+          },
+          {
+            "h": "[m:wish]",
+            "p": ["Heals at the end of the turn after use"]
+          },
+          {
+            "h": "Grassy Terrain healing",
+            "p": []
+          },
+          {
+            "h": "Abilities that cure status",
+            "p": ["[a:hydration], [a:shedskin], [a:healer]"]
+          },
+          {
+            "h": "[i:leftovers]",
+            "p": []
+          },
+          {
+            "h": "[m:aquaring] → [m:ingrain]",
+            "p": []
+          },
+          {
+            "h": "[m:leechseed]",
+            "p": []
+          },
+          {
+            "h": "Poison",
+            "p": ["[a:poisonheal] heals here too"]
+          },
+          {
+            "h": "Burn",
+            "p": []
+          },
+          {
+            "h": "[m:curse] → binding moves, [m:saltcure]",
+            "p": []
+          },
+          {
+            "h": "Turn counters",
+            "p": ["[m:taunt] → [m:encore] → [m:disable]"]
+          },
+          {
+            "h": "[m:yawn] → [m:perishsong]",
+            "p": []
+          },
+          {
+            "h": "Screens, [m:tailwind] → [m:trickroom], terrain end",
+            "p": []
+          },
+          {
+            "h": "[a:speedboost], [a:moody], [i:toxicorb], [i:flameorb]",
+            "p": []
+          }
         ]
       },
       "damage": {
         "title": "Damage",
         "items": [
-          "Damage is randomly one of 16 rolls between 85% and 100%. If all 16 rolls KO it is a guaranteed KO; if only some do, it is a possible (random) KO.",
-          "Reflect (physical), Light Screen (special) and Aurora Veil (both) halve damage, or about 2/3 in Doubles.",
-          "Since everyone is level 50, the same move’s damage depends on the attacker’s Attack (Sp. Atk) and the target’s HP and Defense (Sp. Def)."
+          {
+            "h": "Damage rolls",
+            "p": [
+              "One of 16 values between 85% and 100%, even in the same situation",
+              "If all 16 knock out it is \"guaranteed\"; if only some do, it is a \"roll\""
+            ]
+          },
+          {
+            "h": "Screens",
+            "p": [
+              "[m:reflect] physical, [m:lightscreen] special, [m:auroraveil] both (usable only in snow)",
+              "×0.5 in singles, about ×0.67 in doubles",
+              "5 turns, or 8 with [i:lightclay]"
+            ]
+          },
+          {
+            "h": "Getting past screens",
+            "p": [
+              "Critical hits, [a:infiltrator]",
+              "[m:brickbreak], [m:psychicfangs], [m:ragingbull]: break them, then hit"
+            ]
+          }
+        ]
+      },
+      "moves": {
+        "title": "Move details",
+        "items": [
+          {
+            "h": "Protecting in a row",
+            "p": [
+              "Success drops 100% → 33% → 11%",
+              "[m:protect], [m:detect], [m:endure], [m:kingsshield], [m:spikyshield] and [m:banefulbunker] share the count"
+            ]
+          },
+          {
+            "h": "Moves that hit 2–5 times",
+            "p": ["2 hits 35%, 3 hits 35%, 4 hits 15%, 5 hits 15%", "[a:skilllink]: always 5"]
+          },
+          {
+            "h": "Sound moves",
+            "p": ["Go through substitutes", "Immune: [a:soundproof]"]
+          },
+          {
+            "h": "Powder moves",
+            "p": ["Immune: [t:grass], [a:overcoat]"]
+          },
+          {
+            "h": "Trapping",
+            "p": [
+              "[a:shadowtag], [m:meanlook], [m:block], binding moves",
+              "Can still leave: [t:ghost], [i:shedshell], [m:uturn], [m:voltswitch], [m:batonpass]"
+            ]
+          }
         ]
       },
       "doubles": {
         "title": "Double battles",
         "items": [
-          "Spread moves (all foes / all others) deal 0.75× when they hit two or more Pokémon.",
-          "Moves that hit \"all others\", like Earthquake, also hit your ally.",
-          "Helping Hand: ally’s move 1.5× power. Friend Guard: ally takes 0.75× damage.",
-          "If the chosen target faints first, a single-target move goes to the remaining foe."
+          {
+            "h": "Spread moves",
+            "p": [
+              "×0.75 when they hit two or more Pokémon",
+              "Moves like [m:earthquake] that hit everyone else also hit the ally"
+            ]
+          },
+          {
+            "h": "Supporting the ally",
+            "p": ["[m:helpinghand]: move power ×1.5", "[a:friendguard]: damage taken ×0.75"]
+          },
+          {
+            "h": "Team protection",
+            "p": ["[m:wideguard]: spread moves", "[m:quickguard]: priority moves"]
+          },
+          {
+            "h": "Redirection",
+            "p": [
+              "[m:followme], [m:ragepowder]",
+              "[a:lightningrod]: Electric moves, [a:stormdrain]: Water moves"
+            ]
+          },
+          {
+            "h": "If the target faints first",
+            "p": ["The move goes to the remaining opponent"]
+          }
         ]
       },
       "mega": {
         "title": "Mega Evolution",
         "items": [
-          "Once per battle, only for one Pokémon holding its Mega Stone.",
-          "Mega Evolution changes base stats and Ability, and for some Pokémon the type. Base HP stays the same.",
-          "Mega Stones cannot be removed or swapped (Trick and similar moves fail)."
+          {
+            "h": "Requirement",
+            "p": ["A Pokémon holding its Mega Stone", "One Pokémon per battle"]
+          },
+          {
+            "h": "What changes",
+            "p": ["Base stats (except HP) and Ability, and for some Pokémon the type"]
+          },
+          {
+            "h": "How long",
+            "p": ["Until the battle ends, even after switching out"]
+          },
+          {
+            "h": "Mega Stone",
+            "p": ["Cannot be removed or swapped by [m:knockoff], [m:trick] and so on"]
+          }
         ]
       }
     },
     "typeNote": {
       "normal": [],
-      "fire": ["Cannot be burned."],
-      "water": ["Salt Cure damage increases to 1/8."],
-      "electric": ["Cannot be paralyzed."],
+      "fire": ["Cannot be burned"],
+      "water": ["Takes 1/8 from [m:saltcure] (normally 1/16)"],
+      "electric": ["Cannot be paralyzed"],
       "grass": [
-        "Immune to powder and spore moves (Sleep Powder, Poison Powder, Stun Spore, etc.) and not redirected by Rage Powder.",
-        "Immune to Leech Seed."
+        "Immune to [m:leechseed] and powder moves ([m:sleeppowder], [m:stunspore], etc.)",
+        "Not redirected by [m:ragepowder]"
       ],
-      "ice": [
-        "Cannot be frozen.",
-        "Immune to Sheer Cold (which is also less accurate when used by non-Ice types)."
-      ],
+      "ice": ["Cannot be frozen", "Immune to [m:sheercold]"],
       "fighting": [],
       "poison": [
-        "Cannot be poisoned or badly poisoned.",
-        "Toxic never misses when used by a Poison type.",
-        "A grounded Poison type removes Toxic Spikes from its side when it switches in."
+        "Cannot be poisoned",
+        "Its own [m:toxic] never misses",
+        "Removes [m:toxicspikes] from its side when it enters on the ground"
       ],
-      "ground": ["Thunder Wave has no effect."],
+      "ground": ["Immune to [m:thunderwave]"],
       "flying": [
-        "Not grounded, so unaffected by Spikes, Toxic Spikes and Sticky Web.",
-        "Loses the Flying type on the turn it uses Roost."
+        "Not affected by [m:spikes], [m:toxicspikes] or [m:stickyweb]",
+        "Loses the Flying type on the turn it uses [m:roost]"
       ],
       "psychic": [],
       "bug": [],
       "rock": [],
       "ghost": [
-        "Can switch out despite trapping effects (Shadow Tag, binding moves, Jaw Lock, etc.), except its own Ingrain.",
-        "Curse costs 1/2 of its HP and makes the target lose 1/4 each turn (other types: Speed −1, Attack and Defense +1)."
+        "Can always switch out, ignoring trapping effects",
+        "[m:curse] works differently: costs 1/2 of its HP and deals 1/4 to the target each turn"
       ],
       "dragon": [],
-      "dark": ["Immune to status moves boosted by an opponent’s Prankster."],
-      "steel": ["Cannot be poisoned or badly poisoned.", "Salt Cure damage increases to 1/8."],
+      "dark": ["Immune to opponents' status moves boosted by [a:prankster]"],
+      "steel": ["Cannot be poisoned", "Takes 1/8 from [m:saltcure] (normally 1/16)"],
       "fairy": []
     },
     "fieldCol": "Weather · terrain · rooms",
     "typeField": {
       "normal": [],
-      "fire": ["Sun: Fire moves 1.5× / Rain: 0.5×."],
-      "water": ["Rain: Water moves 1.5× / Sun: 0.5×."],
-      "electric": [
-        "Electric Terrain: Electric moves used by grounded Pokémon 1.3×.",
-        "Rain: Thunder never misses."
-      ],
-      "grass": ["Grassy Terrain: Grass moves used by grounded Pokémon 1.3×."],
-      "ice": ["Snow: 1.5× Defense, Blizzard never misses."],
+      "fire": ["Sun: moves ×1.5", "Rain: moves ×0.5"],
+      "water": ["Rain: moves ×1.5", "Sun: moves ×0.5"],
+      "electric": ["Electric Terrain: moves ×1.3"],
+      "grass": ["Grassy Terrain: moves ×1.3"],
+      "ice": ["Snow: Defense ×1.5"],
       "fighting": [],
       "poison": [],
-      "ground": [
-        "Takes no sandstorm damage.",
-        "Grassy Terrain: Earthquake and Bulldoze deal 0.5×."
-      ],
+      "ground": ["No sandstorm damage", "Grassy Terrain: [m:earthquake] and [m:bulldoze] ×0.5"],
       "flying": [
-        "Not grounded, so unaffected by terrain.",
-        "Gravity: counts as grounded, so Ground moves hit and terrain, Spikes, etc. apply.",
-        "Rain: Hurricane never misses."
+        "Not affected by terrain",
+        "[m:gravity]: hit by Ground moves and affected by terrain"
       ],
-      "psychic": ["Psychic Terrain: Psychic moves used by grounded Pokémon 1.3×."],
+      "psychic": ["Psychic Terrain: moves ×1.3"],
       "bug": [],
-      "rock": ["Takes no sandstorm damage and gets 1.5× Sp. Def in sandstorm."],
+      "rock": ["Sandstorm: no damage, Sp. Def ×1.5"],
       "ghost": [],
-      "dragon": ["Misty Terrain: grounded Pokémon take 0.5× from Dragon moves."],
+      "dragon": ["Misty Terrain: moves ×0.5"],
       "dark": [],
-      "steel": ["Takes no sandstorm damage."],
+      "steel": ["No sandstorm damage"],
       "fairy": []
-    }
+    },
+    "group": {
+      "base": "Basics",
+      "state": "Pokémon conditions",
+      "field": "Weather & field",
+      "flow": "Battle flow"
+    },
+    "critCol": "Crit stage",
+    "critChance": "Chance",
+    "critSure": "Always",
+    "rankCol": "Stage",
+    "rankMain": "Atk / Def / Sp. Atk / Sp. Def / Speed",
+    "rankAcc": "Accuracy / Evasion",
+    "prioTitle": "Priority table",
+    "prioHint": "Every move not listed here has priority 0",
+    "prioCol": "Priority",
+    "prioMoves": "Moves"
   },
   "usageStats": {
     "title": "Usage Stats",

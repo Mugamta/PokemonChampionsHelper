@@ -55,6 +55,9 @@ export interface MonState {
   abilityKnown?: boolean
   ability?: string
   seedFrom?: number | null // 씨뿌리기를 심은 상대의 칸 (턴 끝 흡수를 받는 쪽)
+  heldBy?: Record<string, number> // 헤롱헤롱·교체 제한(조이기류·문어굳히기)을 건 상대 (로스터 인덱스) — 그 상대가 물러나면 풀림
+  tightBand?: boolean // 조임밴드로 건 조이기류 (턴 끝 1/6)
+  syrupUsed?: boolean // 감미로운꿀을 이미 뿌림 (배틀마다 한 번)
   status: Status
   toxicTurn: number // 맹독 경과 턴 / 잠듦·얼음이면 행동하지 못한 턴 수
   restSleep?: boolean // 잠자기로 잠듦 (정확히 2턴 자고 3번째 턴에 깸)
@@ -69,7 +72,7 @@ export interface MonState {
   bondUsed?: boolean // 유대변화를 이미 씀 (배틀마다 한 번)
   // 변신(메타몽): 복사한 대상과 그때의 폼. 물러나면 풀린다
   transform: { side: BattleSide; idx: number; megaOn: boolean; alt: boolean } | null
-  timesHit: number // 공격을 맞은 횟수 (분노의주먹). 교체해도 유지
+  timesHit: number // 공격을 맞은 횟수 (분노의주먹). 물러나면 0 (챔피언스. 본가는 유지)
   lastFailed: boolean // 지난 기술이 빗나감·실패 (분함의발구르기·열불내기)
   // 이번 턴 기록 (턴 시작 때 초기화): 맞음(승부굳히기) / 능력 하락(분풀이) / 받은 데미지 HP(카운터·미러코트·메탈버스트)
   turnDamaged: boolean
@@ -277,6 +280,7 @@ export const VOLATILE_GROUPS: { label: string; items: string[] }[] = [
       'nightmare',
       'curse',
       'charge',
+      'flashfire',
       'focusenergy',
       'stockpile',
       'yawn',
@@ -305,6 +309,7 @@ export const VOLATILE_DURATION: Record<string, number | null> = {
   nightmare: null,
   curse: null,
   charge: null,
+  flashfire: null, // 타오르는불꽃 발동: 물러날 때까지 불꽃 기술 1.5배
   focusenergy: null, // 기충전: 물러날 때까지
   stockpile: null, // 비축: 값 = 횟수 (1~3)
   aquaring: null,
@@ -474,6 +479,7 @@ export const FOE_TARGETS = new Set([
   'normal',
   'any',
   'randomNormal',
+  'adjacentFoe',
   'allAdjacentFoes',
   'allAdjacent',
   'foeSide',
@@ -496,6 +502,12 @@ export const WAKE_CHANCE: Record<'slp' | 'frz' | 'rest', number[]> = {
   frz: [25, 25, 100],
   rest: [0, 0, 100], // 잠자기
 }
+// 일찍기상: 잠듦이 두 배로 빨리 줄어듦
+const EARLY_BIRD = { slp: [33, 100, 100], rest: [0, 100, 100] }
+export const wakeTable = (status: 'slp' | 'frz', rest: boolean, ability?: string) =>
+  status === 'frz'
+    ? WAKE_CHANCE.frz
+    : (ability === 'earlybird' ? EARLY_BIRD : WAKE_CHANCE)[rest ? 'rest' : 'slp']
 // 맞히면 무작위 상태이상 하나를 거는 기술 (데이터에 확률 효과로 들어 있지 않음)
 export const RANDOM_STATUS_MOVES: Record<string, Exclude<Status, ''>[]> = {
   triattack: ['brn', 'par', 'frz'],
@@ -513,6 +525,10 @@ export const CONTACT_STATUS_ABILITY: Record<string, string[]> = {
 export const LOAF_VOLATILES = ['mustrecharge', 'truant']
 // 교체를 막는 특수 상태 (고스트 타입은 뿌리박기 말고는 무시)
 export const TRAP_VOLATILES = ['octolock', 'jawlock', 'partiallytrapped']
+// 건 상대가 필드에서 사라지면 풀리는 특수 상태
+export const HELD_VOLATILES = [...TRAP_VOLATILES, 'attract']
+// 멘탈허브가 고치는 특수 상태
+export const MENTAL_VOLATILES = ['attract', 'taunt', 'encore', 'torment', 'disable', 'healblock']
 // 잠든 채로 쓰는 기술 (써도 깨지 않음)
 export const SLEEP_MOVES = new Set(['sleeptalk', 'snore'])
 // 다른 기술을 불러내는 기술 (행동 칸에서 나간 기술을 따로 고름)

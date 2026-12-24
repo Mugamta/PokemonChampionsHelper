@@ -149,6 +149,7 @@
             <input v-model="a.missed" type="checkbox" />
             {{ t('battle.missed') }}
           </label>
+          <span v-for="note in failNotes" :key="note" class="warn-text small">{{ note }}</span>
         </div>
         <div v-else class="amount">
           <span class="section-label amount-head"
@@ -501,6 +502,27 @@ const canBeRobbed = computed(() => {
     .some((x) => x.state === 'ask' && x.taker[0] === 'opp')
 })
 
+// 고른 변화기가 상대에게 통하지 않으면 안내 (더블 광역기는 상대마다 한 줄). 이유: 특성·타입·도구·필드 이름
+const failNotes = computed(() => {
+  const { side, slot } = props
+  const spread = props.b.N > 1 && isSpreadMove(gd.move(a.value.move))
+  return [a.value.target, ...(spread ? [1 - a.value.target] : [])].flatMap((k) => {
+    const why = props.b.statusMoveFails(side, slot, hitIdx(side, slot, k))
+    if (!why) return []
+    const name = targetName(side, k, slot)
+    if (why === 'bounce') return [t('battle.moveBounced', { name })]
+    if (why === 'immune') return [t('battle.moveFails', { name })]
+    const types = gd.data.value?.types.chart ?? {}
+    const reason =
+      why === 'psychicterrain'
+        ? gd.name('moves', why)
+        : why in types
+          ? t('battle.typeReason', { type: gd.name('types', why) })
+          : gd.name(gd.data.value?.items[why] ? 'items' : 'abilities', why)
+    return [t('battle.moveFailsBy', { name, reason })]
+  })
+})
+
 // 행동 종류를 바꾸면 입력한 HP 값은 비움 (기술 데미지 ↔ 행동 불가로 잃은 HP 는 단위가 다름)
 const setKind = (a: ActionState, kind: ActionState['kind']) => {
   if (a.kind !== kind) a.amount = null
@@ -827,8 +849,9 @@ const subText = (side: BattleSide, slot: number, k: number) => {
 }
 .amount-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
 .crit.sure {
   cursor: default;

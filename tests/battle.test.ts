@@ -1729,11 +1729,17 @@ describe('상태이상 규칙 (챔피언스)', () => {
     b.sendOut('opp', 0, 0)
     mon(b, 'mine', 0).volatiles.curse = 1
     mon(b, 'opp', 0).volatiles.saltcure = 1
-    expect(b.residualPlan('mine', 0)).toContainEqual({ key: 'curse', frac: -1 / 4 })
-    expect(b.residualPlan('opp', 0)).toContainEqual({ key: 'saltcure', frac: -1 / 8 })
+    expect(b.residualPlan('mine', 0)).toContainEqual(
+      expect.objectContaining({ key: 'curse', frac: -1 / 4 }),
+    )
+    expect(b.residualPlan('opp', 0)).toContainEqual(
+      expect.objectContaining({ key: 'saltcure', frac: -1 / 8 }),
+    )
     delete mon(b, 'mine', 0).volatiles.curse
     mon(b, 'mine', 0).volatiles.saltcure = 1
-    expect(b.residualPlan('mine', 0)).toContainEqual({ key: 'saltcure', frac: -1 / 16 })
+    expect(b.residualPlan('mine', 0)).toContainEqual(
+      expect.objectContaining({ key: 'saltcure', frac: -1 / 16 }),
+    )
   })
   it('길동무: 다음 기술 전까지 공격으로 쓰러지면 공격한 쪽도 쓰러짐', () => {
     const b = setup('single', [slot('gengar')], [slot('garchomp')])

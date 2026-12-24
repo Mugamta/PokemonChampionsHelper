@@ -193,6 +193,7 @@ const onReset = () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .vs-layout {
   display: grid;

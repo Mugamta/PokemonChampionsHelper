@@ -9,6 +9,7 @@ import {
   BASE_TURNS,
   ENTRY_MESSAGE,
   EXTENDED_TURNS,
+  HELD_VOLATILES,
   INTIMIDATE_IMMUNE,
   NO_TYPE_CHANGE,
   PRIMAL_ABILITY,
@@ -56,6 +57,20 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     cureBerry,
   } = b
 
+  // 헤롱헤롱·교체 제한을 건 포켓몬이 필드에서 사라지면(교체·기절) 풀림. 누가 걸었는지 모르면(직접 켬) 싱글에서만
+  function releaseHeld(side: BattleSide, idx: number) {
+    const foe = foeOf(side)
+    for (const fi of state.value!.sides[foe].active) {
+      if (fi == null) continue
+      const fm = mon(foe, fi)
+      for (const k of HELD_VOLATILES)
+        if (fm.volatiles[k] && (fm.heldBy?.[k] ?? (N === 1 ? idx : -1)) === idx) {
+          delete fm.volatiles[k]
+          delete fm.heldBy?.[k]
+        }
+    }
+  }
+
   // how: 'switch' = 실제 교체 (물러남·등장 효과, 설치기), 'correct' = 정정 (필드에 있는 포켓몬만 바꾸고 효과 없음)
   // defer: 등장 특성을 바로 발동하지 않음 (함께 등장하는 포켓몬과 스피드 순으로 따로 발동)
   function sendOut(
@@ -76,13 +91,15 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       return
     }
     // 선두를 고르는 중에 바꾸면, 앞서 고른 포켓몬의 위협으로 바뀐 상대 랭크와 그 포켓몬으로의 변신을 되돌린다
-    if (lead && prev != null)
+    if (lead && prev != null) {
+      mon(side, prev).syrupUsed = false
       for (const fi of s.sides[foeOf(side)].active) {
         if (fi == null) continue
         const fm = mon(foeOf(side), fi)
         fm.boosts = zeroBoosts()
         if (fm.transform?.side === side && fm.transform.idx === prev) fm.transform = null
       }
+    }
     if (prev != null) {
       const out = sd.mons[prev]!
       out.boosts = zeroBoosts() // 교체 시 랭크·특수 상태 초기화
@@ -92,6 +109,8 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       out.transform = null // 변신은 물러나면 풀린다
       Object.assign(out, NO_TYPE_CHANGE) // 바뀐 타입도
       out.tfPpUsed = {}
+      out.timesHit = 0 // 분노의주먹 횟수 (챔피언스는 물러나면 처음부터)
+      releaseHeld(side, prev)
       // 배틀 폼: 팔라피는 한 번 물러나면 마이티폼으로 고정, 킬가르도는 물러나면 실드폼, 모르페코는 배부른모양
       const outAbility = resolveAt(side, prev)?.ability
       if (outAbility === 'zerotohero') out.alt = true
@@ -134,6 +153,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
       s.sides[foe].active.forEach((fi, fSlot) => {
         if (fi == null) return
         if (resolveAt(foe, fi)?.ability === 'intimidate') intimidate(foe, fi, idx)
+        if (resolveAt(foe, fi)?.ability === 'supersweetsyrup') syrup(foe, fi, idx)
         if (
           !mon(foe, fi).transform &&
           ownAbility(foe, fi) === 'imposter' &&
@@ -254,12 +274,25 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     }
   }
 
+  // 감미로운꿀: 배틀에서 처음 나올 때 상대 필드 전체(onlyTarget 지정 시 그 포켓몬만)의 회피 −1 (대타면 무효)
+  function syrup(side: BattleSide, idx: number, onlyTarget?: number) {
+    const foe = foeOf(side)
+    for (const fi of state.value!.sides[foe].active) {
+      if (fi == null || isFainted(foe, fi) || (onlyTarget != null && fi !== onlyTarget)) continue
+      if (!mon(foe, fi).volatiles.substitute) statChange(foe, fi, 'evasion', -1, [side, idx])
+    }
+  }
+
   // 등장 시 특성 발동 (날씨/필드/위협). 원시 날씨는 다른 날씨로 덮이지 않는다.
   // entering = 실제 등장/메가진화 (메가 미리보기 토글에서는 위협을 발동하지 않음)
   function onEnter(side: BattleSide, idx: number, entering = false) {
     onEnterField(side, idx)
     const ab = resolveAt(side, idx)?.ability
     if (entering && ab === 'intimidate') intimidate(side, idx)
+    if (entering && ab === 'supersweetsyrup' && !mon(side, idx).syrupUsed) {
+      mon(side, idx).syrupUsed = true
+      syrup(side, idx)
+    }
     // 특상(메가싸리용): 특공 +1
     if (entering && ab === 'specialorder') statChange(side, idx, 'spa', 1)
     // 다운로드: 상대 필드의 방어 합 < 특방 합이면 공격, 아니면 특공 +1 (랭크 포함)
@@ -299,8 +332,8 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
     if (PRIMAL_ABILITY[ab])
       setWeather(PRIMAL_ABILITY[ab]!, { permanent: true, source: [side, idx] })
     else if (WEATHER_ABILITY[ab] && !s.weather.permanent)
-      setWeather(WEATHER_ABILITY[ab]!, { item: r.slot.item, by: [side, idx] })
-    if (TERRAIN_ABILITY[ab]) setTerrain(TERRAIN_ABILITY[ab]!, r.slot.item, [side, idx])
+      setWeather(WEATHER_ABILITY[ab]!, { item: heldItem(side, idx), by: [side, idx] })
+    if (TERRAIN_ABILITY[ab]) setTerrain(TERRAIN_ABILITY[ab]!, heldItem(side, idx), [side, idx])
   }
 
   // ── 동시 등장 ─────────────
@@ -540,6 +573,7 @@ export function createEntry(b: BattleCore & BattleOrder & BattleQueries & Battle
   }
 
   return {
+    releaseHeld,
     sendOut,
     sendOutByHand,
     entryHazards,

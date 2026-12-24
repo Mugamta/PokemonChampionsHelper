@@ -3,7 +3,7 @@
 // 상태는 localStorage 'pch-vs-v1' 에 자동 저장. 계산은 파티·배틀 화면과 같은 useTeamCalc.
 
 import { useTeamCalc, type Cell } from '~/composables/useTeamCalc'
-import { calcDamage, isSpreadMove } from '~/utils/damage'
+import { calcDamage, isSpreadMove, priorityOf } from '~/utils/damage'
 import { effectiveSpeed } from '~/utils/stats'
 import { emptySlot, STAT_KEYS } from '~/utils/types'
 import {
@@ -13,7 +13,6 @@ import {
   hpFromPct,
   vsFieldState,
   vsOrder,
-  vsPriority,
   type VsMon,
   type VsSide,
   type VsState,
@@ -182,16 +181,19 @@ export function useVs() {
     const l = speedOf('left')
     const r = speedOf('right')
     if (l == null || r == null) return null
-    const priorityOf = (side: VsSide) => {
+    const sidePriority = (side: VsSide) => {
       const m = state.value[side]
-      return vsPriority(gd.move(m.slot.moves[0]), resolved(side)!.ability, m.hpPct >= 100)
+      const move = gd.move(m.slot.moves[0])
+      const r = resolved(side)!
+      const user = calc.combatant(r, { hp: hpFromPct(r.stats.hp, m.hpPct) })
+      return move ? priorityOf(move, user, vsFieldState(state.value.field)) : 0
     }
     return {
       left: l,
       right: r,
       ...vsOrder(
-        { speed: l, priority: priorityOf('left') },
-        { speed: r, priority: priorityOf('right') },
+        { speed: l, priority: sidePriority('left') },
+        { speed: r, priority: sidePriority('right') },
         state.value.field.rooms.trickroom,
       ),
     }

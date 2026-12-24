@@ -34,15 +34,17 @@ import {
 } from '~/utils/damage'
 import { hitChance } from '~/utils/accuracy'
 import { boostMultiplier, clampBoost } from '~/utils/stats'
+import { statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import {
+  FOE_TARGETS,
   INTIMIDATE_IMMUNE,
   LOAF_VOLATILES,
   PIVOT_MOVES,
   STATUS_ABILITY_IMMUNE,
-  STATUS_TYPE_IMMUNE,
   TERRAIN_ABILITY,
   WAKE_CHANCE,
   WEATHER_ABILITY,
+  wakeTable,
   type BattleSide,
 } from '~/utils/battleState'
 import {
@@ -868,7 +870,7 @@ export function useRecommend(b: Battle) {
   const skipOf = (side: BattleSide, idx: number): Skip | undefined => {
     const m = mon(side, idx)
     if (m.status !== 'slp' && m.status !== 'frz') return undefined
-    const table = m.status === 'slp' && m.restSleep ? WAKE_CHANCE.rest : WAKE_CHANCE[m.status]
+    const table = wakeTable(m.status, !!m.restSleep, resolveAt(side, idx)?.ability)
     const now = (table[m.toxicTurn] ?? 100) / 100
     return [
       { turns: 0, p: now },
@@ -885,20 +887,17 @@ export function useRecommend(b: Battle) {
   }
 
   // ── 맞는 쪽에 생기는 효과 ─────────────
-  const statusBlocked = (status: Status, def: Combatant, move: Move, defSide: BattleSide) => {
-    if (STATUS_TYPE_IMMUNE[status]?.some((t) => def.species.types.includes(t as never))) return true
-    if (STATUS_ABILITY_IMMUNE[status]?.includes(def.ability)) return true
-    if (
-      move.flags.includes('powder') &&
-      (def.species.types.includes('grass') || def.ability === 'overcoat')
-    )
-      return true
-    if (move.id === 'thunderwave' && def.species.types.includes('ground')) return true
+  const statusBlocked = (
+    status: Exclude<Status, ''>,
+    atk: Combatant,
+    def: Combatant,
+    move: Move,
+    defSide: BattleSide,
+  ) => {
     const field = fieldFor(defSide)
-    return (
-      isGrounded(def, field) &&
-      (field.terrain === 'misty' || (status === 'slp' && field.terrain === 'electric'))
-    )
+    if (statusMoveBlock(move, atk, def, field)) return true
+    if (S().sides[defSide].screens.safeguard && atk.ability !== 'infiltrator') return true
+    return statusImmune(status, def, field, atk)
   }
   // 상태이상이 걸릴 확률: 변화기는 명중률, 공격기는 명중 × 부가효과 확률(하늘의은총 2배, 우격다짐·인분이면 없음)
   // tried: 잠들게 했을 때 이번 턴에 이미 행동하려 한 것으로 치는가 (먼저 맞혀서 이번 턴 행동을 막은 경우)
@@ -913,7 +912,7 @@ export function useRecommend(b: Battle) {
     if (dv.status) return NO_EFFECT
     const e = move.effects.find((x) => x.type === 'status' && x.target === 'target')
     if (!e || e.type !== 'status' || e.status === 'frz') return NO_EFFECT
-    if (statusBlocked(e.status, def, move, defSide)) return NO_EFFECT
+    if (statusBlocked(e.status, atk, def, move, defSide)) return NO_EFFECT
     let p = hitChance(move, atk, def, fieldFor(defSide))
     if (move.category !== 'status') {
       if (
@@ -929,7 +928,8 @@ export function useRecommend(b: Battle) {
     const cure = dv.itemGone ? undefined : CURE_BERRY[def.item || '']
     if (cure === 'any' || cure === e.status) return { p, patch: { itemGone: true } }
     const patch: Partial<View> = { status: e.status }
-    if (e.status === 'slp') patch.skip = skipDist(WAKE_CHANCE.slp, tried ? 1 : 0)
+    if (e.status === 'slp')
+      patch.skip = skipDist(wakeTable('slp', false, def.ability), tried ? 1 : 0)
     return { p, patch }
   }
   // 상태이상 > 씨뿌리기 > 앙코르 > 도발 > 하품 > 탁쳐서떨구기 순으로 하나
@@ -1045,23 +1045,19 @@ export function useRecommend(b: Battle) {
     return out
   }
 
-  // 상대에게 쓰는 변화기가 막히는가: 매직미러(반사 — 설치기는 쓴 쪽에 깔림) / 황금몸 / 심술꾸러기 변화기 → 악 타입
-  const FOE_TARGETS = new Set(['normal', 'any', 'allAdjacentFoes', 'allAdjacent', 'randomNormal'])
+  // 상대에게 쓰는 변화기가 막히는가: 매직미러(반사 — 설치기는 쓴 쪽에 깔림) / 통하지 않음 (utils/moveBlock)
   const blockOf = (
     moveId: string,
     user: Combatant | null | undefined,
     target: Combatant | null | undefined,
+    targetSide: BattleSide,
   ): '' | 'bounce' | 'block' => {
     const move = gd.move(moveId)
     if (!move || move.category !== 'status' || !user || !target) return ''
-    const foeSide = move.target === 'foeSide'
-    if (!foeSide && !FOE_TARGETS.has(move.target)) return ''
+    if (!FOE_TARGETS.has(move.target)) return ''
     const ab = MOLD_BREAKER.has(user.ability) ? '' : target.ability
     if (ab === 'magicbounce' && move.flags.includes('reflectable')) return 'bounce'
-    if (foeSide) return ''
-    if (ab === 'goodasgold') return 'block'
-    if (user.ability === 'prankster' && target.species.types.includes('dark')) return 'block'
-    return ''
+    return statusMoveBlock(move, user, target, fieldFor(targetSide)) ? 'block' : ''
   }
   // 먼저 맞히면 상대가 이번 턴 행동하지 못할 확률 (풀죽음, 잠들게 하는 변화기)
   const stopsOf = (
@@ -1945,10 +1941,10 @@ export function useRecommend(b: Battle) {
         ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest)
         : cellOf(c, opt, rest)
     }
-    // 막히는 변화기 (매직미러·황금몸·심술꾸러기 → 악): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
+    // 막히는 변화기 (매직미러 / 통하지 않음): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
     const tgtOpp = oo.kind === 'switch' ? benchView(c, 'opp', oo.to) : c.ov
     if (opt.kind === 'move' && opt.move) {
-      const bl = blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0])
+      const bl = blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0], 'opp')
       if (bl) {
         const cell = cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo)
         if (bl === 'bounce')
@@ -1958,7 +1954,7 @@ export function useRecommend(b: Battle) {
     }
     if (oo.kind === 'move' && oo.move) {
       const tgt = opt.kind === 'switch' ? benchView(c, 'mine', opt.to) : c.mv
-      const bl = blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false))
+      const bl = blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false), 'mine')
       if (bl) {
         const cell = cellOf(c, opt, { kind: 'move', move: '' })
         if (bl === 'bounce')
@@ -1976,8 +1972,8 @@ export function useRecommend(b: Battle) {
       !c.ov.taunted &&
       !TAUNT_IMMUNE.has(abilityOf('opp', c.oi))
     ) {
-      const pm = movePriority('mine', c.mi, 'taunt')
-      const po = movePriority('opp', c.oi, oo.move)
+      const pm = movePriority('mine', c.mi, 'taunt', c.mv.mega)
+      const po = movePriority('opp', c.oi, oo.move, c.ov.mega)
       if (pm !== po ? pm > po : firstOf(c.mv, c.ov, c.mi, c.env) >= 0.5)
         return cellOf(c, opt, { kind: 'move', move: '' })
     }
@@ -2266,8 +2262,8 @@ export function useRecommend(b: Battle) {
     const move = opt.move
     const fm = fxOf(move)
     const mvT = mvBase(c.mv, abilityOf('mine', mi))
-    const pm = movePriority('mine', mi, move)
-    const po = om ? movePriority('opp', oi, om) : 0
+    const pm = movePriority('mine', mi, move, c.mv.mega)
+    const po = om ? movePriority('opp', oi, om, c.ov.mega) : 0
     const pFirst = oppIn ? 1 : pm !== po ? (pm > po ? 1 : 0) : firstOf(mvT, c.ov, mi, envIn)
     const mineFirst = pFirst >= 0.5
     // 나중에 움직이는 쪽의 날씨·필드·트릭룸이 남는다

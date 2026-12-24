@@ -1,6 +1,6 @@
 // utils/vs.ts — VS 화면(1:1 계산기)의 상태 형식과 순수 계산 (필드 변환, 행동 순서)
 
-import type { FieldState } from './damage'
+import { abilityPriority, type FieldState } from './damage'
 import {
   emptySlot,
   type BoostKey,
@@ -97,15 +97,9 @@ export const vsFieldState = (f: VsField, defender?: VsMon): FieldState => ({
 export const hpFromPct = (maxHp: number, pct: number) =>
   Math.max(1, Math.min(maxHp, Math.floor((maxHp * pct) / 100)))
 
-// 우선도 (질풍날개: HP 가득일 때 비행 기술 +1 / 힐링시프트: 회복 기술 +3). 공격 기술만 고르므로 장난꾸러기는 없음
-export const vsPriority = (move: Move | null, ability: string, fullHp: boolean) => {
-  if (!move) return 0
-  let p = move.priority
-  if (ability === 'galewings' && move.type === 'flying' && fullHp) p += 1
-  if (ability === 'triage' && move.effects.some((e) => e.type === 'heal' || e.type === 'drain'))
-    p += 3
-  return p
-}
+// 필드와 상관없는 우선도 (특성만). VS 는 필드까지 보는 priorityOf 를 쓴다
+export const vsPriority = (move: Move | null, ability: string, fullHp: boolean) =>
+  move ? abilityPriority(move, ability, fullHp) : 0
 
 export interface VsOrder {
   first: VsSide | null // null = 같은 속도 (무작위)

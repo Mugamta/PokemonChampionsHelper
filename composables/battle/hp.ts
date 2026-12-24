@@ -5,9 +5,33 @@ import { isGrounded } from '~/utils/damage'
 import type { HpStep } from '~/utils/hpDisplay'
 import { clampBoost } from '~/utils/stats'
 import type { RankKey, Status } from '~/utils/types'
-import { BLOCK_FOE_DROPS, BLOCK_STAT_DROP, type BattleSide } from '~/utils/battleState'
-import type { BattleCore } from '~/composables/battle/core'
+import {
+  BLOCK_FOE_DROPS,
+  BLOCK_STAT_DROP,
+  MENTAL_VOLATILES,
+  type BattleSide,
+} from '~/utils/battleState'
+import type { BattleCore, Holder } from '~/composables/battle/core'
 import type { BattleQueries } from '~/composables/battle/queries'
+
+// ── 턴 끝 처리 순서 ─────────────
+// Showdown 의 onResidualOrder. 앞 단계부터 필드의 포켓몬 모두에게 처리한 뒤 다음 단계로 (독 데미지보다 먹다남은음식이 먼저)
+export const RESIDUAL_ORDER = {
+  weather: 1, // 날씨 데미지·회복
+  wish: 4, // 희망사항
+  grassy: 5.2, // 그래스필드 회복
+  hydration: 5.3, // 촉촉바디
+  item: 5.4, // 먹다남은음식·검은진흙
+  aquaring: 6,
+  ingrain: 7,
+  leechseed: 8,
+  poison: 9, // 독·맹독 데미지, 포이즌힐
+  burn: 10,
+  nightmare: 11,
+  curse: 12,
+  trap: 13, // 조이기류·소금절이
+  octolock: 14, // 문어굳히기 (방어·특방 −1)
+} as const
 
 export function createHp(b: BattleCore & BattleQueries) {
   const {
@@ -20,6 +44,7 @@ export function createHp(b: BattleCore & BattleQueries) {
     realHp,
     heldItem,
     statusBlocked,
+    weatherNow,
     combatantOf,
     fieldFor,
     maxPp,
@@ -68,36 +93,33 @@ export function createHp(b: BattleCore & BattleQueries) {
   //   날씨 특성: 젖은접시(비 +1/16) 아이스바디(설경 +1/16) 건조피부(비 +1/8, 쾌청 −1/8) / 포이즌힐(독 +1/8)
   //   그래스필드(땅에 있음 +1/16) / 도구: 먹다남은음식 +1/16, 검은진흙(독 타입 +1/16, 아니면 −1/8)
   //     — 상대는 도구가 확인됐을 때만 (itemKnown), 도구를 잃었거나 매직룸·서투름이면 없음
-  //   아쿠아링·뿌리박기 +1/16 / 씨뿌리기 −1/8 (심은 상대가 그만큼 회복, 해감액이면 그쪽이 데미지)
+  //   아쿠아링·뿌리박기 +1/16 (큰뿌리 1.3배) / 조이기류 −1/8 (조임밴드 −1/6) / 씨뿌리기 −1/8 (심은 상대가 그만큼 회복, 해감액이면 그쪽이 데미지)
   //   저주 −1/4 / 악몽(잠듦) −1/4 / 소금절이 −1/16 (물·강철 −1/8)
   //   모래바람 −1/16 (바위·땅·강철, 모래 특성·방진, 방진고글 제외) / 날씨부정·에어록이 필드에 있으면 날씨 효과 없음
   //   회복봉인이면 회복 없음, 매직가드면 데미지 없음
-  type Residual = { key: string; frac: number }
+  // order: 턴 끝에 처리되는 순서 (RESIDUAL_ORDER). 이 순서대로 돌려주고, 턴 적용도 단계마다 양쪽을 함께 처리한다
+  type Residual = { key: string; frac: number; order: number }
+  // 턴 끝 처리에 쓰는 날씨: 이번 턴 끝에 끝나는 날씨는 효과 없이 가라앉는다 (모래바람이 그친 턴은 데미지 없음)
+  const residualWeather = () => {
+    const w = state.value!.weather
+    return !w.permanent && w.cur + 1 >= w.total ? '' : weatherNow()
+  }
   function residualPlan(side: BattleSide, idx: number): Residual[] {
     const s = state.value!
     const m = mon(side, idx)
     const r = resolveAt(side, idx)
     if (!r || m.hp <= 0) return []
     const out: Residual[] = []
+    const O = RESIDUAL_ORDER
     const ab = r.ability
-    // 날씨부정·에어록이 필드에 있으면 날씨 효과 없음
-    const noWeather = (['mine', 'opp'] as const).some((sd) =>
-      s.sides[sd].active.some(
-        (i) =>
-          i != null &&
-          !isFainted(sd, i) &&
-          ['cloudnine', 'airlock'].includes(resolveAt(sd, i)?.ability ?? ''),
-      ),
-    )
-    // 이번 턴 끝에 끝나는 날씨는 효과 없이 가라앉는다 (모래바람이 그친 턴은 데미지 없음)
-    const ending = !s.weather.permanent && s.weather.cur + 1 >= s.weather.total
-    const w = noWeather || ending ? '' : s.weather.key
+    const w = residualWeather()
     const rain = w === 'rain' || w === 'heavyrain'
     const sun = w === 'sun' || w === 'harshsun'
-    if (ab === 'raindish' && rain) out.push({ key: 'raindish', frac: 1 / 16 })
-    if (ab === 'icebody' && w === 'snow') out.push({ key: 'icebody', frac: 1 / 16 })
-    if (ab === 'dryskin' && rain) out.push({ key: 'dryskin', frac: 1 / 8 })
-    if (ab === 'dryskin' && sun) out.push({ key: 'dryskin', frac: -1 / 8 })
+    const add = (order: number, key: string, frac: number) => out.push({ key, frac, order })
+    if (ab === 'raindish' && rain) add(O.weather, 'raindish', 1 / 16)
+    if (ab === 'icebody' && w === 'snow') add(O.weather, 'icebody', 1 / 16)
+    if (ab === 'dryskin' && rain) add(O.weather, 'dryskin', 1 / 8)
+    if (ab === 'dryskin' && sun) add(O.weather, 'dryskin', -1 / 8)
     // 모래바람: 바위·땅·강철 타입과 모래숨기·모래헤치기·모래의힘·방진·매직가드, 방진고글이면 없음
     if (
       w === 'sand' &&
@@ -105,34 +127,32 @@ export function createHp(b: BattleCore & BattleQueries) {
       !['sandveil', 'sandrush', 'sandforce', 'overcoat'].includes(ab) &&
       !(r.slot.item === 'safetygoggles' && !m.itemGone)
     )
-      out.push({ key: 'sand', frac: -1 / 16 })
-    if (ab === 'poisonheal' && (m.status === 'psn' || m.status === 'tox'))
-      out.push({ key: 'poisonheal', frac: 1 / 8 })
+      add(O.weather, 'sand', -1 / 16)
     const c = combatantOf(side, idx)
     if (s.terrain.key === 'grassy' && c && isGrounded(c, fieldFor(side, idx)))
-      out.push({ key: 'grassy', frac: 1 / 16 })
+      add(O.grassy, 'grassy', 1 / 16)
     const item = r.slot.item
     const itemOn =
       !m.itemGone && !s.rooms.magicroom && ab !== 'klutz' && (side === 'mine' || !!m.itemKnown)
-    if (itemOn && item === 'leftovers') out.push({ key: 'leftovers', frac: 1 / 16 })
+    if (itemOn && item === 'leftovers') add(O.item, 'leftovers', 1 / 16)
     if (itemOn && item === 'blacksludge')
-      out.push({
-        key: 'blacksludge',
-        frac: r.species.types.includes('poison') ? 1 / 16 : -1 / 8,
-      })
-    if (m.volatiles.aquaring) out.push({ key: 'aquaring', frac: 1 / 16 })
-    if (m.volatiles.ingrain) out.push({ key: 'ingrain', frac: 1 / 16 })
-    if (m.volatiles.leechseed) out.push({ key: 'leechseed', frac: -1 / 8 })
-    // 조이기류(김밥말이·회오리불꽃 등) 1/8
-    if (m.volatiles.partiallytrapped) out.push({ key: 'partiallytrapped', frac: -1 / 8 })
+      add(O.item, 'blacksludge', r.species.types.includes('poison') ? 1 / 16 : -1 / 8)
+    // 아쿠아링·뿌리박기는 큰뿌리면 1.3배
+    const root = itemOn && item === 'bigroot' ? 5324 / 4096 : 1
+    if (m.volatiles.aquaring) add(O.aquaring, 'aquaring', root / 16)
+    if (m.volatiles.ingrain) add(O.ingrain, 'ingrain', root / 16)
+    if (m.volatiles.leechseed) add(O.leechseed, 'leechseed', -1 / 8)
+    if (ab === 'poisonheal' && (m.status === 'psn' || m.status === 'tox'))
+      add(O.poison, 'poisonheal', 1 / 8)
     // 저주(고스트) 1/4, 악몽(잠듦) 1/4, 소금절이 1/16 (물·강철 1/8) — 챔피언스 수치
-    if (m.volatiles.curse) out.push({ key: 'curse', frac: -1 / 4 })
-    if (m.volatiles.nightmare && m.status === 'slp') out.push({ key: 'nightmare', frac: -1 / 4 })
-    if (m.volatiles.saltcure)
-      out.push({
-        key: 'saltcure',
-        frac: r.species.types.some((t) => t === 'water' || t === 'steel') ? -1 / 8 : -1 / 16,
-      })
+    if (m.volatiles.nightmare && m.status === 'slp') add(O.nightmare, 'nightmare', -1 / 4)
+    if (m.volatiles.curse) add(O.curse, 'curse', -1 / 4)
+    // 조이기류(김밥말이·회오리불꽃 등) 1/8, 건 쪽이 조임밴드면 1/6
+    if (m.volatiles.partiallytrapped) add(O.trap, 'partiallytrapped', m.tightBand ? -1 / 6 : -1 / 8)
+    if (m.volatiles.saltcure) {
+      const weak = r.species.types.some((t) => t === 'water' || t === 'steel')
+      add(O.trap, 'saltcure', weak ? -1 / 8 : -1 / 16)
+    }
     return out.filter(
       (x) => (x.frac > 0 ? !m.volatiles.healblock : ab !== 'magicguard') && x.frac !== 0,
     )
@@ -243,24 +263,29 @@ export function createHp(b: BattleCore & BattleQueries) {
     const amt = heldItem(side, userIdx) === 'bigroot' ? Math.floor((hp * 5324 + 2047) / 4096) : hp
     healHp(side, userIdx, amt)
   }
-  // log: 이 포켓몬 HP 를 바꾼 비율 (턴 끝 HP 관측용)
-  function applyResidual(side: BattleSide, idx: number, log?: HpStep[]) {
+  // 턴 끝 처리 중 한 단계(order)만. log: 이 포켓몬 HP 를 바꾼 비율 (턴 끝 HP 관측용)
+  function applyResidual(side: BattleSide, idx: number, order: number, log?: HpStep[]) {
     const s = state.value!
     for (const x of residualPlan(side, idx)) {
+      if (x.order !== order) continue
       if (mon(side, idx).hp <= 0) break
       log?.push({ frac: x.frac })
       const lost = changeHpFrac(side, idx, x.frac)
       if (x.key !== 'leechseed') continue
-      // 씨뿌리기: 심은 쪽 칸의 포켓몬이 뺏은 만큼 회복 (해감액이면 데미지)
+      // 씨뿌리기: 심은 쪽 칸의 포켓몬이 뺏은 만큼 회복 (큰뿌리 1.3배, 해감액이면 데미지)
       const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
       const act = s.sides[foe].active
       const to = act[mon(side, idx).seedFrom ?? 0] ?? act.find((i) => i != null)
       if (to == null || isFainted(foe, to)) continue
-      if (resolveAt(side, idx)?.ability === 'liquidooze') {
-        const max = maxHp(foe, to)
-        if (max) changeHpFrac(foe, to, -lost / max)
-      } else if (!mon(foe, to).volatiles.healblock) healHp(foe, to, lost)
+      absorbHeal(foe, to, side, idx, Math.round(lost))
     }
+  }
+  // 촉촉바디: 비가 오면 턴 끝에 상태이상이 나음
+  function hydrate(side: BattleSide, idx: number) {
+    const m = mon(side, idx)
+    const w = residualWeather()
+    if (resolveAt(side, idx)?.ability !== 'hydration' || (w !== 'rain' && w !== 'heavyrain')) return
+    if (m.status) Object.assign(m, { status: '', toxicTurn: 0, restSleep: false })
   }
 
   // 흡수기 (기가드레인·드레인펀치·드레인키스 등): 대상이 실제로 잃은 HP(쓰러뜨리면 남은 HP까지, 대타면 대타가 받은 만큼)의
@@ -281,13 +306,31 @@ export function createHp(b: BattleCore & BattleQueries) {
     if (dealt > 0) absorbHeal(side, userIdx, foe, tIdx, Math.max(1, Math.round(dealt * ratio)))
   }
 
-  function inflictStatus(side: BattleSide, idx: number, st: Exclude<Status, ''>, own = false) {
-    if (statusBlocked(side, idx, st, own)) return
+  // 상태이상을 검. own: 자기 도구·졸음 (신비의부적 무시), by: 건 쪽 (자기 것·독압정이면 없음)
+  // 싱크로: 상대가 건 독·맹독·마비·화상을 건 쪽에게도 (걸릴 수 있으면)
+  function inflictStatus(
+    side: BattleSide,
+    idx: number,
+    st: Exclude<Status, ''>,
+    own = false,
+    by?: Holder,
+  ) {
+    if (statusBlocked(side, idx, st, own, by)) return
     const m = mon(side, idx)
     m.status = st
     m.toxicTurn = 0
     m.restSleep = false
+    if (by && st !== 'slp' && st !== 'frz' && resolveAt(side, idx)?.ability === 'synchronize')
+      inflictStatus(by[0], by[1], st, false, [side, idx])
     cureBerry(side, idx)
+  }
+  // 멘탈허브: 헤롱헤롱·도발·앙코르·트집·사슬묶기·회복봉인에 걸리자마자 모두 고치고 소모
+  function mentalHerb(side: BattleSide, idx: number) {
+    const m = mon(side, idx)
+    if (heldItem(side, idx) !== 'mentalherb' || !MENTAL_VOLATILES.some((k) => m.volatiles[k]))
+      return
+    for (const k of MENTAL_VOLATILES) delete m.volatiles[k]
+    m.itemGone = true
   }
   // n 만큼 PP 를 씀 (0 아래로는 안 내려감). 과사열매: PP 가 0 이 되면 10 회복하고 소모
   function spendPp(side: BattleSide, idx: number, moveId: string, n: number) {
@@ -321,8 +364,10 @@ export function createHp(b: BattleCore & BattleQueries) {
     eatBerry,
     absorbHeal,
     applyResidual,
+    hydrate,
     drainHeal,
     inflictStatus,
+    mentalHerb,
     spendPp,
     inflictYawn,
   }

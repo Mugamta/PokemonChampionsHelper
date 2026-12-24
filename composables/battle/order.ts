@@ -2,7 +2,13 @@
 // 스피드와 행동 순서: 실전 스피드·우선도 → 이번 턴 기술 순서(turnOrder), 맞는 포켓몬(hitTarget), 그때의 공격 보정(actionOpts),
 // 이번 턴 앞선 행동의 확정 효과(turnStateBefore, 예상용), 상대 스피드 구간·선후공 판정(speedOrder). 상태를 바꾸지 않는다.
 
-import { isSpreadMove, type Combatant, type DamageOptions, type FieldState } from '~/utils/damage'
+import {
+  isSpreadMove,
+  priorityOf,
+  type Combatant,
+  type DamageOptions,
+  type FieldState,
+} from '~/utils/damage'
 import { clampBoost, effectiveSpeed } from '~/utils/stats'
 import {
   compareSpeed,
@@ -20,7 +26,7 @@ import {
   INTIMIDATE_IMMUNE,
   parseBoostKey,
   slowStartOn,
-  WAKE_CHANCE,
+  wakeTable,
   zeroBoosts,
   type BattleSide,
   type TurnEntry,
@@ -50,6 +56,8 @@ export function createOrder(b: BattleCore) {
     spreadActive,
     hitsAlly,
     statusBlocked,
+    moveBlockedBy,
+    bouncesBack,
     behindSub,
   } = b
 
@@ -79,21 +87,13 @@ export function createOrder(b: BattleCore) {
       tailwind: !!s.sides[side].screens.tailwind || winds.has(side),
     })
   }
-  // 우선도 (장난꾸러기: 변화기 +1 / 질풍날개: HP 가득일 때 비행 기술 +1 / 힐링시프트: 회복 기술 +3)
-  const movePriority = (side: BattleSide, idx: number, moveId: string) => {
+  // 우선도 (특성·그래스필드 반영 — utils/damage priorityOf). mega: 메가진화 여부 지정, 생략하면 이번 턴 입력대로
+  //   (메가진화는 기술보다 먼저라, 메가 폼의 특성으로 우선도가 정해진다)
+  const movePriority = (side: BattleSide, idx: number, moveId: string, mega?: boolean) => {
     const mv = gd.move(moveId)
-    if (!mv) return 0
-    const ab = resolveAt(side, idx)?.ability
-    let p = mv.priority
-    if (ab === 'prankster' && mv.category === 'status') p += 1
-    if (
-      ab === 'galewings' &&
-      mv.type === 'flying' &&
-      mon(side, idx).hp >= (side === 'mine' ? maxHp(side, idx) : 100)
-    )
-      p += 1
-    if (ab === 'triage' && mv.effects.some((e) => e.type === 'heal' || e.type === 'drain')) p += 3
-    return p
+    const slot = state.value!.sides[side].active.indexOf(idx)
+    const user = combatantOf(side, idx, mega ?? (slot < 0 ? undefined : turnMega(side, slot, idx)))
+    return mv && user ? priorityOf(mv, user, fieldFor(side, idx)) : 0
   }
   // 이번 턴 메가진화하는 포켓몬은 메가 폼 기준
   const turnMega = (side: BattleSide, slot: number, idx: number) => {
@@ -159,7 +159,8 @@ export function createOrder(b: BattleCore) {
     if (e.move !== 'tailwind' || s.sides[e.side].screens.tailwind) return false
     const m = mon(e.side, e.idx)
     const asleep =
-      m.status === 'slp' && WAKE_CHANCE[m.restSleep ? 'rest' : 'slp'][m.toxicTurn] === 0
+      m.status === 'slp' &&
+      wakeTable('slp', !!m.restSleep, resolveAt(e.side, e.idx)?.ability)[m.toxicTurn] === 0
     return !s.actions[e.side][e.slot]!.missed && !asleep && !stoppedBefore(e, done)
   }
   const planOrder = (): OrderItem[] => {
@@ -377,7 +378,7 @@ export function createOrder(b: BattleCore) {
   // 이건 예상(이번 턴 예상 흐름·행동 칸 예상 데미지·입력 경고)용이다. 반영하는 것:
   //   - 교체로 나오는 포켓몬의 위협 (기술보다 먼저)
   //   - 먼저 행동하는 기술의 확정 효과·확률 100% 부가효과 (applyMoveEffects 와 같은 조건: 빗나감·데미지 0·상성 무효·대타·
-  //     인분·우격다짐·황금몸이면 없음): 랭크(심술꾸러기·클리어바디류·오기·승기), 상태이상, 벽(리플렉터·빛의장막·오로라베일), 날씨, 필드, 흑안개
+  //     인분·우격다짐·통하지 않는 변화기(utils/moveBlock)·매직미러면 없음): 랭크(심술꾸러기·클리어바디류·오기·승기), 상태이상, 벽(리플렉터·빛의장막·오로라베일), 날씨, 필드, 흑안개
   //   - 행동 칸에서 체크한 "이번 턴 확률 효과"의 상태이상
   interface TurnSnapshot {
     boosts: Map<string, Partial<BoostTable>>
@@ -404,8 +405,13 @@ export function createOrder(b: BattleCore) {
       return snap.boosts.get(k)!
     }
     const statusOf = (sd: BattleSide, i: number) => snap.status.get(key(sd, i)) ?? mon(sd, i).status
-    const setStatus = (sd: BattleSide, i: number, st: Exclude<Status, ''>) => {
-      if (!statusOf(sd, i) && !statusBlocked(sd, i, st)) snap.status.set(key(sd, i), st)
+    const setStatus = (
+      sd: BattleSide,
+      i: number,
+      st: Exclude<Status, ''>,
+      by: readonly [BattleSide, number],
+    ) => {
+      if (!statusOf(sd, i) && !statusBlocked(sd, i, st, false, by)) snap.status.set(key(sd, i), st)
     }
     // statChange 와 같은 규칙 (상태를 바꾸지 않는 사본)
     const change = (sd: BattleSide, i: number, k: RankKey, delta: number, byFoe: boolean) => {
@@ -443,6 +449,7 @@ export function createOrder(b: BattleCore) {
       if (!a || a.kind !== 'move' || a.missed || !move || isFainted(e.side, e.idx)) continue
       const foe = foeOf(e.side)
       const user = resolveAt(e.side, e.idx)
+      const by = [e.side, e.idx] as const
       const damaging = move.category !== 'status'
       // 맞은 상대 칸 (입력한 데미지가 0 이면 안 맞음, 공격기는 상성 무효 제외)
       const hits: number[] = []
@@ -454,7 +461,7 @@ export function createOrder(b: BattleCore) {
           const atkC = combatantOf(e.side, e.idx, undefined, true)
           const defC = combatantOf(foe, t)
           if (atkC && defC && calc.cell(e.move, atkC, defC, fieldFor(foe, t))?.immune) return
-        } else if (resolveAt(foe, t)?.ability === 'goodasgold') return
+        } else if (bouncesBack(e.move, by, [foe, t]) || moveBlockedBy(e.move, by, [foe, t])) return
         hits.push(t)
       }
       if (move.target !== 'self') {
@@ -478,7 +485,7 @@ export function createOrder(b: BattleCore) {
             if (ef.type === 'boost') {
               for (const [k, v] of Object.entries(ef.stats))
                 if (k in zeroBoosts()) change(foe, t, k as RankKey, v || 0, true)
-            } else setStatus(foe, t, ef.status)
+            } else setStatus(foe, t, ef.status, by)
           }
         } else if (ef.type === 'side' && ['reflect', 'lightscreen', 'auroraveil'].includes(ef.key))
           snap.screens[ef.side === 'self' ? e.side : foe].add(ef.key)
@@ -503,7 +510,7 @@ export function createOrder(b: BattleCore) {
           if (blocked(t)) continue
           if (bk?.target === 'target') for (const [st, v] of bk.stats) change(foe, t, st, v, true)
           else if (['brn', 'par', 'psn', 'tox', 'slp', 'frz'].includes(k))
-            setStatus(foe, t, k as Exclude<Status, ''>)
+            setStatus(foe, t, k as Exclude<Status, ''>, by)
         }
       }
     }

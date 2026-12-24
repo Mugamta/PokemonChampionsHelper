@@ -34,6 +34,7 @@ export interface Combatant {
   hp?: number // 현재 HP (없으면 최대)
   floating?: boolean // 전자부유 중 (땅에 있지 않음)
   sub?: number // 대타 HP (실수치, 맞는 쪽일 때만 의미 있음)
+  flashFire?: boolean // 타오르는불꽃 발동 중 (불꽃 기술을 받음) — 불꽃 기술 1.5배
   slowStart?: boolean // 슬로스타트 5턴 안 (배틀 화면만 채움, 없으면 끝난 뒤로 계산)
   gender?: 'M' | 'F' | 'N' | '' // 성별 ('' = 모름) — 라이벌의식
 }
@@ -48,6 +49,7 @@ export interface FieldState {
   lightScreen?: boolean
   auroraVeil?: boolean
   friendGuard?: boolean // 방어 측 아군의 프렌드가드 (더블, 0.75배)
+  priorityGuard?: boolean // 방어 측 아군의 테일아머·여왕의위엄 (더블, 선공기 무효)
   wonderRoom?: boolean // 원더룸: 방어·특방 실능치를 서로 바꿔 씀 (랭크·보정 종류는 원래 능력치 기준)
   magicRoom?: boolean // 매직룸: 도구 효과 없음
 }
@@ -195,6 +197,41 @@ export const isGrounded = (c: Combatant, field: FieldState) =>
     !NOT_GROUNDED_ABILITIES.has(c.ability) &&
     c.item !== 'airballoon' &&
     !c.floating)
+
+// 접촉 판정: 원격이면 접촉하지 않음
+export const makesContact = (move: Move, ability: string) =>
+  move.flags.includes('contact') && ability !== 'longreach'
+
+// ── 우선도 ─────────────
+// 장난꾸러기(변화기 +1) / 질풍날개(HP 가득일 때 비행 +1) / 힐링시프트(회복·흡수 +3) / 그래스슬라이더(그래스필드에서 땅에 있으면 +1)
+export const abilityPriority = (move: Move, ability: string, fullHp: boolean): number => {
+  let p = move.priority
+  if (ability === 'prankster' && move.category === 'status') p += 1
+  if (ability === 'galewings' && move.type === 'flying' && fullHp) p += 1
+  if (ability === 'triage' && move.effects.some((e) => e.type === 'heal' || e.type === 'drain'))
+    p += 3
+  return p
+}
+export const priorityOf = (move: Move, user: Combatant, field: FieldState): number => {
+  const glide = move.id === 'grassyglide' && field.terrain === 'grassy' && isGrounded(user, field)
+  const fullHp = (user.hp ?? user.stats.hp) >= user.stats.hp
+  return abilityPriority(move, user.ability, fullHp) + (glide ? 1 : 0)
+}
+// 선공기(우선도 1 이상)가 막히는 이유 ('' = 안 막힘): 사이코필드(맞는 쪽이 땅에 있을 때) / 테일아머·여왕의위엄 (자신·아군, 틀깨기면 무시)
+const PRIORITY_GUARD = new Set(['armortail', 'queenlymajesty', 'dazzling'])
+export const guardsPriority = (ability: string) => PRIORITY_GUARD.has(ability)
+export const priorityBlock = (
+  move: Move,
+  attacker: Combatant,
+  defender: Combatant,
+  field: FieldState,
+): string => {
+  if (priorityOf(move, attacker, field) <= 0) return ''
+  if (field.terrain === 'psychic' && isGrounded(defender, field)) return 'psychicterrain'
+  if (attacker.ability === 'moldbreaker') return ''
+  if (guardsPriority(defender.ability)) return defender.ability
+  return field.priorityGuard ? 'armortail' : ''
+}
 
 // 헤비메탈 2배 / 라이트메탈 0.5배
 const weightOf = (c: Combatant) =>
@@ -564,6 +601,8 @@ export function calcDamage(
   if (eff.mult === 0) return zero(eff.reason)
   if ((weather === 'harshsun' && type === 'water') || (weather === 'heavyrain' && type === 'fire'))
     return zero('weather')
+  const guard = priorityBlock(move, attacker, defender, field)
+  if (guard) return zero(guard)
 
   // 고정 데미지 기술
   if (FIXED_LEVEL_MOVES.has(move.id))
@@ -754,7 +793,7 @@ function offense(
     (ab === 'rockypayload' && type === 'rock')
   )
     atkMod = chain(atkMod, M.x1_5)
-  if (ab === 'firemane' && type === 'fire') atkMod = chain(atkMod, M.x1_5)
+  if ((ab === 'firemane' || attacker.flashFire) && type === 'fire') atkMod = chain(atkMod, M.x1_5)
   if (ab === 'waterbubble' && type === 'water') atkMod = chain(atkMod, M.x2)
   if (ab === 'slowstart' && attacker.slowStart && physical) atkMod = chain(atkMod, M.x0_5)
   if (ab === 'defeatist' && aHp * 2 <= attacker.stats.hp) atkMod = chain(atkMod, M.x0_5)

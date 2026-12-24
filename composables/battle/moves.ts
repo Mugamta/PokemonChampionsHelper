@@ -8,10 +8,12 @@ import {
   hasSecondary,
   hitInfo,
   isSpreadMove,
+  makesContact,
   RESIST_BERRIES,
   type DamageOptions,
 } from '~/utils/damage'
 import { holdsOnAtFull } from '~/utils/ko'
+import { targetsFoe, TYPE_ABSORB } from '~/utils/moveBlock'
 import { applyBoost, highestStat } from '~/utils/stats'
 import { mergeScarf } from '~/utils/speedInference'
 import { drainLostRange } from '~/utils/statInference'
@@ -22,6 +24,7 @@ import {
   DEFOG_SCREENS,
   EXTENDED_TURNS,
   HAZARD_MAX,
+  HELD_VOLATILES,
   SCREEN_TURNS,
   SCREENS,
   SPIN_MOVES,
@@ -31,7 +34,7 @@ import {
   type BattleSide,
   type StatObservation,
 } from '~/utils/battleState'
-import type { BattleCore } from '~/composables/battle/core'
+import type { BattleCore, Holder } from '~/composables/battle/core'
 import type { BattleOrder } from '~/composables/battle/order'
 import type { BattleQueries } from '~/composables/battle/queries'
 import type { BattleField } from '~/composables/battle/field'
@@ -52,6 +55,9 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     quarterHp,
     behindSub,
     statusBlocked,
+    volatileBlocked,
+    moveBlockedBy,
+    bouncesBack,
     combatantOf,
     fieldFor,
     allyOf,
@@ -75,6 +81,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     speedRangesOf,
     absorbHeal,
     inflictStatus,
+    mentalHerb,
     inflictYawn,
   } = b
 
@@ -224,8 +231,8 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if (item === 'shellbell' && !mon(side, userIdx).volatiles.healblock)
       healHp(side, userIdx, Math.max(1, Math.floor(dealt / 8)))
   }
-  // 맞은 쪽 때문에 공격한 쪽이 잃는 HP: 접촉이면 까칠한피부 1/8·울퉁불퉁멧 1/6 (맞은 횟수 hits 만큼),
-  // 쓰러뜨리면 유폭(접촉) 1/4·내용물분출(맞기 전 HP 만큼). 매직가드면 없음
+  // 맞은 쪽 때문에 공격한 쪽에 생기는 것: 접촉이면 미끈미끈 스피드 −1·까칠한피부 1/8·울퉁불퉁멧 1/6 (맞은 횟수 hits 만큼),
+  // 하바네로분출 화상, 쓰러뜨리면 유폭(접촉) 1/4·내용물분출(맞기 전 HP 만큼). 매직가드면 HP 는 그대로
   function hitPunish(
     moveId: string,
     side: BattleSide,
@@ -238,11 +245,15 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     const move = gd.move(moveId)
     const ur = resolveAt(side, userIdx)
     const tr = resolveAt(foe, tIdx)
-    if (!move || !ur || !tr || isFainted(side, userIdx) || ur.ability === 'magicguard') return
+    if (!move || !ur || !tr || isFainted(side, userIdx)) return
+    const contact = makesContact(move, ur.ability)
+    if (contact && tr.ability === 'gooey') statChange(side, userIdx, 'spe', -hits, [foe, tIdx])
+    if (tr.ability === 'spicyspray') inflictStatus(side, userIdx, 'brn', false, [foe, tIdx])
+    if (ur.ability === 'magicguard') return
     const max = maxHp(side, userIdx)
     const fainted = hpBefore > 0 && mon(foe, tIdx).hp <= 0
     let lose = 0
-    if (move.flags.includes('contact')) {
+    if (contact) {
       if (tr.ability === 'roughskin' || tr.ability === 'ironbarbs')
         lose += Math.floor(max / 8) * hits
       if (heldItem(foe, tIdx) === 'rockyhelmet') lose += Math.floor(max / 6) * hits
@@ -269,7 +280,6 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
   // 도둑질·탐내다·매지션(공격한 쪽이) / 나쁜손버릇(접촉한 상대의 것을 맞은 쪽이). 빼앗는 쪽은 도구가 없어야 하고,
   // 점착(살아 있을 때)·메가스톤은 못 빼앗음.
   //   ok: 자동으로 옮김 / unknown: 상대 도구를 확정해야 옮길 수 있음 / ask: 상대가 빈손인지(또는 그 특성인지) 몰라 체크로 입력받음
-  type Holder = readonly [BattleSide, number]
   interface Theft {
     via: 'move' | 'magician' | 'pickpocket'
     taker: Holder
@@ -315,10 +325,10 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     const magician = moveId !== 'fling' && hasAbility(user, 'magician')
     if (moveId === 'thief' || moveId === 'covet') add('move', user, target, true)
     else if (magician) add('magician', user, target, magician === true)
-    const ab = resolveAt(side, userIdx)?.ability
-    const pick = move.flags.includes('contact') && hasAbility(target, 'pickpocket')
-    // 원격은 접촉하지 않고, 우격다짐으로 부가효과를 없앤 기술에는 발동 안 함
-    if (pick && ab !== 'longreach' && !(ab === 'sheerforce' && hasSecondary(move)))
+    const ab = resolveAt(side, userIdx)?.ability ?? ''
+    const pick = makesContact(move, ab) && hasAbility(target, 'pickpocket')
+    // 우격다짐으로 부가효과를 없앤 기술에는 발동 안 함
+    if (pick && !(ab === 'sheerforce' && hasSecondary(move)))
       add('pickpocket', target, user, pick === true)
     return out
   }
@@ -395,7 +405,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
       resolveAt(foe, tIdx)?.ability !== 'shielddust' &&
       resolveAt(side, userIdx)?.ability !== 'sheerforce'
     )
-      inflictStatus(foe, tIdx, st)
+      inflictStatus(foe, tIdx, st, false, [side, userIdx])
   }
 
   // ── 타입 변경 ─────────────
@@ -418,13 +428,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     for (const [sd, i] of receivers) {
       const now = typesOf(sd, i)
       const to = TYPE_SET[moveId]
-      const powder = moveId === 'magicpowder'
-      const immune =
-        powder &&
-        (now.includes('grass') ||
-          resolveAt(sd, i)?.ability === 'overcoat' ||
-          heldItem(sd, i) === 'safetygoggles')
-      if (to && !immune && now.join() !== to) setTypes(sd, i, [to])
+      if (to && now.join() !== to) setTypes(sd, i, [to])
       const add = TYPE_ADD[moveId]
       if (add && !now.includes(add)) {
         const before = mon(sd, i).addedType
@@ -528,13 +532,8 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
       whiteHerb(sd, i)
     }
   }
-  // 흡수 특성: 저수·건조피부(물), 축전(전기), 흙먹기(땅) 타입 기술을 맞으면 데미지 대신 최대 HP 1/4 회복
-  const ABSORB_TYPE: Record<string, string> = {
-    waterabsorb: 'water',
-    dryskin: 'water',
-    voltabsorb: 'electric',
-    eartheater: 'ground',
-  }
+  // 흡수 특성 (utils/moveBlock TYPE_ABSORB): 그 타입 기술(변화기도)을 맞으면 무효로 하고
+  // 최대 HP 1/4 회복(저수·건조피부·축전·흙먹기) / 능력 +1(피뢰침·마중물·전기엔진·초식) / 불꽃 강화(타오르는불꽃)
   function absorbAbility(
     moveId: string,
     side: BattleSide,
@@ -542,13 +541,22 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     foe: BattleSide,
     tIdx: number,
   ) {
-    const tr = resolveAt(foe, tIdx)
-    const want = tr ? ABSORB_TYPE[tr.ability] : undefined
-    if (!want || isFainted(foe, tIdx) || mon(foe, tIdx).volatiles.healblock) return
-    const atkC = combatantOf(side, userIdx, undefined, true)
-    const defC = combatantOf(foe, tIdx)
-    const c = atkC && defC ? calc.cell(moveId, atkC, defC, fieldFor(foe, tIdx)) : null
-    if (c?.immune && c.type === want) healHp(foe, tIdx, Math.floor(maxHp(foe, tIdx) / 4))
+    const move = gd.move(moveId)
+    const absorb = TYPE_ABSORB[resolveAt(foe, tIdx)?.ability ?? '']
+    if (!move || !absorb || isFainted(foe, tIdx)) return
+    if (move.category === 'status') {
+      const breaker = resolveAt(side, userIdx)?.ability === 'moldbreaker'
+      if (move.type !== absorb.type || !targetsFoe(move) || breaker) return
+    } else {
+      const atkC = combatantOf(side, userIdx, undefined, true)
+      const defC = combatantOf(foe, tIdx)
+      const c = atkC && defC ? calc.cell(moveId, atkC, defC, fieldFor(foe, tIdx)) : null
+      if (!c?.immune || c.type !== absorb.type) return
+    }
+    const t = mon(foe, tIdx)
+    if (absorb.heal && !t.volatiles.healblock) healHp(foe, tIdx, Math.floor(maxHp(foe, tIdx) / 4))
+    if (absorb.boost) statChange(foe, tIdx, absorb.boost, 1)
+    if (absorb.flashFire) t.volatiles.flashfire = 1
   }
 
   // 설치기를 없애거나 바꾸는 기술: 고속스핀·킬러스핀(자기 쪽) / 안개제거(양쪽 설치기 + 대상 쪽 벽 + 필드, 회피 −1) /
@@ -601,7 +609,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
   // 기술의 효과 자동 반영. targets: 맞은 상대 칸들 (광역기면 여럿), hit: 기술이 맞았는지 (빗나감·실패·데미지 0 이면 false)
   //   랭크 변화·상태이상·혼란: 확정 효과와 확률 100% 부가효과만 (나머지 확률 효과는 "이번 턴 확률 효과"로 보여 주고 직접 입력)
   //   공격기의 효과는 맞혔을 때만, 상성상 무효인 상대에게는 없음. 부가효과는 우격다짐이면 없음, 맞는 쪽 인분이면 막음
-  //   변화기는 황금몸이 막음. 반사 가능한 변화기는 매직미러가 쓴 쪽에게 되돌림 (틀깨기면 되돌리지 않음)
+  //   통하지 않는 변화기(utils/moveBlock)는 효과 없음. 반사 가능한 변화기는 매직미러가 쓴 쪽에게 되돌림 (틀깨기면 되돌리지 않음)
   function applyMoveEffects(
     moveId: string,
     side: BattleSide,
@@ -616,21 +624,24 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
     const user = resolveAt(side, userIdx)
     const damaging = move.category !== 'status'
-    // 맞은 상대 (공격기는 상성 무효 제외, 변화기는 황금몸 제외)
+    // 매직미러: 이 상대 칸이 되돌리는지
+    const self: [BattleSide, number] = [side, userIdx]
+    const bounces = (tIdx: number) => bouncesBack(moveId, self, [foe, tIdx])
+    // 맞은 상대 (무효 제외. 매직미러가 되돌린 변화기는 쓴 쪽에게 통하는지)
     const hitTargets = !hit
       ? []
       : targets.filter((tIdx) => {
-          const tr = resolveAt(foe, tIdx)
-          if (!damaging) return tr?.ability !== 'goodasgold' || move.target === 'self'
+          const target: Holder = [foe, tIdx]
+          if (!damaging)
+            return !(bounces(tIdx)
+              ? moveBlockedBy(moveId, target, self)
+              : moveBlockedBy(moveId, self, target))
           const atkC = combatantOf(side, userIdx, undefined, true)
           const defC = combatantOf(foe, tIdx)
           const c = atkC && defC ? calc.cell(moveId, atkC, defC, fieldFor(foe, tIdx)) : null
           return !c?.immune
         })
-    // 매직미러: 이 상대 칸이 되돌리는지 / 상대 필드에 거는 기술(스텔스록 등)을 되돌리는지
-    const reflectable =
-      !damaging && move.flags.includes('reflectable') && user?.ability !== 'moldbreaker'
-    const bounces = (tIdx: number) => reflectable && resolveAt(foe, tIdx)?.ability === 'magicbounce'
+    // 상대 필드에 거는 기술(스텔스록 등)을 되돌리는지
     const sideBounced = s.sides[foe].active.some(
       (i) => i != null && !isFainted(foe, i) && bounces(i),
     )
@@ -660,25 +671,30 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
               if (k in zeroBoosts()) statChange(tSide, tIdx, k as RankKey, v || 0, src, true)
             }
             whiteHerb(tSide, tIdx)
-          } else if (e.type === 'status') inflictStatus(tSide, tIdx, e.status)
+          } else if (e.type === 'status') inflictStatus(tSide, tIdx, e.status, false, src)
           else if (e.type === 'volatile' && e.status !== 'flinch') {
             // 혼란·도발·앙코르·트집·사슬묶기·헤롱헤롱·회복봉인·조이기류·문어굳히기·소금절이 (이미 걸렸으면 그대로)
-            // 마이페이스는 혼란, 둔감은 도발·헤롱헤롱 무효
+            // 막는 특성·신비의부적·미스트필드는 volatileBlocked
             const tm = mon(tSide, tIdx)
-            const ab = resolveAt(tSide, tIdx)?.ability
             // 헤롱헤롱은 서로 다른 성별일 때만 (성별을 모르면 자동으로 걸지 않고 행동 아래 체크로)
             const other = src ?? [side, userIdx]
             const immune =
-              (e.status === 'confusion' && ab === 'owntempo') ||
-              ((e.status === 'taunt' || e.status === 'attract') && ab === 'oblivious') ||
+              volatileBlocked(tSide, tIdx, e.status, src) ||
               (e.status === 'attract' && attractable(other[0], other[1], tSide, tIdx) !== 'yes')
-            if (!tm.volatiles[e.status] && !immune) tm.volatiles[e.status] = 1
+            if (!tm.volatiles[e.status] && !immune) {
+              tm.volatiles[e.status] = 1
+              if (HELD_VOLATILES.includes(e.status))
+                tm.heldBy = { ...tm.heldBy, [e.status]: other[1] }
+              if (e.status === 'partiallytrapped')
+                tm.tightBand = heldItem(...other) === 'bindingband'
+            }
             if (e.status === 'confusion') cureBerry(tSide, tIdx)
+            mentalHerb(tSide, tIdx)
           }
         }
       } else if (e.type === 'weather' && !s.weather.permanent)
-        setWeather(e.key, { item: user?.slot.item, by: [side, userIdx] })
-      else if (e.type === 'terrain') setTerrain(e.key, user?.slot.item, [side, userIdx])
+        setWeather(e.key, { item: heldItem(side, userIdx), by: self })
+      else if (e.type === 'terrain') setTerrain(e.key, heldItem(side, userIdx), self)
       else if (e.type === 'room') useRoom(e.key)
       else if (e.type === 'side') {
         // 공격기(암석액스·비검천중파): 하나라도 맞혔을 때만 (대타에 맞아도 깔림), 우격다짐이면 없음
@@ -688,7 +704,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
           if (sd.screens[e.key]) continue // 이미 있으면 실패 (남은 턴이 늘지 않음)
           const ext =
             (e.key === 'reflect' || e.key === 'lightscreen' || e.key === 'auroraveil') &&
-            user?.slot.item === 'lightclay'
+            heldItem(side, userIdx) === 'lightclay'
           sd.screens[e.key] = {
             cur: 0,
             total: ext ? EXTENDED_TURNS : (SCREEN_TURNS[e.key] ?? BASE_TURNS),
@@ -741,7 +757,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
         else inflictYawn(foe, tIdx)
       }
     if (moveId === 'chillyreception')
-      setWeather('snow', { item: user?.slot.item, by: [side, userIdx] })
+      setWeather('snow', { item: heldItem(side, userIdx), by: self })
 
     const um = mon(side, userIdx)
     hpMoveEffects(moveId, side, userIdx, hitTargets, hit, blocked)
@@ -876,10 +892,10 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
       if (ab === 'electromorphosis') t.volatiles.charge = 1
     }
     if (ab === 'sandspit' && !state.value!.weather.permanent)
-      setWeather('sand', { item, by: [tSide, targetIdx] })
+      setWeather('sand', { item: heldItem(tSide, targetIdx), by: [tSide, targetIdx] })
     // (아이스스피너는 필드가 깔린 뒤에 없앰)
     if (ab === 'seedsower' && moveId !== 'icespinner')
-      setTerrain('grassy', item, [tSide, targetIdx])
+      setTerrain('grassy', heldItem(tSide, targetIdx), [tSide, targetIdx])
     if (ab === 'toxicdebris' && physical && side !== tSide) {
       const hz = state.value!.sides[side].hazards
       hz.toxicspikes = Math.min(2, (hz.toxicspikes || 0) + hits)

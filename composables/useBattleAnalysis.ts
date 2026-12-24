@@ -849,14 +849,8 @@ export function useBattleAnalysis(b: Battle) {
   // ── 턴 종료 상태이상 데미지 예고 ─────────────
   // ── 이번 턴 확률 효과 (무작위) ─────────────
   // 입력한 기술의 부가효과 확률: 하늘의은총 2배(최대 100), 우격다짐은 없음, 맞는 쪽 인분이면 막음,
-  // 이미 상태이상이거나 타입상 걸리지 않으면 생략. 변덕레이저 30% 위력 2배. 변덕쟁이는 턴 끝 무작위 랭크 변화
-  const STATUS_IMMUNE: Record<string, string[]> = {
-    brn: ['fire'],
-    par: ['electric'],
-    psn: ['poison', 'steel'],
-    tox: ['poison', 'steel'],
-    frz: ['ice'],
-  }
+  // 이미 상태이상이거나 타입·특성·필드로 걸리지 않으면 생략 (core 의 statusBlocked·volatileBlocked).
+  // 변덕레이저 30% 위력 2배. 변덕쟁이는 턴 끝 무작위 랭크 변화
   // 턴 끝 회복·데미지의 원인 이름 (도구·특성은 이름, 필드·특수 상태는 문구 키)
   const residualSource = (key: string) =>
     key === 'grassy'
@@ -991,17 +985,18 @@ export function useBattleAnalysis(b: Battle) {
             p,
           }
           if (e.type === 'status') {
-            const tm = ti == null ? null : S().sides[foe].mons[ti]
-            const immune = STATUS_IMMUNE[e.status]?.some((ty) =>
-              target?.species.types.includes(ty as never),
-            )
-            if (!tm?.status && !immune)
+            if (ti != null && !b.statusBlocked(foe, ti, e.status, false, [side, ui]))
               out.push({
                 key: 'battle.chance.effect',
                 params: { ...base, effect: `@status.${e.status}` },
               })
           } else if (e.type === 'volatile') {
-            const key = e.status === 'flinch' ? '@battle.chance.flinch' : `@volatile.${e.status}`
+            const flinch = e.status === 'flinch'
+            const immune = flinch
+              ? target?.ability === 'innerfocus'
+              : ti != null && b.volatileBlocked(foe, ti, e.status, [side, ui])
+            if (immune) continue
+            const key = flinch ? '@battle.chance.flinch' : `@volatile.${e.status}`
             out.push({ key: 'battle.chance.effect', params: { ...base, effect: key } })
           } else if (e.type === 'boost') {
             for (const [k, v] of Object.entries(e.stats)) {

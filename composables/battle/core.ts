@@ -6,8 +6,15 @@ import { useEntry, type BattleMode } from '~/composables/useEntry'
 import { useTeamCalc, type ResolvedSlot } from '~/composables/useTeamCalc'
 import { useOppEstimate, type OppBounds } from '~/composables/useOppEstimate'
 import { useRegulation } from '~/composables/useRegulation'
-import { isGrounded, type Combatant, type DamageOptions, type FieldState } from '~/utils/damage'
+import {
+  guardsPriority,
+  isGrounded,
+  type Combatant,
+  type DamageOptions,
+  type FieldState,
+} from '~/utils/damage'
 import { hpOfPct } from '~/utils/hpDisplay'
+import { AROMA_VEIL_BLOCKS, statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import type { SpeedRanges } from '~/utils/speedInference'
 import type { Range } from '~/utils/statInference'
 import type { StatTable, Status, TeamSlot } from '~/utils/types'
@@ -19,12 +26,13 @@ import {
   NO_TYPE_CHANGE,
   slowStartOn,
   SUB_PIERCE_ABILITIES,
-  STATUS_ABILITY_IMMUNE,
-  STATUS_TYPE_IMMUNE,
   type BattleSide,
   type BattleState,
   type FormSnap,
 } from '~/utils/battleState'
+
+// 필드의 포켓몬 하나 [진영, 로스터 인덱스]
+export type Holder = readonly [BattleSide, number]
 
 // 위 층(order)에 있는 함수 — useBattle 이 조립한 뒤 채운다 (배분 추정이 상대 스피드 구간을 씀)
 export interface CoreHooks {
@@ -254,31 +262,76 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     return r.slot.item
   }
 
-  // 상태이상에 걸릴 수 없는가 (이미 상태이상 / 타입·특성 면역 / 신비의부적 / 미스트필드, 잠듦은 일렉트릭필드도 — 땅에 있을 때)
-  // own: 자기 도구(화염구슬·맹독구슬) — 신비의부적으로 막히지 않음
-  function statusBlocked(side: BattleSide, idx: number, st: Exclude<Status, ''>, own = false) {
-    const m = mon(side, idx)
-    const r = resolveAt(side, idx)
-    if (!r || m.status || m.hp <= 0) return true
-    if (STATUS_TYPE_IMMUNE[st]?.some((t) => r.species.types.includes(t as never))) return true
-    if ([...(STATUS_ABILITY_IMMUNE[st] ?? []), 'comatose', 'purifyingsalt'].includes(r.ability))
-      return true
-    const wk = state.value!.weather.key
-    if (r.ability === 'leafguard' && (wk === 'sun' || wk === 'harshsun')) return true
-    // 자신·아군의 특성: 스위트베일(잠듦) / 플라워베일(풀 타입)
-    const teamAbilities = state
+  // 필드에 있는 포켓몬(쓰러진 포켓몬 제외)의 특성들
+  const activeAbilities = (side: BattleSide) =>
+    state
       .value!.sides[side].active.filter((i): i is number => i != null && !isFainted(side, i))
-      .map((i) => resolveAt(side, i)?.ability)
-    if (st === 'slp' && teamAbilities.includes('sweetveil')) return true
-    if (st === 'slp' && r.ability !== 'soundproof' && uproarOn()) return true
-    if (r.species.types.includes('grass' as never) && teamAbilities.includes('flowerveil'))
-      return true
-    if (!own && state.value!.sides[side].screens.safeguard) return true
+      .map((i) => resolveAt(side, i)?.ability ?? '')
+  // 효과가 있는 날씨 (날씨부정·에어록이 필드에 있으면 '')
+  const weatherNow = () => {
+    const off = [...activeAbilities('mine'), ...activeAbilities('opp')].some(
+      (a) => a === 'cloudnine' || a === 'airlock',
+    )
+    return off ? '' : state.value!.weather.key
+  }
+  // 신비의부적에 막히는가 (자기 때문에 걸리는 것·틈새포착은 제외). by: 건 쪽
+  const guardedBySafeguard = (side: BattleSide, by?: Holder) =>
+    !!state.value!.sides[side].screens.safeguard &&
+    (!by || resolveAt(...by)?.ability !== 'infiltrator')
+
+  // 상태이상에 걸릴 수 없는가 (이미 상태이상 / 타입·특성·날씨·필드 면역 / 신비의부적 / 아군 특성 / 소란)
+  //   own: 자기 도구(화염구슬·맹독구슬)·졸음 — 신비의부적으로 막히지 않음
+  //   by: 건 쪽 (부식·틀깨기·틈새포착 판정)
+  function statusBlocked(
+    side: BattleSide,
+    idx: number,
+    st: Exclude<Status, ''>,
+    own = false,
+    by?: Holder,
+  ) {
+    const m = mon(side, idx)
     const c = combatantOf(side, idx)
-    const terrain = state.value!.terrain.key
-    const grounded = !!c && isGrounded(c, fieldFor(side, idx))
-    if (grounded && (terrain === 'misty' || (terrain === 'electric' && st === 'slp'))) return true
-    return false
+    if (!c || m.status || m.hp <= 0) return true
+    const byC = by ? combatantOf(...by) : null
+    if (statusImmune(st, c, { ...fieldFor(side, idx), weather: weatherNow() }, byC)) return true
+    if (st === 'slp' && c.ability !== 'soundproof' && uproarOn()) return true
+    // 자신·아군의 특성: 스위트베일(잠듦) / 플라워베일(풀 타입)
+    if (byC?.ability !== 'moldbreaker') {
+      const team = activeAbilities(side)
+      if (st === 'slp' && team.includes('sweetveil')) return true
+      if (c.species.types.includes('grass') && team.includes('flowerveil')) return true
+    }
+    return !own && guardedBySafeguard(side, by)
+  }
+  // 특수 상태가 막히는가: 마이페이스(혼란)·둔감(도발·헤롱헤롱)·아로마베일(자신·아군) / 혼란은 미스트필드(땅에 있음)·신비의부적도
+  function volatileBlocked(side: BattleSide, idx: number, key: string, by?: Holder) {
+    const c = combatantOf(side, idx)
+    if (!c) return true
+    if (key === 'confusion') {
+      if (c.ability === 'owntempo') return true
+      if (by && guardedBySafeguard(side, by)) return true
+      if (state.value!.terrain.key === 'misty' && isGrounded(c, fieldFor(side, idx))) return true
+    }
+    if ((key === 'taunt' || key === 'attract') && c.ability === 'oblivious') return true
+    const breaker = !!by && resolveAt(...by)?.ability === 'moldbreaker'
+    return AROMA_VEIL_BLOCKS.has(key) && !breaker && activeAbilities(side).includes('aromaveil')
+  }
+  // 변화기가 이 상대에게 통하지 않는 이유 ('' = 통함, utils/moveBlock). 매직미러·대타는 따로
+  function moveBlockedBy(moveId: string, user: Holder, target: Holder) {
+    const move = gd.move(moveId)
+    const uc = combatantOf(...user)
+    const tc = combatantOf(...target)
+    return move && uc && tc ? statusMoveBlock(move, uc, tc, fieldFor(...target)) : ''
+  }
+  // 매직미러가 되돌리는 변화기인가 (틀깨기면 되돌리지 않음)
+  const bouncesBack = (moveId: string, user: Holder, target: Holder) => {
+    const move = gd.move(moveId)
+    return (
+      move?.category === 'status' &&
+      move.flags.includes('reflectable') &&
+      resolveAt(...user)?.ability !== 'moldbreaker' &&
+      resolveAt(...target)?.ability === 'magicbounce'
+    )
   }
 
   // 변화기 (데미지 입력이 없는 기술)
@@ -296,11 +349,11 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   }
 
   // ── 계산용 헬퍼 ─────────────
-  // defIdx: 맞는 포켓몬 (더블에서 그 아군의 프렌드가드 판정용)
+  // defIdx: 맞는 포켓몬 (더블에서 그 아군의 프렌드가드·테일아머 판정용)
   const fieldFor = (defSide: BattleSide, defIdx?: number | null): FieldState => {
     const s = state.value!
     const scr = s.sides[defSide].screens
-    const friendGuard =
+    const allyHas = (test: (ability: string) => boolean) =>
       N > 1 &&
       defIdx != null &&
       s.sides[defSide].active.some(
@@ -308,10 +361,11 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
           i != null &&
           i !== defIdx &&
           !isFainted(defSide, i) &&
-          resolveAt(defSide, i)?.ability === 'friendguard',
+          test(resolveAt(defSide, i)?.ability ?? ''),
       )
     return {
-      friendGuard,
+      friendGuard: allyHas((a) => a === 'friendguard'),
+      priorityGuard: allyHas(guardsPriority),
       weather: s.weather.key,
       terrain: s.terrain.key,
       doubles: N > 1,
@@ -402,6 +456,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
       }),
       slowStart: active && slowStartOn(m.enteredTurn, state.value!.turn),
       floating: active && !!m.volatiles.magnetrise,
+      flashFire: active && !!m.volatiles.flashfire,
       // 대타 HP (실수치): 상대는 % 를 그 포켓몬 최대 HP 기준으로
       sub:
         active && m.volatiles.substitute
@@ -493,7 +548,12 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     canMegaEvolve,
     realHp,
     heldItem,
+    activeAbilities,
+    weatherNow,
     statusBlocked,
+    volatileBlocked,
+    moveBlockedBy,
+    bouncesBack,
     isStatusMove,
     snapshot,
     pushHistory,

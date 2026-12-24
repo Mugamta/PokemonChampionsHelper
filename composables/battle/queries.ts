@@ -2,7 +2,8 @@
 // 화면·턴 처리가 묻는 것 (상태를 바꾸지 않음): 교체할 수 있는 포켓몬·쓰러진 뒤 교체·배틀 결과, 흡수 후 HP 입력,
 // 잠듦·앙코르·PP, 입력 검증, 이번 턴 확률 효과 선택지, 혼란 자해 범위, 교체 가능 여부.
 
-import { confusionDamage } from '~/utils/damage'
+import { confusionDamage, makesContact } from '~/utils/damage'
+import { targetsFoe } from '~/utils/moveBlock'
 import type { MoveEffect, Status } from '~/utils/types'
 import {
   boostKey,
@@ -16,7 +17,7 @@ import {
   TRANSFORM_PP,
   TRAP_VOLATILES,
   VOLATILE_DURATION,
-  WAKE_CHANCE,
+  wakeTable,
   type ActionState,
   type BattleSide,
 } from '~/utils/battleState'
@@ -39,6 +40,9 @@ export function createQueries(b: BattleCore & BattleOrder) {
     allyOf,
     behindSub,
     statusBlocked,
+    volatileBlocked,
+    moveBlockedBy,
+    bouncesBack,
     combatantOf,
     fieldFor,
     attractable,
@@ -131,8 +135,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
   const wakeChance = (side: BattleSide, idx: number): number | null => {
     const m = mon(side, idx)
     if (m.status !== 'slp' && m.status !== 'frz') return null
-    const table = m.status === 'slp' && m.restSleep ? WAKE_CHANCE.rest : WAKE_CHANCE[m.status]
-    return table[m.toxicTurn] ?? 100
+    return wakeTable(m.status, !!m.restSleep, resolveAt(side, idx)?.ability)[m.toxicTurn] ?? 100
   }
   // 앙코르 중이면 쓸 수 있는 기술 (마지막으로 쓴 기술을 모르면 고정하지 않음 → '')
   const encoreMove = (side: BattleSide, idx: number) => {
@@ -222,10 +225,12 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || !user || !target || isFainted(foe, tIdx)) return []
-    // 헤롱헤롱(기술): 성별을 몰라 자동으로 걸지 못할 때만 체크로 (같은 성별·무성·둔감·이미 걸림이면 없음)
+    // 헤롱헤롱(기술): 성별을 몰라 자동으로 걸지 못할 때만 체크로 (같은 성별·무성·막는 특성·이미 걸림이면 없음)
+    const by = [side, ui] as const
     if (move.category === 'status')
       return a.move === 'attract' &&
-        target.ability !== 'oblivious' &&
+        !volatileBlocked(foe, tIdx, 'attract', by) &&
+        !moveBlockedBy(a.move, by, [foe, tIdx]) &&
         !mon(foe, tIdx).volatiles.attract &&
         attractable(side, ui, foe, tIdx) === 'maybe'
         ? ['attract']
@@ -277,8 +282,9 @@ export function createQueries(b: BattleCore & BattleOrder) {
       if (!out.has(k)) return false
       if (k === 'flinch')
         return target.ability !== 'innerfocus' && actsBefore(side, slot, foe, tIdx)
-      if (k === 'confusion') return !tm.volatiles.confusion && target.ability !== 'owntempo'
-      return !statusBlocked(foe, tIdx, k as Exclude<Status, ''>)
+      if (k === 'confusion')
+        return !tm.volatiles.confusion && !volatileBlocked(foe, tIdx, 'confusion', by)
+      return !statusBlocked(foe, tIdx, k as Exclude<Status, ''>, false, by)
     })
     return [...statuses, ...targetKeys, ...selfKeys]
   }
@@ -307,7 +313,8 @@ export function createQueries(b: BattleCore & BattleOrder) {
           if (main) out.push(boostKey('self', e.stats))
         } else if (!covered && !(chance && target.ability === 'shielddust'))
           out.push(boostKey('target', e.stats))
-      } else if (!covered && !statusBlocked(foe, tIdx, e.status)) out.push(e.status)
+      } else if (!covered && !statusBlocked(foe, tIdx, e.status, false, [side, ui]))
+        out.push(e.status)
     }
     return out
   }
@@ -322,8 +329,8 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const move = gd.move(a.move)
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
-    if (!move || !move.flags.includes('contact') || !user || !target) return []
-    if (user.ability === 'longreach' || behindSub(side, ui, foe, tIdx, a.move)) return []
+    if (!move || !user || !target || !makesContact(move, user.ability)) return []
+    if (behindSub(side, ui, foe, tIdx, a.move)) return []
     const list = CONTACT_STATUS_ABILITY[target.ability] ?? []
     const um = mon(side, ui)
     if (
@@ -336,10 +343,39 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return list.filter((k) =>
       k === 'attract'
         ? !um.volatiles.attract &&
-          user.ability !== 'oblivious' &&
+          !volatileBlocked(side, ui, 'attract', [foe, tIdx]) &&
           attractable(foe, tIdx, side, ui) !== 'no'
-        : !statusBlocked(side, ui, k as Exclude<Status, ''>),
+        : !statusBlocked(side, ui, k as Exclude<Status, ''>, false, [foe, tIdx]),
     )
+  }
+
+  // side 의 slot 변화기가 상대 tIdx 에게 통하지 않는 이유 (화면 안내용, null = 통함·변화기 아님)
+  //   'bounce' = 매직미러가 되돌림 / 'immune' = 거는 효과가 모두 막힘 (타입·특성·날씨·필드·신비의부적·이미 상태이상)
+  //   / 그 밖은 utils/moveBlock statusMoveBlock 의 이유
+  const statusMoveFails = (side: BattleSide, slot: number, tIdx: number | null): string | null => {
+    const s = state.value!
+    const a = s.actions[side][slot]
+    const ui = s.sides[side].active[slot]
+    const foe = foeOf(side)
+    if (a?.kind !== 'move' || ui == null || tIdx == null || isFainted(foe, tIdx)) return null
+    const move = gd.move(a.move)
+    if (!move || move.category !== 'status' || !targetsFoe(move)) return null
+    const by = [side, ui] as const
+    if (bouncesBack(a.move, by, [foe, tIdx])) return 'bounce'
+    const reason = moveBlockedBy(a.move, by, [foe, tIdx])
+    if (reason) return reason
+    if (a.move === 'leechseed')
+      return resolveAt(foe, tIdx)?.species.types.includes('grass') ? 'grass' : null
+    if (a.move === 'yawn') return statusBlocked(foe, tIdx, 'slp', false, by) ? 'immune' : null
+    const effects = (move.effects as MoveEffect[]).filter(
+      (e) =>
+        (e.type === 'status' || e.type === 'volatile' || e.type === 'boost') &&
+        e.target === 'target',
+    )
+    const stopped = (e: MoveEffect) =>
+      (e.type === 'status' && statusBlocked(foe, tIdx, e.status, false, by)) ||
+      (e.type === 'volatile' && volatileBlocked(foe, tIdx, e.status, by))
+    return effects.length && effects.every(stopped) ? 'immune' : null
   }
 
   // 혼란 자해 예상 데미지 [최소, 최대] (mine: 실수치, opp: 최대 HP 의 %)
@@ -354,7 +390,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
 
   // 교체할 수 없는가 (행동의 "교체"만. 유턴·볼트체인지 등 교체기는 됨)
   //   요정의자물쇠 / 문어굳히기·물고버티기·조이기류(고스트 타입은 무시) / 뿌리박기 / 상대 그림자밟기(고스트·그림자밟기 제외).
-  //   도구 아름다운허물이면 모두 무시
+  //   도구 아름다운허물·특성 도주이면 모두 무시
   const switchBlocked = (side: BattleSide, slot: number) => {
     const s = state.value!
     if (s.fairyLock > 0) return true
@@ -362,7 +398,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     if (idx == null || isFainted(side, idx)) return false
     const m = mon(side, idx)
     const r = resolveAt(side, idx)
-    if (!r || (r.slot.item === 'shedshell' && !m.itemGone)) return false
+    if (!r || r.ability === 'runaway' || (r.slot.item === 'shedshell' && !m.itemGone)) return false
     if (m.volatiles.ingrain) return true
     if (r.species.types.includes('ghost')) return false
     if (TRAP_VOLATILES.some((k) => m.volatiles[k])) return true
@@ -427,6 +463,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     possibleInflicts,
     sureInflicts,
     possibleContactInflicts,
+    statusMoveFails,
     confusionRange,
     switchBlocked,
     canSelfSwitch,

@@ -295,6 +295,7 @@ const onReset = () => {
 <style scoped>
 .head-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .head-actions .btn {

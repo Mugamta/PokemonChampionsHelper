@@ -37,7 +37,7 @@ type Side = {
   status?: Status
   boosts?: Partial<Record<'atk' | 'def' | 'spa' | 'spd' | 'spe', number>>
   hpPercent?: number
-  abilityOn?: boolean // 애널라이즈(나중 행동) / 잠복(대상 교체 등장) / 슬로스타트(5턴 안)
+  abilityOn?: boolean // 애널라이즈(나중 행동) / 잠복(대상 교체 등장) / 슬로스타트(5턴 안) / 타오르는불꽃(발동)
   alliesFainted?: number
   gender?: 'M' | 'F' | 'N'
 }
@@ -81,6 +81,7 @@ const mkOurs = (s: Side): Combatant => {
     hp: s.hpPercent ? Math.floor((stats.hp * s.hpPercent) / 100) : undefined,
     gender: s.gender,
     slowStart: s.abilityOn,
+    flashFire: s.abilityOn && s.ability === 'flashfire',
   }
 }
 function ours(c: Case) {
@@ -747,6 +748,12 @@ const cases: Case[] = [
     field: { gravity: true },
   },
   {
+    name: '타오르는불꽃 발동: 불꽃 1.5배',
+    atk: { species: 'heatran', sp: { spa: MAX }, ability: 'flashfire', abilityOn: true },
+    def: { species: 'garchomp' },
+    move: 'fireblast',
+  },
+  {
     name: '솔라빔: 비에서 절반',
     atk: { species: 'venusaur', sp: { spa: MAX } },
     def: { species: 'gyarados' },
@@ -1050,4 +1057,50 @@ it('독폭주: 독·맹독이면 물리 위력 2배 (챔피언스)', () => {
   expect(at('tox') / at('')).toBeCloseTo(2, 1)
   expect(at('psn')).toBe(at('tox'))
   expect(at('par')).toBe(at(''))
+})
+
+describe('선공기 무효', () => {
+  const base = { atk: { species: 'kingambit', sp: { atk: MAX } }, move: 'suckerpunch' }
+  const hit = (c: Partial<Case>) => ours({ name: '', def: { species: 'garchomp' }, ...base, ...c })
+  it('사이코필드(땅에 있는 상대)·테일아머·여왕의위엄이면 0 — @smogon/calc 와 같음', () => {
+    const blocked: Partial<Case>[] = [
+      { field: { terrain: 'psychic' } },
+      { def: { species: 'farigiraf', ability: 'armortail' } },
+      { def: { species: 'tsareena', ability: 'queenlymajesty' } },
+    ]
+    for (const c of blocked) {
+      expect(hit(c).r).toMatchObject({ max: 0, effectiveness: 0 })
+      expect(
+        Math.max(...smogon({ name: '', def: { species: 'garchomp' }, ...base, ...c }, 70)),
+      ).toBe(0)
+    }
+    expect(hit({ field: { terrain: 'psychic' } }).r.immuneReason).toBe('psychicterrain')
+  })
+  it('공중에 있는 상대·우선도 0 기술·틀깨기(특성만)면 그대로', () => {
+    const psychic: FieldState = { terrain: 'psychic' }
+    const tail = { species: 'farigiraf', ability: 'armortail' }
+    const breaker = { species: 'excadrill', ability: 'moldbreaker' }
+    expect(hit({ def: { species: 'dragonite' }, field: psychic }).r.max).toBeGreaterThan(0)
+    expect(hit({ move: 'kowtowcleave', field: psychic }).r.max).toBeGreaterThan(0)
+    expect(hit({ atk: breaker, def: tail }).r.max).toBeGreaterThan(0)
+    expect(hit({ atk: breaker, field: psychic }).r.max).toBe(0)
+    // 더블: 아군의 테일아머
+    expect(hit({ field: { doubles: true, priorityGuard: true } }).r.max).toBe(0)
+  })
+  it('질풍날개·그래스슬라이더도 우선도가 붙으면 막힘', () => {
+    const tail = { species: 'farigiraf', ability: 'armortail' }
+    const bird = (hpPercent?: number) =>
+      hit({
+        atk: { species: 'talonflame', ability: 'galewings', hpPercent },
+        def: tail,
+        move: 'bravebird',
+      }).r.max
+    expect(bird()).toBe(0)
+    expect(bird(50)).toBeGreaterThan(0)
+    const glide = (terrain: FieldState['terrain']) =>
+      hit({ atk: { species: 'rillaboom' }, def: tail, move: 'grassyglide', field: { terrain } }).r
+        .max
+    expect(glide('grassy')).toBe(0)
+    expect(glide('')).toBeGreaterThan(0)
+  })
 })

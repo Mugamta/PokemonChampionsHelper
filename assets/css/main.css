@@ -224,8 +224,9 @@ a {
   font-size: 15px;
   margin: 0 0 10px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   color: var(--text);
 }
 .panel-title .spacer {
