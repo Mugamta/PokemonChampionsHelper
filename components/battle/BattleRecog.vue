@@ -98,6 +98,7 @@
 
 <script setup lang="ts">
 import type { useBattle } from '~/composables/useBattle'
+import { useRecogApply } from '~/composables/useRecogApply'
 import { useScreenRecog, type BattleRecog } from '~/composables/useScreenRecog'
 import type { BattleSide } from '~/utils/battleState'
 import { readMaxHp } from '~/utils/screenRecog'
@@ -114,32 +115,12 @@ const res = ref<BattleRecog | null>(null)
 const pick = reactive<Record<BattleSide, string>>({ opp: '', mine: '' })
 const sure = reactive<Record<BattleSide, boolean>>({ opp: true, mine: true })
 
-// ── 후보: 그 진영 파티(내 쪽 = 선출한 포켓몬)와 그 메가 폼 ─────────────
-const slotsOf = (side: BattleSide) =>
-  side === 'opp' ? props.b.oppSlots.value : props.b.mineSlots.value
-const formsOf = (species: string) => [
-  species,
-  ...Object.values(gd.data.value?.pokemon ?? {})
-    .filter((p) => p.mega?.from === species)
-    .map((p) => p.id),
-]
-// 폼 id → 파티 칸 번호 (같은 종은 한 마리뿐)
-const idxOf = (side: BattleSide, id: string) => {
-  const i = slotsOf(side).findIndex((s) => !!s.species && formsOf(s.species).includes(id))
-  return i < 0 ? null : i
-}
+const { idxOf, inputs, diffOf, applyDiffs } = useRecogApply(props.b)
 
 const run = async (src: Blob | ImageBitmap) => {
   state.value = 'working'
   res.value = null
-  const input = (side: BattleSide) => ({
-    ids: slotsOf(side).flatMap((s) => (s.species ? formsOf(s.species) : [])),
-    maxHpOf: (id: string) => {
-      const i = idxOf(side, id)
-      return side === 'mine' && i != null ? props.b.maxHp('mine', i) : 0
-    },
-  })
-  const r = await sr.recognizeBattle(src, { opp: input('opp'), mine: input('mine') })
+  const r = await sr.recognizeBattle(src, inputs())
   if (r === 'notFound' || r === 'error') {
     state.value = r
     return
@@ -162,20 +143,7 @@ const hpLabel = (side: BattleSide, idx: number, hp: number) =>
   side === 'opp' ? `${Math.round(hp)}%` : `${Math.round(hp)}/${props.b.maxHp('mine', idx)}`
 const diff = (side: BattleSide) => {
   const r = res.value?.[side]
-  const s = props.b.state.value
-  const id = pick[side]
-  const idx = id ? idxOf(side, id) : null
-  if (!r || !s || idx == null) return null
-  const sd = s.sides[side]
-  const cur = sd.active[0] ?? null
-  const m = sd.mons[idx]!
-  // 메가 폼으로 보임: 상대는 메가스톤을 확정하면 되고, 내 쪽은 지닌 도구가 그 메가스톤일 때만
-  const mega =
-    !!gd.pokemon(id)?.mega &&
-    !m.megaOn &&
-    (side === 'opp' || props.b.resolveAt(side, idx, true)?.species.id === id)
-  const hp = r.hp != null && Math.round(r.hp) !== Math.round(m.hp) ? r.hp : null
-  return { idx, switchFrom: cur !== idx ? cur : undefined, mega, hp, curHp: m.hp }
+  return r ? diffOf(side, pick[side], r.hp) : null
 }
 const changes = computed(() => {
   const out: Record<BattleSide, string[]> = { opp: [], mine: [] }
@@ -218,28 +186,8 @@ const hasChange = computed(() =>
 
 // ── 적용 ─────────────
 const apply = () => {
-  const b = props.b
-  const s = b.state.value
-  if (!s) return
-  b.checkpoint()
-  for (const side of SIDES) {
-    const d = diff(side)
-    if (!d) continue
-    const m = s.sides[side].mons[d.idx]!
-    // 쓰러진 것으로 되어 있는데 화면에 나와 있으면 HP 부터 (쓰러진 포켓몬은 내보낼 수 없음)
-    if (d.hp != null && m.hp <= 0) m.hp = d.hp
-    if (d.switchFrom !== undefined)
-      b.sendOut(side, 0, d.idx, b.editMode.value ? 'correct' : 'switch')
-    if (d.mega) {
-      const stone = gd.pokemon(pick[side])?.mega?.item
-      // 상대가 메가진화했으면 그 메가스톤이 확정
-      if (side === 'opp' && stone && b.resolveAt(side, d.idx, true)?.species.id !== pick[side])
-        b.confirmItem('opp', d.idx, stone)
-      b.setMega(side, d.idx, true)
-    }
-    // 교체 효과(설치기 등)로 HP 가 바뀌었어도 화면의 HP 가 맞다
-    if (d.hp != null) m.hp = d.hp
-  }
+  props.b.checkpoint()
+  applyDiffs({ opp: diff('opp'), mine: diff('mine') })
   open.value = false
 }
 </script>

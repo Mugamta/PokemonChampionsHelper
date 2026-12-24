@@ -161,8 +161,9 @@ export function useBattle(mode: BattleMode) {
     m.hpCheck = null
   }
   // 여러 값을 한꺼번에 고치기 직전 (화면 인식 적용): 한 번에 되돌릴 수 있게 상태를 남김
-  const checkpoint = () => {
-    if (!core.isLeadPhase()) core.pushHistory()
+  // force: 선두를 고르는 단계(1턴, 기록 없음)여도 남김 → 이후 필드 변경은 선두 고르기가 아니라 교체로 다뤄진다
+  const checkpoint = (force = false) => {
+    if (force || !core.isLeadPhase()) core.pushHistory()
   }
   // 정정 모드: 필드 포켓몬 바꾸기가 교체 효과 없이 적용됨
   const editMode = useState(`battle-${mode}-edit`, () => false)

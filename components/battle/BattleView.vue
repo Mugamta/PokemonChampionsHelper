@@ -19,7 +19,19 @@
       <div class="head-actions">
         <NuxtLink :to="`/${mode}`" class="btn btn-sm">← {{ t('nav.entry') }}</NuxtLink>
         <!-- 배틀 화면 스크린샷으로 필드 포켓몬·HP 맞추기 (이름표 위치를 잰 것이 싱글뿐) -->
-        <BattleRecog v-if="b.N === 1 && !blocked && b.state.value && !b.staleReason.value" :b="b" />
+        <template v-if="canRecog">
+          <BattleRecog :b="b" />
+          <button
+            v-if="live.canCapture.value"
+            type="button"
+            class="btn btn-sm"
+            :aria-pressed="live.running.value"
+            :title="t('recog.live.buttonHint')"
+            @click="live.running.value ? live.stop() : live.start()"
+          >
+            {{ t(live.running.value ? 'recog.live.stop' : 'recog.live.start') }}
+          </button>
+        </template>
         <!-- 정정 모드: 필드 포켓몬을 바꿔도 교체 효과(설치기·등장 특성·물러남 효과) 없이 상태만 고침 -->
         <button
           v-if="b.state.value && !b.staleReason.value"
@@ -36,6 +48,8 @@
         </button>
       </div>
     </div>
+
+    <BattleLiveBar v-if="canRecog && live.running.value" :live="live" />
 
     <!-- 선출만 덜 됨: 화면을 옮기지 않고 여기서 바로 고름 (다 고르면 배틀 시작) -->
     <div v-if="blocked === 'pick'" class="panel panel-pad pick-here">
@@ -206,6 +220,7 @@
 import { useEntry, type BattleMode } from '~/composables/useEntry'
 import { useBattle } from '~/composables/useBattle'
 import { useBattleAnalysis } from '~/composables/useBattleAnalysis'
+import { useLiveRecog } from '~/composables/useLiveRecog'
 
 const props = defineProps<{ mode: BattleMode }>()
 const { t } = useI18n()
@@ -214,6 +229,7 @@ const entry = useEntry(props.mode)
 const opp = useTeam('opp')
 const b = useBattle(props.mode)
 const an = useBattleAnalysis(b)
+const live = useLiveRecog(b)
 const fit = useFitLayout()
 type TableTab = 'scenario' | 'incoming' | 'speed' | 'estimate'
 const tableTab = ref<TableTab>('scenario')
@@ -240,6 +256,9 @@ watchEffect(() => {
   if (!blocked.value) b.ensure()
 })
 const s = computed(() => b.state.value!)
+const canRecog = computed(
+  () => b.N === 1 && !blocked.value && !!b.state.value && !b.staleReason.value,
+)
 
 const mineBench = computed(() =>
   s.value.sides.mine.mons.map((_, i) => i).filter((i) => !s.value.sides.mine.active.includes(i)),

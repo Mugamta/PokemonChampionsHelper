@@ -1698,6 +1698,15 @@
     "inParty": "Same as your saved team",
     "notInParty": "Not in your saved team",
     "itemDiff": "Item differs from saved ({item})",
+    "live": {
+      "start": "Live sync",
+      "stop": "Stop live sync",
+      "buttonHint": "Share the window showing the game (such as an iPhone mirroring window) to keep the active Pokémon, Mega Evolution and HP in sync automatically",
+      "on": "Live sync on",
+      "waiting": "Waiting for the name plate",
+      "unsure": "Check this side (the Pokémon may not be in the team)",
+      "hint": "Moves, stat stages, status and weather are not read"
+    },
     "battle": {
       "button": "Screenshot",
       "buttonHint": "Sync the active Pokémon and HP from a battle screenshot",

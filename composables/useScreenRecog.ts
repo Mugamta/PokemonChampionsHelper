@@ -5,6 +5,7 @@
 // 이미지는 기기 안에서만 처리한다 (OCR 도 브라우저 안의 WebAssembly. 처음 한 번 엔진·언어 데이터를 CDN 에서 받음).
 
 import {
+  contentRect,
   findPanels,
   findPlate,
   genderMark,
@@ -14,13 +15,16 @@ import {
   matchIcons,
   matchPlate,
   readHp,
+  readHpText,
   ocrPrep,
   pickItem,
   pickWithOcr,
+  sameRegion,
   textLines,
   type RecogSide,
   type IconCandidate,
   type IconTemplate,
+  type PlateMatch,
   type Rect,
   type Rgba,
 } from '~/utils/screenRecog'
@@ -74,6 +78,8 @@ export interface PlateRecog {
   crop: string
   /** 상대 = %, 내 쪽 = 실수치 (못 읽으면 null) */
   hp: number | null
+  /** hp 를 숫자 글자로 읽음 (false = 바 길이로 잰 근삿값) */
+  hpExact: boolean
   hpText: string
 }
 /** 배틀 화면 인식의 한쪽 입력: 후보 폼 id 들, 폼의 최대 HP (내 쪽 HP 글자 확인용) */
@@ -82,6 +88,10 @@ export interface PlateSideInput {
   maxHpOf: (id: string) => number
 }
 export type BattleRecog = Record<RecogSide, PlateRecog | null>
+/** 실시간 인식용: 직전 프레임의 아이콘 비교 결과 (이름표 그림이 그대로면 다시 비교하지 않음) */
+export type PlateCache = Partial<
+  Record<RecogSide, { key: string; img: Rgba; match: PlateMatch; crop: string }>
+>
 
 // 매칭용 이미지 높이 (이보다 크면 줄임. 칸 높이 ≈ 화면 높이의 10% → 아이콘 약 50px 이면 충분하고 계산은 크기² 에 비례)
 const MATCH_HEIGHT = 480
@@ -94,6 +104,8 @@ let ocrWorker: Promise<import('tesseract.js').Worker> | null = null
 let ocrWorkerLang: OcrLang | null = null
 let digitWorker: Promise<import('tesseract.js').Worker> | null = null
 const stream = shallowRef<MediaStream | null>(null)
+// 실시간 인식: 공유 화면을 계속 재생해 두는 video (프레임마다 새로 만들면 느림)
+let liveVideo: HTMLVideoElement | null = null
 
 type Canvas2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
 function makeCanvas(
@@ -225,22 +237,35 @@ export function useScreenRecog() {
 
   // ── 인식 ─────────────
   // 이미지 → 매칭용 축소본 (높이 MATCH_HEIGHT 이하) + 그 축소본에서 잘라 data URL 로 만드는 함수. 디코딩 실패면 null
-  const prepare = async (src: Blob | ImageBitmap) => {
+  const prepare = async (src: Blob | ImageBitmap, live = false) => {
     // 스피너가 먼저 그려지도록 한 프레임 양보 (매칭은 메인 스레드에서 1초 안팎)
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+    if (!live) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
     let bmp: ImageBitmap
     try {
       bmp = src instanceof Blob ? await createImageBitmap(src) : src
     } catch {
       return null
     }
-    const scale = Math.min(1, MATCH_HEIGHT / bmp.height)
-    const W = Math.round(bmp.width * scale)
-    const H = Math.round(bmp.height * scale)
-    const { canvas, g } = makeCanvas(W, H)
-    g.imageSmoothingQuality = 'high'
-    g.drawImage(bmp, 0, 0, W, H)
-    const img: Rgba = g.getImageData(0, 0, W, H)
+    const shrink = (r: Rect) => {
+      const scale = Math.min(1, MATCH_HEIGHT / r.h)
+      const W = Math.round(r.w * scale)
+      const H = Math.round(r.h * scale)
+      const { canvas, g } = makeCanvas(W, H)
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(bmp, r.x, r.y, r.w, r.h, 0, 0, W, H)
+      const img: Rgba = g.getImageData(0, 0, W, H)
+      return { scale, canvas, img, area: r }
+    }
+    let view = shrink({ x: 0, y: 0, w: bmp.width, h: bmp.height })
+    // 공유한 창(미러링 프로그램 등)은 게임 둘레에 검은 여백·제목 표시줄이 있을 수 있음 → 게임 화면만 다시 잘라 줄임
+    if (!(src instanceof Blob)) {
+      const c = contentRect(view.img)
+      if (c.w < view.img.width || c.h < view.img.height) {
+        const k = view.scale
+        view = shrink({ x: c.x / k, y: c.y / k, w: c.w / k, h: c.h / k })
+      }
+    }
+    const { scale, canvas, img, area } = view
     const crop = async (r: Rect) => {
       const c = makeCanvas(r.w, r.h)
       c.g.drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h)
@@ -248,8 +273,8 @@ export function useScreenRecog() {
     }
     // 축소본 좌표 → 원본 좌표 (OCR 은 원본에서 자름)
     const up = (r: Rect): Rect => ({
-      x: r.x / scale,
-      y: r.y / scale,
+      x: area.x + r.x / scale,
+      y: area.y + r.y / scale,
       w: r.w / scale,
       h: r.h / scale,
     })
@@ -333,12 +358,14 @@ export function useScreenRecog() {
   /**
    * 배틀 화면 → 양쪽 이름표의 포켓몬(sides 의 후보 중) + HP. 이름표를 하나도 못 찾으면 'notFound', 이미지가 깨졌으면 'error'.
    * HP 는 바 길이로 재고, 숫자 글자(OCR)가 바와 맞으면 그 값을 쓴다 (글자 인식이 안 되면 바 값).
+   * cache = 실시간 인식(같은 화면을 되풀이해서 읽음)일 때만: 이름표 아이콘이 직전과 같으면 비교 결과를 다시 쓴다.
    */
   const recognizeBattle = async (
     src: Blob | ImageBitmap,
     sides: Record<RecogSide, PlateSideInput>,
+    cache?: PlateCache,
   ): Promise<BattleRecog | 'notFound' | 'error'> => {
-    const pre = await prepare(src)
+    const pre = await prepare(src, !!cache)
     if (!pre) return 'error'
     const { bmp, img, crop, up } = pre
     const out: BattleRecog = { opp: null, mine: null }
@@ -346,17 +373,22 @@ export function useScreenRecog() {
     for (const side of ['opp', 'mine'] as const) {
       const plate = findPlate(img, side)
       if (!plate || !sides[side].ids.length) continue
-      const templatesAt = await prepareTemplates(sides[side].ids)
-      const m = matchPlate(img, plate, templatesAt)
+      const key = sides[side].ids.join(',')
+      const old = cache?.[side]
+      const same = !!old && old.key === key && sameRegion(old.img, img, old.match.icon)
+      const m = same ? old.match : matchPlate(img, plate, await prepareTemplates(sides[side].ids))
       const id = m.candidates[0]?.id
       if (!id) continue
+      const cropUrl = same ? old.crop : await crop(m.icon)
+      if (cache && !same) cache[side] = { key, img, match: m, crop: cropUrl }
       const bar = hpBarRatio(img, plate, m.icon)
       out[side] = {
         id,
         candidates: m.candidates,
         confident: isConfident(m.candidates),
-        crop: await crop(m.icon),
+        crop: cropUrl,
         hp: readHp('', side, bar, sides[side].maxHpOf(id)),
+        hpExact: false,
         hpText: '',
       }
       reads.push({ side, r: up(hpTextRect(plate, m.icon)), bar })
@@ -366,9 +398,11 @@ export function useScreenRecog() {
       const worker = await getDigitOcr()
       for (const { side, r, bar } of reads) {
         const o = out[side]!
-        const text = (await readLine(worker, bmp, r)).trim()
+        const text = (await readLine(worker, bmp, r, whiteTextPrep)).trim()
         o.hpText = text
-        o.hp = readHp(text, side, bar, sides[side].maxHpOf(o.id))
+        const maxHp = sides[side].maxHpOf(o.id)
+        o.hpExact = readHpText(text, side, bar, maxHp) != null
+        o.hp = readHp(text, side, bar, maxHp)
       }
     } catch {
       // 글자 인식 실패 → 바로 잰 값 그대로
@@ -446,19 +480,23 @@ export function useScreenRecog() {
   }
 
   // ── 화면 공유 (캡처보드 화면 등). 한 번 허락하면 공유를 멈출 때까지 같은 화면을 다시 캡처 ─────────────
+  /** 공유할 화면을 고르게 함 (이미 공유 중이면 그대로). 취소하면 false */
+  const startCapture = async (): Promise<boolean> => {
+    if (stream.value) return true
+    try {
+      const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      s.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (stream.value === s) stream.value = null
+      })
+      stream.value = s
+      return true
+    } catch {
+      return false // 사용자가 취소
+    }
+  }
   /** 공유 중인 화면의 지금 프레임 (처음이면 공유할 화면을 고르게 함, 취소하면 null) */
   const grabFrame = async (): Promise<ImageBitmap | null> => {
-    if (!stream.value) {
-      try {
-        const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-        s.getVideoTracks()[0]?.addEventListener('ended', () => {
-          if (stream.value === s) stream.value = null
-        })
-        stream.value = s
-      } catch {
-        return null // 사용자가 취소
-      }
-    }
+    if (!(await startCapture())) return null
     const video = document.createElement('video')
     video.muted = true
     video.srcObject = stream.value
@@ -469,7 +507,31 @@ export function useScreenRecog() {
     video.srcObject = null
     return bmp
   }
+  /** 실시간 인식용 지금 프레임: 공유 화면을 계속 재생하는 video 하나에서 꺼낸다. 공유가 끝났으면 null */
+  const liveFrame = async (): Promise<ImageBitmap | null> => {
+    if (!stream.value) return null
+    try {
+      if (!liveVideo || liveVideo.srcObject !== stream.value) {
+        releaseLive()
+        liveVideo = document.createElement('video')
+        liveVideo.muted = true
+        liveVideo.srcObject = stream.value
+        await liveVideo.play()
+        await new Promise((r) => setTimeout(r, 150))
+      }
+      return await createImageBitmap(liveVideo)
+    } catch {
+      return null // 공유가 막 끝났거나 아직 첫 프레임이 없음
+    }
+  }
+  const releaseLive = () => {
+    if (!liveVideo) return
+    liveVideo.pause()
+    liveVideo.srcObject = null
+    liveVideo = null
+  }
   const stopCapture = () => {
+    releaseLive()
     stream.value?.getTracks().forEach((t) => t.stop())
     stream.value = null
   }
@@ -482,7 +544,10 @@ export function useScreenRecog() {
     recognizeSummary,
     canCapture,
     capturing: computed(() => !!stream.value),
+    startCapture,
     grabFrame,
+    liveFrame,
+    releaseLive,
     stopCapture,
   }
 }

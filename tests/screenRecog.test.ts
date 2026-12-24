@@ -19,6 +19,12 @@ import {
   readMaxHp,
   type IconTemplate,
   type Rgba,
+  contentRect,
+  hpChanged,
+  isSettled,
+  liveRead,
+  readHpText,
+  sameRegion,
 } from '~/utils/screenRecog'
 
 // ── 합성 이미지 도구 ─────────────────────────────────────────────
@@ -317,5 +323,103 @@ describe('배틀 화면 이름표', () => {
     expect(readHp('', 'mine', 0.3, 155)).toBe(47)
     expect(readMaxHp('46 / 155')).toBe(155)
     expect(readMaxHp('13%')).toBeNull()
+  })
+})
+
+// 실제 랭크배틀 화면(영어 이름, 밝은 경기장)에서 못 찾던 경우
+describe('배틀 화면 이름표: 찾기 어려운 화면', () => {
+  it('이름 글자가 커서 띠 가운데 줄이 끊겨도 찾는다', () => {
+    const img = battleScreen(2, 4, 0.6, 0.3)
+    // 띠 20px 중 가운데 7줄을 흰 글자가 넓게 덮음
+    fillRect(img, 672, 27, 90, 7, [250, 250, 250])
+    fillRect(img, 72, 395, 90, 7, [250, 250, 250])
+    for (const side of ['opp', 'mine'] as const) {
+      const plate = findPlate(img, side)
+      expect(plate, side).not.toBeNull()
+      expect(plate!.h).toBeGreaterThanOrEqual(40)
+    }
+  })
+  it('파란 경기장 바닥을 내 이름표로 보지 않는다', () => {
+    const img = battleScreen(2, 4, 0.6, 0.3)
+    const floor = canvas(800, 450, [54, 105, 227])
+    expect(findPlate(floor, 'mine')).toBeNull()
+    // 이름표 둘레만 파란 바닥으로
+    fillRect(img, 0, 293, 360, 90, [54, 105, 227])
+    fillRect(img, 190, 383, 170, 67, [54, 105, 227])
+    const plate = findPlate(img, 'mine')
+    expect(plate!.strip.y).toBeGreaterThanOrEqual(386)
+    expect(plate!.strip.y).toBeLessThanOrEqual(390)
+  })
+})
+
+describe('공유한 창', () => {
+  it('검은 여백과 제목 표시줄을 뺀다', () => {
+    const img = canvas(1000, 600, [0, 0, 0])
+    fillRect(img, 0, 0, 1000, 30, [230, 230, 230]) // 제목 표시줄
+    fillRect(img, 100, 80, 800, 450, [60, 80, 90]) // 게임
+    expect(contentRect(img)).toEqual({ x: 100, y: 80, w: 800, h: 450 })
+  })
+  it('여백이 없거나 온통 검으면 전체', () => {
+    expect(contentRect(canvas(80, 40, [60, 80, 90]))).toEqual({ x: 0, y: 0, w: 80, h: 40 })
+    expect(contentRect(canvas(80, 40, [0, 0, 0]))).toEqual({ x: 0, y: 0, w: 80, h: 40 })
+  })
+  it('같은 그림인지', () => {
+    const a = canvas(20, 20, [60, 80, 90])
+    const r = { x: 5, y: 5, w: 10, h: 10 }
+    expect(sameRegion(a, canvas(20, 20, [63, 82, 88]), r)).toBe(true)
+    expect(sameRegion(a, canvas(20, 20, [160, 80, 90]), r)).toBe(false)
+    expect(sameRegion(a, canvas(21, 20, [60, 80, 90]), r)).toBe(false)
+  })
+})
+
+describe('실시간 인식 값 고르기', () => {
+  const good = [
+    { id: 'a', score: 50 },
+    { id: 'b', score: 90 },
+  ]
+  const read = (hp: number | null, hpExact: boolean, candidates = good) =>
+    liveRead({ id: 'a', candidates, hp, hpExact })
+  it('글자로 읽은 HP 와 바로 잰 HP 를 구분한다', () => {
+    expect(read(86, true)).toEqual({ id: 'a', hp: 86, exact: true })
+    expect(read(89, false)).toEqual({ id: 'a', hp: 89, exact: false })
+  })
+  it("내 쪽 HP 글자: 기울어진 '/' 가 빠져도 최대 HP 로 나눈다", () => {
+    expect(readHpText('145217', 'mine', 0.676, 217)).toBe(145)
+    expect(readHpText('112112', 'mine', 0.993, 112)).toBe(112)
+    expect(readHpText('185', 'mine', 0.994, 185)).toBe(185)
+    expect(readHpText('217', 'mine', 0.6, 217)).toBeNull() // 최대 HP 만 읽음
+    expect(readHpText('86', 'opp', 0.891, 0)).toBe(86)
+    expect(readHpText('', 'opp', 0.5, 0)).toBeNull()
+  })
+  it('0 은 글자로 읽었을 때만 (바가 연출에 가려진 것일 수 있음)', () => {
+    expect(read(0, false)!.hp).toBeNull()
+    expect(read(0, true)!.hp).toBe(0)
+  })
+  it('아이콘이 애매하거나 후보와 다른 그림이면 쓰지 않는다', () => {
+    expect(
+      read(50, true, [
+        { id: 'a', score: 50 },
+        { id: 'b', score: 55 },
+      ]),
+    ).toBeNull()
+    expect(
+      read(50, true, [
+        { id: 'a', score: 80 },
+        { id: 'b', score: 120 },
+      ]),
+    ).toBeNull()
+  })
+  it('두 프레임 연속 같아야 확정', () => {
+    const a = { id: 'a', hp: 80, exact: true }
+    expect(isSettled(null, a)).toBe(false)
+    expect(isSettled({ ...a, hp: 85 }, a)).toBe(false)
+    expect(isSettled({ ...a }, a)).toBe(true)
+    expect(isSettled(a, null)).toBe(false)
+  })
+  it('바로 잰 근삿값은 크게 다를 때만 반영', () => {
+    expect(hpChanged({ id: 'a', hp: 86, exact: true }, 87, 100)).toBe(true)
+    expect(hpChanged({ id: 'a', hp: 89, exact: false }, 86, 100)).toBe(false)
+    expect(hpChanged({ id: 'a', hp: 70, exact: false }, 86, 100)).toBe(true)
+    expect(hpChanged({ id: 'a', hp: null, exact: false }, 86, 100)).toBe(false)
   })
 })

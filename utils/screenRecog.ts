@@ -615,9 +615,12 @@ export function genderMark(img: Rgba, p: Rect): '' | 'M' | 'F' {
 // 이름표는 ㄱ자 모양: 위쪽 넓은 띠(이름·성별) + 왼쪽 아래 아이콘 칸, 그 오른쪽에 HP 바와 HP 글자.
 // 후보는 그 진영 파티(와 메가·배틀 폼)뿐이라 아이콘의 불투명한 픽셀만 비교해도 충분하다 (이름표 바탕이 그라데이션이라 합성 비교보다 낫다).
 
+// 분홍 (212,40,119) → 띠 오른쪽·아래로 갈수록 어두운 진홍 (120,0,49)
 const isOppPlate = (r: number, g: number, b: number) =>
-  r > 140 && r - g > 90 && b > g && b < r * 0.85
-const isMinePlate = (r: number, g: number, b: number) => b > 150 && b - r > 55 && b - g > 50
+  r > 110 && r - g > 80 && b > g + 15 && b < r * 0.85
+// r ≥ g: 이름표 보라 (141,123,234 ~ 61,56,157). 경기장의 파란 바닥 (54,105,227) 을 빼기 위한 조건
+const isMinePlate = (r: number, g: number, b: number) =>
+  b > 150 && b - r > 55 && b - g > 50 && r >= g - 10
 // 이름표를 찾는 화면 영역 (비율)
 const PLATE_REGION: Record<RecogSide, [number, number, number, number]> = {
   opp: [0.55, 1, 0, 0.3],
@@ -644,14 +647,26 @@ export function findPlate(img: Rgba, side: RecogSide): Plate | null {
     const j = (y * W + x) * 4
     return f(data[j]!, data[j + 1]!, data[j + 2]!)
   }
+  // 행마다 이름표 색 픽셀 수(count)와 가장 긴 가로 구간(rows).
+  // 구간은 흰 이름 글자에 끊긴 곳을 이어 재고, 화면 폭 30% 를 넘으면 배경(이름표 띠는 15~20%)이라 0 으로 본다
+  const count: number[] = []
   const rows: number[] = []
+  const textGap = Math.max(2, Math.round(W * 0.03))
   for (let y = Y0; y < Y1; y++) {
+    const line: boolean[] = []
     let n = 0
-    for (let x = X0; x < X1; x++) if (hit(x, y)) n++
-    rows.push(n)
+    for (let x = X0; x < X1; x++) {
+      const on = hit(x, y)
+      line.push(on)
+      if (on) n++
+    }
+    count.push(n)
+    const span = Math.max(0, ...longestRuns(line, textGap).map(([p, q]) => q - p + 1))
+    rows.push(span > W * 0.3 ? 0 : span)
   }
   // 이름표 색이 조금이라도 있는 행의 덩어리 → 덩어리마다 위쪽의 넓은 행(최대의 55% 이상) = 이름 띠, 그 아래 좁은 행 = 아이콘 칸
-  const runs = longestRuns(rows.map((n) => n >= W * 0.01))
+  const runs = longestRuns(count.map((n) => n >= W * 0.005))
+  const textRows = Math.max(2, Math.round(H * 0.02))
   const found: { a: number; b: number; bottom: number }[] = []
   for (const [r0, r1] of runs) {
     let peak = 0
@@ -661,7 +676,8 @@ export function findPlate(img: Rgba, side: RecogSide): Plate | null {
     let a = r0
     while (a <= r1 && rows[a]! < wide) a++
     let b = a
-    while (b + 1 <= r1 && (rows[b + 1]! >= wide || (b + 2 <= r1 && rows[b + 2]! >= wide))) b++
+    // 이름 글자가 큰 언어(영어)는 띠 가운데 몇 줄이 글자에 끊겨 좁게 나온다 → 그만큼은 건너뛰고 이어 본다
+    for (let y = a + 1; y <= r1 && y - b <= textRows; y++) if (rows[y]! >= wide) b = y
     const L = b - a + 1
     if (L < H * 0.025) continue
     // 띠 아래 아이콘 칸 (이름표 색이 조금 있는 행)이 이어져야 이름표
@@ -682,7 +698,7 @@ export function findPlate(img: Rgba, side: RecogSide): Plate | null {
     for (let y = pick.a; y <= pick.b; y++) if (hit(x, Y0 + y)) n++
     cols.push(n >= L * 0.4)
   }
-  const xr = longestRuns(cols, Math.max(2, Math.round(L * 0.5))).sort(
+  const xr = longestRuns(cols, Math.max(2, Math.round(L * 1.2))).sort(
     (p, q) => q[1] - q[0] - (p[1] - p[0]),
   )[0]
   if (!xr) return null
@@ -838,37 +854,143 @@ export function hpTextRect(plate: Plate, icon: Rect): Rect {
 }
 
 /**
- * OCR 로 읽은 HP 글자 → 값. 상대 = % (0~100), 내 쪽 = 실수치 (최대 HP 가 maxHp 와 맞을 때만).
- * bar = 바로 잰 비율 — 글자가 바와 크게 다르면(오독) 바 값을 쓴다. 둘 다 없으면 null
+ * OCR 로 읽은 HP 글자 → 값. 상대 = % (0~100), 내 쪽 = 실수치. 못 읽었거나 바로 잰 비율(bar)과 크게 다르면(오독) null.
+ * 내 쪽은 기울어진 '/' 가 자주 빠진다: "145217" = 145/217 (최대 HP 를 알고 있으므로 뒤를 떼어 냄), "185" = 앞 숫자만 읽힘
  */
-export function readHp(
+export function readHpText(
   text: string,
   side: RecogSide,
   bar: number | null,
   maxHp: number,
 ): number | null {
   const t = text.replace(/[oO]/g, '0').replace(/[lI|]/g, '1').replace(/\s+/g, '')
-  const fromBar =
-    bar == null ? null : side === 'opp' ? Math.round(bar * 100) : Math.round(bar * maxHp)
-  const near = (v: number, full: number) => fromBar == null || Math.abs(v - fromBar) <= full * 0.12
+  const full = side === 'opp' ? 100 : maxHp
+  const near = (v: number) => bar == null || Math.abs(v - Math.round(bar * full)) <= full * 0.12
   if (side === 'opp') {
     const m = t.match(/(\d{1,3})%?/)
     const v = m ? Number(m[1]) : NaN
-    if (v >= 0 && v <= 100 && near(v, 100)) return v
-    return fromBar
+    return v >= 0 && v <= 100 && near(v) ? v : null
   }
   const m = t.match(/(\d{1,3})\/(\d{1,3})/)
   if (m) {
     const cur = Number(m[1])
-    const max = Number(m[2])
-    if (max === maxHp && cur <= max) return cur
-    if (cur <= maxHp && near(cur, maxHp)) return cur
+    if (Number(m[2]) === maxHp && cur <= maxHp) return cur
+    return cur <= maxHp && near(cur) ? cur : null
   }
-  return fromBar
+  const d = t.replace(/\D/g, '')
+  const max = String(maxHp)
+  const head = d.length > max.length && d.endsWith(max) ? d.slice(0, -max.length) : d
+  if (!head || head.length > 3) return null
+  const cur = Number(head)
+  // 최대 HP 와 같은 숫자 하나뿐이면 뒤쪽(최대 HP)만 읽은 것일 수 있음 → 바가 거의 가득일 때만
+  if (head === d && cur === maxHp && bar != null && bar < 0.95) return null
+  return cur <= maxHp && near(cur) ? cur : null
+}
+
+/** HP 값: 글자로 읽었으면 그 값, 아니면 바 길이로 잰 근삿값. 둘 다 없으면 null */
+export function readHp(
+  text: string,
+  side: RecogSide,
+  bar: number | null,
+  maxHp: number,
+): number | null {
+  const v = readHpText(text, side, bar, maxHp)
+  if (v != null || bar == null) return v
+  return Math.round(bar * (side === 'opp' ? 100 : maxHp))
 }
 
 /** 내 쪽 HP 글자 "58/163" 의 최대 HP (못 읽으면 null) */
 export function readMaxHp(text: string): number | null {
   const m = text.replace(/\s+/g, '').match(/\d{1,3}\/(\d{2,3})/)
   return m ? Number(m[1]) : null
+}
+
+// ── 화면 공유 (미러링 창) ─────────────────────────────────────────────
+
+/**
+ * 공유한 창에서 게임 화면만: 가장자리의 검은 띠(미러링 프로그램의 여백)와, 검은 띠 위에 떠 있는 얇은 제목 표시줄을 뺀 범위.
+ * 남는 부분이 너무 작으면(화면 전환 중의 검은 화면 등) 전체를 그대로 돌려준다.
+ */
+export function contentRect(img: Rgba): Rect {
+  const { data, width: W, height: H } = img
+  const full = { x: 0, y: 0, w: W, h: H }
+  const lit = (x: number, y: number) => {
+    const j = (y * W + x) * 4
+    return Math.max(data[j]!, data[j + 1]!, data[j + 2]!) > 24
+  }
+  const rows: boolean[] = []
+  for (let y = 0; y < H; y++) {
+    let n = 0
+    for (let x = 0; x < W; x++) if (lit(x, y)) n++
+    rows.push(n > W * 0.02)
+  }
+  const runs = longestRuns(rows, Math.round(H * 0.02))
+  // 맨 위 얇은 덩어리 + 검은 띠 = 창 제목 표시줄
+  if (runs.length > 1 && runs[0]![0] <= 2 && runs[0]![1] < H * 0.08) runs.shift()
+  if (!runs.length) return full
+  const y0 = runs[0]![0]
+  const y1 = runs[runs.length - 1]![1]
+  const h = y1 - y0 + 1
+  let x0 = W
+  let x1 = -1
+  for (let x = 0; x < W; x++) {
+    let n = 0
+    for (let y = y0; y <= y1; y++) if (lit(x, y)) n++
+    if (n > h * 0.02) {
+      x0 = Math.min(x0, x)
+      x1 = x
+    }
+  }
+  const w = x1 - x0 + 1
+  return w < W * 0.3 || h < H * 0.3 ? full : { x: x0, y: y0, w, h }
+}
+
+/** 두 이미지의 같은 사각형이 거의 같은 그림인지 (픽셀당 채널 평균 차이) — 실시간 인식에서 같은 아이콘을 다시 비교하지 않으려고 */
+export function sameRegion(a: Rgba, b: Rgba, r: Rect, max = 10): boolean {
+  if (a.width !== b.width || a.height !== b.height) return false
+  let sum = 0
+  let n = 0
+  for (let y = Math.max(0, r.y); y < Math.min(a.height, r.y + r.h); y++)
+    for (let x = Math.max(0, r.x); x < Math.min(a.width, r.x + r.w); x++) {
+      const j = (y * a.width + x) * 4
+      for (let c = 0; c < 3; c++) sum += Math.abs(a.data[j + c]! - b.data[j + c]!)
+      n += 3
+    }
+  return n > 0 && sum / n <= max
+}
+
+// ── 실시간 인식: 믿을 만한 값만 고르기 ─────────────────────────────────────────────
+
+/** 이름표 아이콘이 후보와 실제로 같은 그림일 때의 점수 상한 (실제 화면: 맞음 41~59, 틀린 후보 72 이상) */
+export const LIVE_MAX_SCORE = 68
+
+/** 이번 프레임에서 읽은 한쪽 (hp = null 이면 이번에는 HP 를 모름) */
+export interface LiveRead {
+  id: string
+  hp: number | null
+  /** HP 를 숫자 글자로 읽음 (false = 바 길이로 잰 근삿값) */
+  exact: boolean
+}
+
+/** 인식 결과 → 실시간으로 쓸 값. 아이콘이 애매하면 null, 글자 없이 바가 0 이면(연출에 가려진 것일 수 있음) HP 는 모름 */
+export function liveRead(r: {
+  id: string
+  candidates: IconCandidate[]
+  hp: number | null
+  hpExact: boolean
+}): LiveRead | null {
+  if (!isConfident(r.candidates) || (r.candidates[0]?.score ?? Infinity) > LIVE_MAX_SCORE)
+    return null
+  return { id: r.id, hp: r.hp === 0 && !r.hpExact ? null : r.hp, exact: r.hpExact }
+}
+
+/** 연속한 두 프레임이 같은 값인가 (HP 바가 줄어드는 중·교체 연출 중의 값을 쓰지 않기 위해) */
+export const isSettled = (prev: LiveRead | null, cur: LiveRead | null): cur is LiveRead =>
+  !!prev && !!cur && prev.id === cur.id && prev.hp === cur.hp && prev.exact === cur.exact
+
+/** 화면의 HP 로 지금 값을 바꿀지: 숫자로 읽었으면 다를 때, 바로 잰 근삿값이면 최대의 5% 넘게 다를 때만 */
+export function hpChanged(r: LiveRead, cur: number, full: number): boolean {
+  if (r.hp == null) return false
+  const d = Math.abs(Math.round(r.hp) - Math.round(cur))
+  return r.exact ? d > 0 : d > full * 0.05
 }
