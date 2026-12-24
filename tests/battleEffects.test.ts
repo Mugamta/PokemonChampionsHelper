@@ -372,3 +372,52 @@ describe('부가효과 확률 안내', () => {
     expect(effects('rockslide', slot('gyarados'))).toHaveLength(1)
   })
 })
+
+describe('무효인 상대에게는 효과를 표시하지 않음', () => {
+  const against = (move: string, target: TeamSlot, user = chomp) => {
+    const b = setup([user], [target])
+    plan(b, 'mine', move)
+    return b
+  }
+  const lines = (b: Battle) =>
+    useBattleAnalysis(b).chanceLines.value.filter((l) => /chance\.(effect|boost)/.test(l.key))
+  it('반드시 생기는 효과: 땅고르기 → 비행·풍선·부유면 스피드 −1 없음', () => {
+    const drop = ['boost:target:spe=-1']
+    expect(against('bulldoze', slot('kingambit')).sureInflicts('mine', 0, 0)).toEqual(drop)
+    for (const t of [slot('dragonite'), slot('kingambit', { item: 'airballoon' })]) {
+      const b = against('bulldoze', t)
+      if (t.item) b.confirmItem('opp', 0, t.item)
+      expect(b.sureInflicts('mine', 0, 0)).toEqual([])
+      expect(lines(b)).toEqual([])
+    }
+    expect(lines(against('bulldoze', slot('kingambit')))).toHaveLength(1)
+  })
+  it('확률·접촉 효과: 누르기 → 고스트, 방전 → 땅. 데미지를 입력했으면 맞은 것이라 고를 수 있음', () => {
+    const b = against('bodyslam', slot('gengar'))
+    expect(b.possibleInflicts('mine', 0, 0)).toEqual([])
+    S(b).actions.mine[0]!.amount = 30
+    expect(b.possibleInflicts('mine', 0, 0)).toEqual(['par'])
+    expect(against('discharge', chomp).possibleInflicts('mine', 0, 0)).toEqual([])
+    const body = (target: TeamSlot) =>
+      against('bodyslam', { ...target, ability: 'static' }).possibleContactInflicts('mine', 0, 0)
+    expect([body(slot('gyarados')), body(slot('gengar'))]).toEqual([['par'], []])
+  })
+  it('더블: 칸마다 따로, 노린 상대가 막아도 다른 상대에게 맞으면 자신의 랭크 변화는 표시', () => {
+    const go = (move: string, opp: TeamSlot[]) => {
+      const b = setup([slot('gholdengo'), chomp], opp, 'double')
+      b.sendOut('opp', 1, 1)
+      plan(b, 'mine', move)
+      return b
+    }
+    const quake = go('bulldoze', [slot('dragonite'), slot('kingambit')])
+    expect(quake.sureInflicts('mine', 0, 0)).toEqual([])
+    expect(quake.sureInflicts('mine', 0, 1)).toEqual(['boost:target:spe=-1'])
+    const rain = go('makeitrain', [slot('dragonite'), slot('kingambit')])
+    const self = rain.sureInflicts('mine', 0, 0)
+    expect(self).toEqual(['boost:self:spa=-2'])
+    plan(rain, 'opp', 'protect')
+    expect(rain.sureInflicts('mine', 0, 0)).toEqual(self)
+    Object.assign(S(rain).actions.opp[1]!, { kind: 'move', move: 'protect', target: 0 })
+    expect(rain.sureInflicts('mine', 0, 0)).toEqual([])
+  })
+})

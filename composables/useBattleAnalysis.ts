@@ -989,6 +989,7 @@ export function useBattleAnalysis(b: Battle) {
         if (b.guarded(side, slot, foe, a.target, order.value)) return
         const user = b.resolveAt(side, ui)
         const ti = S().sides[foe].active[a.target] ?? null
+        if (ti != null && b.immuneIdx(side, slot, ti)) return // 무효인 상대 (땅고르기 → 비행 등)
         const target = b.resolveAt(foe, ti)
         const who = `@battle.flow.${side === 'mine' ? 'mineLabel' : 'oppLabel'}|${nameOf(side, ui)}`
         if (a.move === 'ficklebeam')

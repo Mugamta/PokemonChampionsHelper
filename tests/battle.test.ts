@@ -1909,7 +1909,13 @@ describe('이번 턴 확률 효과 체크 (상대에게 생긴 상태)', () => {
     b.sendOut('opp', 0, 0)
     moveAction(b, 'mine', 0, 'sludgebomb')
     moveAction(b, 'opp', 0, 'ironhead')
-    expect(b.possibleInflicts('mine', 0, 0)).toEqual(['flinch']) // 깜까미는 강철 → 독 불가
+    expect(b.possibleInflicts('mine', 0, 0)).toEqual([]) // 강철에게는 기술 자체가 무효
+    // 맞지만 독에 안 걸리는 상대 (독 타입)
+    const b1 = setup('single', [fast('kingsrock')], [slot('toxapex')])
+    b1.sendOut('opp', 0, 0)
+    moveAction(b1, 'mine', 0, 'sludgebomb')
+    moveAction(b1, 'opp', 0, 'surf')
+    expect(b1.possibleInflicts('mine', 0, 0)).toEqual(['flinch'])
     // 독이 통하는 상대
     const b2 = setup('single', [fast('kingsrock')], [slot('gyarados')])
     b2.sendOut('opp', 0, 0)
@@ -1945,7 +1951,7 @@ describe('이번 턴 확률 효과 체크 (상대에게 생긴 상태)', () => {
     moveAction(b, 'opp', 0, 'waterfall')
     moveAction(b, 'mine', 0, 'sludgebomb')
     expect(b.possibleInflicts('mine', 0, 0)).toEqual([])
-    moveAction(b, 'mine', 0, 'earthquake')
+    moveAction(b, 'mine', 0, 'dragonclaw')
     expect(b.possibleInflicts('mine', 0, 0)).toEqual(['flinch'])
     // 부가효과가 있는 기술(폭포오르기 풀죽음 20%)은 우격다짐이면 왕의징표석도 없음
     moveAction(b, 'mine', 0, 'waterfall')

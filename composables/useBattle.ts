@@ -260,6 +260,7 @@ export function useBattle(mode: BattleMode) {
     statusBlocked: core.statusBlocked,
     volatileBlocked: core.volatileBlocked,
     drainObservable: queries.drainObservable,
+    immuneIdx: queries.immuneIdx,
     possibleInflicts: queries.possibleInflicts,
     sureInflicts: queries.sureInflicts,
     possibleContactInflicts: queries.possibleContactInflicts,

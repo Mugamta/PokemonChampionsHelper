@@ -30,6 +30,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
   const {
     N,
     gd,
+    calc,
     state,
     oppSlots,
     mon,
@@ -49,7 +50,9 @@ export function createQueries(b: BattleCore & BattleOrder) {
     fieldFor,
     attractable,
     turnOrder,
+    turnMega,
     hitTarget,
+    hitsBoth,
     actsBefore,
     guarded,
     allGuarded,
@@ -233,7 +236,29 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return k != null && guarded(side, slot, foeOf(side), k, order)
   }
 
-  // side 의 slot 기술로 상대 tIdx 에게 확률로 생길 수 있는 효과 (걸릴 수 있는 것만, 방어로 막히면 없음):
+  // side 의 slot 공격기가 tIdx 에게 무효인가 (타입·특성·도구·필드. 땅고르기 → 비행 등). 변화기는 statusMoveFails
+  const immuneIdx = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number,
+    tSide: BattleSide = foeOf(side),
+  ) => {
+    const a = state.value!.actions[side][slot]
+    const ui = state.value!.sides[side].active[slot]
+    if (!a?.move || ui == null || isStatusMove(a.move)) return false
+    const atk = combatantOf(side, ui, turnMega(side, slot, ui), true)
+    const def = combatantOf(tSide, tIdx)
+    return !!atk && !!def && !!calc.cell(a.move, atk, def, fieldFor(tSide, tIdx))?.immune
+  }
+  // 무효로 보고 효과 체크를 숨길지. 데미지를 입력했으면 실제로 맞은 것이라 (상대 특성 추측이 틀림) 숨기지 않음
+  const noEffect = (side: BattleSide, slot: number, tIdx: number, tSide = foeOf(side)) => {
+    const a = state.value!.actions[side][slot]!
+    const main = hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
+    const amount = tSide === side ? a.allyAmount : main ? a.amount : a.amount2
+    return !amount && immuneIdx(side, slot, tIdx, tSide)
+  }
+
+  // side 의 slot 기술로 상대 tIdx 에게 확률로 생길 수 있는 효과 (걸릴 수 있는 것만, 방어로 막히거나 무효면 없음):
   //   기술 부가효과(확률 < 100) / 트라이어택·비몽사몽 / 왕의징표석·악취(풀죽음 10%, 풀죽음 확률이 있는 기술과는 중첩 안 됨)
   //   / 독수(접촉 30% 독) / 사슬독(30% 맹독). 인분·대타면 없음, 우격다짐이면 기술 부가효과 없음
   //   / 이미 걸렸거나 면역인 상태이상·혼란은 제외, 풀죽음은 상대가 이번 턴 아직 행동하지 않았을 때만 (정신력 제외)
@@ -263,6 +288,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
         attractable(side, ui, foe, tIdx) === 'maybe'
         ? ['attract']
         : []
+    if (noEffect(side, slot, tIdx, foe)) return []
     const sheer = user.ability === 'sheerforce'
     // 랭크 변화 확률 효과 (100% 미만, 우격다짐이면 없음): 자기 쪽(원시의힘·코멧펀치 등)은 주 대상 칸에만,
     // 상대 쪽(섀도볼 특방 −1 등)은 인분·대타면 없음
@@ -317,7 +343,8 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return [...statuses, ...targetKeys, ...selfKeys]
   }
   // side 의 slot 공격기가 맞으면 반드시 생기는 효과 (확정 효과·확률 100% 부가효과 — 턴 적용 때 자동 반영, 화면은 체크 고정으로 표시).
-  // 랭크 변화(자기 쪽은 주 대상 칸에만)와 상태이상. 인분·대타면 상대 쪽은 없음, 걸 수 없는 상태이상은 제외
+  // 랭크 변화(자기 쪽은 주 대상 칸에만)와 상태이상. 인분·대타면 상대 쪽은 없음, 걸 수 없는 상태이상은 제외.
+  // 방어로 막히거나 무효면 없음 (광역기가 다른 상대에게 맞으면 자기 쪽 효과는 남음)
   const sureInflicts = (
     side: BattleSide,
     slot: number,
@@ -332,10 +359,17 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || move.category === 'status' || !user || !target || isFainted(foe, tIdx)) return []
-    if (guardedIdx(side, slot, tIdx, foe)) return []
+    const lands = (i: number) => !guardedIdx(side, slot, i, foe) && !immuneIdx(side, slot, i, foe)
     const sheer = user.ability === 'sheerforce'
     const main = foe !== side && hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
-    const covered = target.ability === 'shielddust' || behindSub(side, ui, foe, tIdx, a.move)
+    const hit = lands(tIdx)
+    if (!hit) {
+      const other =
+        main && hitsBoth(side, slot) ? hitTarget(side, slot, turnOrder(), 1 - a.target).idx : null
+      if (other == null || isFainted(foe, other) || !lands(other)) return []
+    }
+    const covered =
+      !hit || target.ability === 'shielddust' || behindSub(side, ui, foe, tIdx, a.move)
     const out: string[] = []
     for (const e of move.effects as MoveEffect[]) {
       if (e.type !== 'boost' && e.type !== 'status') continue
@@ -364,6 +398,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const target = resolveAt(foe, tIdx)
     if (!move || !user || !target || !makesContact(move, user.ability)) return []
     if (behindSub(side, ui, foe, tIdx, a.move) || guardedIdx(side, slot, tIdx)) return []
+    if (noEffect(side, slot, tIdx)) return []
     const list = CONTACT_STATUS_ABILITY[target.ability] ?? []
     const um = mon(side, ui)
     if (
@@ -507,6 +542,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     ppUsedOf,
     sleepsThrough,
     validationError,
+    immuneIdx,
     possibleInflicts,
     sureInflicts,
     possibleContactInflicts,
