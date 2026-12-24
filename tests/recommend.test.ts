@@ -1522,6 +1522,249 @@ describe('useRecommend: 방어 기술', () => {
   })
 })
 
+describe('useRecommend: 와이드가드 · 패스트가드', () => {
+  type B = ReturnType<typeof setup>
+  const at = (b: B, mine: string, opp: string) => {
+    const r = useRecommend(b).run()!
+    const row = r.ranked.find((x) => isMove(r.options[x.index]!, mine))!
+    const j = r.opp.findIndex((o) => o.kind === 'move' && o.move === opp)
+    return row.outcomes[j]!
+  }
+  const double = (mine: TeamSlot[], opp: TeamSlot[], prep?: (b: B) => void) => {
+    resetNuxtState()
+    useTeam('mine').slots.value = pad6(mine)
+    useTeam('opp').slots.value = pad6(opp)
+    useEntry('double').picks.value = mine.map((_, i) => i).slice(0, PICK_COUNT.double)
+    const b = useBattle('double')
+    b.ensure()
+    b.sendOut('opp', 0, 0)
+    b.sendOut('opp', 1, 1)
+    prep?.(b)
+    return useRecommend(b).runDoubles()!
+  }
+  type R = ReturnType<typeof double>
+  const planOf = (r: R, s: number, move: string, target?: number) =>
+    r.slots[s]!.plans.find(
+      (p) => isMove(p.option, move) && (target == null || p.target === target),
+    )!
+  const weightOf = (r: R, slotNo: number, move: string) =>
+    r.foes[slotNo]!.opp.find((o) => o.kind === 'move' && o.move === move)!.weight
+  // 두 칸 조합의 점수 (보여 주는 상위 조합에 없으면 undefined)
+  const comboOf = (r: R, a: string, z: string) =>
+    r.combos.find((c) => {
+      const o = c.picks.map((p) => r.slots.find((x) => x.slot === p.slot)!.plans[p.plan]!.option)
+      return isMove(o[0]!, a) && isMove(o[1]!, z)
+    })
+  beforeEach(() => {
+    useRecWeights().depth.value = 1
+  })
+
+  it('와이드가드는 광역기만, 패스트가드는 선공기만 막음 (양쪽 모두)', () => {
+    const atk = slot('garchomp', { moves: moves('earthquake', 'dragonclaw', 'aquajet') })
+    const def = (guard: string) => slot('gallade', { moves: moves(guard, 'closecombat') })
+    for (const [guard, stopped, through] of [
+      ['wideguard', 'earthquake', ['dragonclaw', 'aquajet']],
+      ['quickguard', 'aquajet', ['dragonclaw', 'earthquake']],
+    ] as const) {
+      const foe = setup([atk], [def(guard)])
+      expect(at(foe, stopped, guard).oppLoss).toBe(0)
+      for (const m of through) expect(at(foe, m, guard).oppLoss).toBeGreaterThan(0)
+      resetNuxtState()
+      useRecWeights().depth.value = 1
+      const mine = setup([def(guard)], [atk])
+      expect(at(mine, guard, stopped).myLoss).toBe(0)
+      for (const m of through) expect(at(mine, guard, m).myLoss).toBeGreaterThan(0)
+      resetNuxtState()
+      useRecWeights().depth.value = 1
+    }
+  })
+
+  it('패스트가드와 속이기는 우선도가 같아서 빠른 쪽이 먼저, 장난꾸러기 변화기도 막음', () => {
+    const fake = (foe: string, trickRoom = false) => {
+      resetNuxtState()
+      useRecWeights().depth.value = 1
+      const b = setup(
+        [slot('incineroar', { moves: moves('fakeout') })],
+        [slot(foe, { moves: moves('quickguard') })],
+      )
+      if (trickRoom) Object.assign(b.state.value!.rooms, { trickroom: { cur: 0, total: 5 } })
+      return at(b, 'fakeout', 'quickguard').oppLoss
+    }
+    expect(fake('sneasler')).toBe(0) // 상대가 빠름
+    expect(fake('sneasler', true)).toBeGreaterThan(0)
+    expect(fake('torkoal')).toBeGreaterThan(0) // 내가 빠름
+    const wisp = (ability: string) => {
+      resetNuxtState()
+      useRecWeights().depth.value = 1
+      const b = setup(
+        [slot('sableye', { ability, moves: moves('willowisp') })],
+        [slot('kingambit', { moves: moves('quickguard', 'kowtowcleave') })],
+      )
+      return at(b, 'willowisp', 'quickguard').duel
+    }
+    expect(wisp('prankster')).toBeLessThan(wisp('keeneye'))
+  })
+
+  it('연속으로 써도 막지만, 그다음 방어는 실패로 봄', () => {
+    const b = setup(
+      [slot('garchomp', { moves: moves('earthquake') })],
+      [slot('gallade', { moves: moves('wideguard', 'protect') })],
+    )
+    b.state.value!.sides.opp.mons[0]!.lastMove = 'wideguard'
+    expect(at(b, 'earthquake', 'wideguard').oppLoss).toBe(0)
+    expect(at(b, 'earthquake', 'protect').oppLoss).toBeGreaterThan(0)
+  })
+
+  it('더블: 상대가 와이드가드를 쓸 비중만큼 다른 상대에게 가는 광역기도 약해짐', () => {
+    const run = (guard: string, pref?: 'off') =>
+      double(
+        [
+          slot('garchomp', { moves: moves('rockslide', 'dragonclaw') }),
+          slot('incineroar', { moves: moves('flareblitz') }),
+        ],
+        [
+          slot('gallade', { moves: moves(guard, 'closecombat') }),
+          slot('charizard', { moves: moves('heatwave', 'airslash') }),
+        ],
+        (b) => {
+          if (!pref) return
+          const prefs = useRecOppPrefs()
+          const o = { kind: 'move' as const, move: guard }
+          prefs.cycle(b.state.value!.signature, 0, o)
+          prefs.cycle(b.state.value!.signature, 0, o)
+        },
+      )
+    const wide = run('wideguard')
+    const off = run('wideguard', 'off')
+    const w = weightOf(wide, 0, 'wideguard')
+    expect(w).toBeGreaterThan(0)
+    expect(weightOf(off, 0, 'wideguard')).toBe(0)
+    const loss = (r: R) => planOf(r, 0, 'rockslide').summary.oppLoss
+    // 두 상대 모두 와이드가드를 쓸 비중만큼 데미지가 줄어듦 (한 대상 기술은 그대로)
+    expect(loss(wide)).toBeCloseTo(loss(off) * (1 - w), 2)
+    const claw = (r: R) => planOf(r, 0, 'dragonclaw', 1).summary.oppLoss
+    expect(claw(wide)).toBeCloseTo(claw(off), 5)
+  })
+
+  it('더블: 아군을 지키는 이득이 있으면 상대가 와이드가드를 더 고른다고 봄', () => {
+    // 지진이 히드런에게는 4배, 리자몽에게는 무효 → 히드런 옆의 엘레이드가 와이드가드를 더 고름
+    const run = (ally: string) =>
+      double(
+        [
+          slot('garchomp', { moves: moves('earthquake') }),
+          slot('dragonite', { moves: moves('extremespeed') }),
+        ],
+        [
+          slot('gallade', { moves: moves('wideguard', 'closecombat') }),
+          slot(ally, { moves: moves('heatwave') }),
+        ],
+      )
+    expect(weightOf(run('heatran'), 0, 'wideguard')).toBeGreaterThan(
+      weightOf(run('charizard'), 0, 'wideguard') + 0.05,
+    )
+  })
+
+  it('더블: 내 와이드가드는 아군이 광역기에 덜 맞는 만큼 더함 (광역기가 없으면 0)', () => {
+    const run = (foeMove: string, guard = 'wideguard') =>
+      double(
+        [
+          slot('gallade', { moves: moves(guard, 'closecombat') }),
+          slot('incineroar', { moves: moves('flareblitz') }),
+        ],
+        [
+          slot('garchomp', { moves: moves(foeMove) }),
+          slot('clefable', { moves: moves('moonblast') }),
+        ],
+      )
+    const r = run('earthquake')
+    const p = planOf(r, 0, 'wideguard')
+    expect(p.allySave).toBeGreaterThan(0.3)
+    // 막히는 기술이 없거나 자신만 지키는 방어면 없음
+    expect(planOf(run('dragonclaw'), 0, 'wideguard').allySave).toBe(0)
+    expect(planOf(run('earthquake', 'protect'), 0, 'protect').allySave).toBe(0)
+    // 최악의 경우에는 넣지 않고, 순위는 더한 점수로
+    expect(p.worst).toBeLessThan(p.expected)
+    const plans = r.slots[0]!.plans
+    for (let k = 1; k < plans.length; k++)
+      expect(plans[k - 1]!.expected).toBeGreaterThanOrEqual(plans[k]!.expected)
+    // 조합: 아군이 1순위 행동(플레어드라이브)을 하면 칸 순위에 넣은 이득과 같음
+    const c = comboOf(r, 'wideguard', 'flareblitz')!
+    const [a, z] = c.picks.map((x) => r.slots.find((y) => y.slot === x.slot)!.plans[x.plan]!)
+    expect(z).toBe(r.slots[1]!.plans[0])
+    expect(c.save).toBeCloseTo(a!.allySave, 9)
+    expect(c.expected).toBeCloseTo(a!.expected - a!.allySave + z!.expected + c.focus + c.save, 9)
+  })
+
+  it('더블: 둘 다 와이드가드면 이득을 두 번 세지 않음', () => {
+    const r = double(
+      [
+        slot('gallade', { moves: moves('wideguard') }),
+        slot('incineroar', { moves: moves('wideguard') }),
+      ],
+      [
+        slot('garchomp', { moves: moves('earthquake') }),
+        slot('clefable', { moves: moves('moonblast') }),
+      ],
+    )
+    expect(comboOf(r, 'wideguard', 'wideguard')!.save).toBeCloseTo(0, 9)
+  })
+
+  it('더블: 내 패스트가드는 아군에게 오는 속이기를 막음 (상대가 더 빠르면 못 막음)', () => {
+    const save = (foe: string) =>
+      planOf(
+        double(
+          [
+            slot('gallade', { moves: moves('quickguard') }),
+            slot('charizard', { moves: moves('heatwave') }),
+          ],
+          [slot(foe, { moves: moves('fakeout') }), slot('clefable', { moves: moves('moonblast') })],
+        ),
+        0,
+        'quickguard',
+      ).allySave
+    expect(save('incineroar')).toBeGreaterThan(0.05)
+    expect(save('sneasler')).toBe(0)
+  })
+
+  it('더블: 상대가 와이드가드를 쓰면 광역기 둘의 협공도 없음, 자신만 지키는 방어면 다른 상대에게는 그대로', () => {
+    const focus = (guard: string) =>
+      double(
+        [
+          slot('garchomp', { moves: moves('rockslide') }),
+          slot('charizard', { moves: moves('heatwave') }),
+        ],
+        [
+          slot('gallade', { moves: moves(guard) }),
+          slot('volcarona', { moves: moves('quiverdance') }),
+        ],
+      ).combos[0]!.focus
+    expect(Math.abs(focus('protect'))).toBeGreaterThan(0.01)
+    expect(focus('wideguard')).toBeCloseTo(0, 9)
+  })
+
+  it('더블: 아군의 지진은 와이드가드가 막아 줌', () => {
+    const run = (guard: string) => {
+      const r = double(
+        [
+          slot('incineroar', { moves: moves(guard) }),
+          slot('garchomp', { moves: moves('earthquake') }),
+        ],
+        [
+          slot('clefable', { moves: moves('moonblast') }),
+          slot('kingambit', { moves: moves('ironhead') }),
+        ],
+      )
+      const c = comboOf(r, guard, 'earthquake')!
+      const [a, z] = c.picks.map((x) => r.slots.find((y) => y.slot === x.slot)!.plans[x.plan]!)
+      expect(z!.allyLoss).toBeGreaterThan(0)
+      return (c.expected - a!.expected + a!.allySave - z!.expected - c.focus - c.save) / z!.allyLoss
+    }
+    expect(run('wideguard')).toBeCloseTo(1, 6)
+    expect(run('protect')).toBeCloseTo(1, 6)
+    expect(run('quickguard')).toBeCloseTo(0, 6)
+  })
+})
+
 describe('useRecommend: 하양허브', () => {
   it('자기 랭크가 떨어지는 기술의 턴 뒤 전망이 하양허브면 덜 나빠짐', () => {
     const score = (item: string) => {

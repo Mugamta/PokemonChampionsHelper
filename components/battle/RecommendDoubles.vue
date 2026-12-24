@@ -80,8 +80,10 @@
                     {{ t(comboChosen(c) ? 'battle.rec.applied' : 'battle.rec.applyBoth') }}
                   </button>
                 </div>
-                <p v-if="Math.abs(c.focus) >= 0.01" class="detail" :class="tone(c.focus)">
-                  {{ t('battle.rec.focus', { p: signed(c.focus) }) }}
+                <p v-if="comboDetails(c).length" class="detail">
+                  <span v-for="(d, i) in comboDetails(c)" :key="i" :class="d.tone">
+                    {{ d.text }}
+                  </span>
                 </p>
               </div>
             </li>
@@ -219,9 +221,19 @@ const details = (sl: DoublesSlot, p: DoublesPlan) => {
     out.push({ text: t('battle.rec.fainted', { p: pct(s.myKo) }), tone: 'bad-text' })
   if (p.allyLoss >= 0.01)
     out.push({ text: t('battle.rec.allyHit', { p: signed(-p.allyLoss) }), tone: 'bad-text' })
+  if (Math.abs(p.allySave) >= 0.01)
+    out.push({ text: t('battle.rec.allySave', { p: signed(p.allySave) }), tone: tone(p.allySave) })
   out.push({ text: t('battle.rec.worstScore', { score: signed(p.worst) }) })
   return out
 }
+// 조합 한 줄: 협공 보정 · 아군 보호 (있을 때만)
+const comboDetails = (c: DoublesCombo) =>
+  (['focus', 'save'] as const)
+    .filter((k) => Math.abs(c[k]) >= 0.01)
+    .map((k) => ({
+      text: t(k === 'focus' ? 'battle.rec.focus' : 'battle.rec.allySave', { p: signed(c[k]) }),
+      tone: tone(c[k]),
+    }))
 
 // ── 행동 칸에 넣기 ─────────────
 // 그 칸의 행동에 넣기 (데미지 등 입력은 비움). 두 칸을 다 넣을 수 있게 닫지 않음

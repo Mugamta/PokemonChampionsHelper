@@ -8,7 +8,7 @@
 //   - 상대 배분은 추정 범위의 양 끝, 도구는 확정 전이면 선출 화면 도구(추측)로 계산
 //   - 메가진화할 수 있으면 메가진화한다고 보고 계산 (상대도 마찬가지)
 //   - 반영: 행동 불가(잠듦·얼음·반동·마비·혼란·헤롱헤롱), 풀죽음(속이기는 나온 첫 턴만), 잠듦·화상·마비·독(변화기 + 부가효과 확률),
-//     반동·흡수·생명의구슬, 방어(접촉 반응 포함), 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
+//     반동·흡수·생명의구슬, 방어(접촉 반응 포함)·와이드가드·패스트가드, 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
 //     날씨·필드·트릭룸·순풍(기술·등장 특성), 앙코르, 도발, 하품, 대타, 씨뿌리기, 탁쳐서떨구기, 등장 시 위협, 턴 끝 회복·데미지
 //   - 두 턴 앞 (depth 2): 이번 턴이 끝난 상태(Ctx)에서 다음 턴을 한 번 더 같은 방식으로 계산해, 맞대결 전망 대신 그 최선값을 더한다
 //   - 데이터에 효과가 없는 기술(잠자기·저주·아픔나누기·울부짖기 등)은 specialOf 에서 직접
@@ -33,7 +33,7 @@ import {
   type FieldState,
 } from '~/utils/damage'
 import { hitChance } from '~/utils/accuracy'
-import { guardReaction, guardResult, isSelfGuard } from '~/utils/guard'
+import { guardReaction, guardResult, isGuardMove, isSideGuard } from '~/utils/guard'
 import { boostMultiplier, clampBoost } from '~/utils/stats'
 import { statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import {
@@ -314,6 +314,7 @@ export interface DoublesPlan {
   expected: number
   worst: number
   allyLoss: number // 자신 외 전체 광역기가 아군에게 주는 손해 (expected 에서 뺀 값)
+  allySave: number // 와이드가드·패스트가드가 아군을 지키는 이득 (아군이 1순위 행동을 할 때, expected 에 더한 값 — worst 에는 안 넣음)
   summary: DoublesSummary
 }
 export interface DoublesFoe {
@@ -332,6 +333,7 @@ export interface DoublesCombo {
   picks: { slot: number; plan: number }[] // 칸마다 plans 번호
   expected: number
   focus: number // 협공 보정 (같은 상대를 같이 칠 때 합친 데미지로 다시 본 차이)
+  save: number // 와이드가드·패스트가드가 아군을 지키는 이득 (이 조합의 아군 행동 기준)
 }
 export interface DoublesRecommendation {
   slots: DoublesSlot[]
@@ -394,6 +396,7 @@ interface Ctx {
   megaMine: boolean // 그 진영이 아직 메가진화할 수 있음
   megaOpp: boolean
   hz?: Hazards // 진영별 설치기 (없으면 배틀 상태) — 두 턴 앞에서 이번 턴에 깔거나 치운 것
+  cover?: Partial<Record<BattleSide, string>> // 더블: 이번 턴 그 진영의 아군이 먼저 세운 와이드가드·패스트가드
 }
 type Hazards = Record<BattleSide, Record<string, number>>
 
@@ -1005,16 +1008,39 @@ export function useRecommend(b: Battle) {
   }
 
   // ── 방어 기술 ─────────────
-  // 이번 턴 성공하는 방어 기술 (없으면 ''): 연속으로 쓰면 실패로, 행동하지 못할 가능성이 더 크면(잠듦) 못 쓴 것으로 봄
+  // 이번 턴 성공하는 방어 기술 (없으면 ''): 방어류 다음에 또 쓰면 실패로 (와이드가드·패스트가드는 연속으로 써도 성공),
+  //   행동하지 못할 가능성이 더 크면(잠듦) 못 쓴 것으로 봄
   const guardUp = (moveId: string, last: string, acts: number) =>
-    isSelfGuard(moveId) && !isSelfGuard(last) && acts >= 0.5 ? moveId : ''
+    isGuardMove(moveId) && (isSideGuard(moveId) || !isGuardMove(last)) && acts >= 0.5 ? moveId : ''
   // side 의 공격이 방어 기술에 막히는가 ('block' / 'pierce' = 뚫고 1/4 / null = 상관없음)
-  const guardVs = (guard: string, moveId: string, side: BattleSide, v: View) => {
+  const guardVs = (guard: string, moveId: string, side: BattleSide, v: View, env: Env) => {
     const move = guard ? gd.move(moveId) : null
     const atk = move ? oneC(side, v, true) : null
-    return move && atk
-      ? guardResult(guard, move, atk, fieldFor(side === 'mine' ? 'opp' : 'mine'))
-      : null
+    if (!move || !atk) return null
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    return guardResult(guard, move, atk, fieldWith(fieldFor(foe), env, undefined, foe))
+  }
+  // side 의 방어 기술이 상대 기술보다 먼저 나가는가 (우선도 → 스피드. 패스트가드와 속이기는 둘 다 +3)
+  const guardFirst = (c: Ctx, side: BattleSide, guard: string, foeMove: string) => {
+    const pm = movePriority('mine', c.mi, side === 'mine' ? guard : foeMove, c.mv.mega)
+    const po = movePriority('opp', c.oi, side === 'mine' ? foeMove : guard, c.ov.mega)
+    const mineFirst = pm !== po ? pm > po : firstOf(c.mv, c.ov, c.mi, c.env) >= 0.5
+    return mineFirst === (side === 'mine')
+  }
+  // side 를 노린 상대 기술(foeMove)에 걸리는 방어: 아군이 세운 것(c.cover) → 그 포켓몬이 이번 턴 쓴 기술(own) 순.
+  //   block = 막힘, 아니면 뚫고 1/4 데미지. 없으면 null
+  const guardOn = (c: Ctx, side: BattleSide, own: string, foeMove: string) => {
+    const mine = side === 'mine'
+    const cover = c.cover?.[side]
+    const up = guardUp(own, mine ? c.myLast : c.oppLast, mine ? c.myActs : c.oppActs)
+    if (!foeMove || (!cover && !up)) return null
+    for (const guard of [cover, up && guardFirst(c, side, up, foeMove) ? up : '']) {
+      const r = guard
+        ? guardVs(guard, foeMove, mine ? 'opp' : 'mine', mine ? c.ov : c.mv, c.env)
+        : null
+      if (guard && r) return { guard, block: r === 'block' }
+    }
+    return null
   }
   // 막힌 접촉 공격을 한 쪽(v)이 받는 것: 킹실드 = 공격 −1, 니들가드 = HP (chip), 토치카 = 독. acts: 그 포켓몬이 행동할 확률
   //   onSelf = 공격한 쪽, onGuard = 방어한 쪽 (미러아머가 되돌린 공격 −1)
@@ -1991,31 +2017,37 @@ export function useRecommend(b: Battle) {
   const cellOf = (c: Ctx, opt: MineOption, oo: OppOption, blocked?: Blocked): Cell2 => {
     // 이번 턴 메가진화하지 않는 선택지: 메가 전 폼으로 계산 (다음 턴에 할 수 있음)
     if (opt.kind === 'move' && !opt.mega && c.mv.mega && c.megaMine)
-      return cellOf({ ...c, mv: { ...c.mv, mega: false } }, opt, oo)
+      return cellOf({ ...c, mv: { ...c.mv, mega: false } }, opt, oo, blocked)
     // 상대가 메가진화를 미룸: 메가 전 폼으로 (다음 턴에 할 수 있음)
     if (oo.kind === 'move' && oo.noMega) {
       const rest = { kind: 'move' as const, move: oo.move, pivotTo: oo.pivotTo }
       return c.ov.mega && c.megaOpp
-        ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest)
-        : cellOf(c, opt, rest)
+        ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest, blocked)
+        : cellOf(c, opt, rest, blocked)
     }
     // 방어 기술에 막힘: 데미지·부가효과·교체기·자기 랭크 변화 모두 없음
-    const myGuard = opt.kind === 'move' ? guardUp(opt.move, c.myLast, c.myActs) : ''
-    const oppGuard = oo.kind === 'move' ? guardUp(oo.move, c.oppLast, c.oppActs) : ''
-    if (opt.kind === 'move' && guardVs(oppGuard, opt.move, 'mine', c.mv) === 'block') {
-      const by: Blocked = { side: 'mine', move: opt.move, guard: oppGuard }
+    //   onMyMove = 내 기술에 걸린 방어, onOppMove = 상대 기술에 걸린 방어
+    const myOwn = opt.kind === 'move' ? opt.move : ''
+    const oppOwn = oo.kind === 'move' ? oo.move : ''
+    const onMyMove = guardOn(c, 'opp', oppOwn, myOwn)
+    const onOppMove = guardOn(c, 'mine', myOwn, oppOwn)
+    if (opt.kind === 'move' && onMyMove?.block) {
+      const by: Blocked = { side: 'mine', move: opt.move, guard: onMyMove.guard }
       return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, by)
     }
-    if (oo.kind === 'move' && guardVs(myGuard, oo.move, 'opp', c.ov) === 'block') {
-      const by: Blocked = { side: 'opp', move: oo.move, guard: myGuard }
+    if (oo.kind === 'move' && onOppMove?.block) {
+      const by: Blocked = { side: 'opp', move: oo.move, guard: onOppMove.guard }
       return cellOf(c, opt, { kind: 'move', move: '' }, by)
     }
+    // 방어를 뚫는 공격이면 1/4 데미지로 맞음
+    const pierced = (v: View, on: { block: boolean } | null): View =>
+      on ? { ...v, pierced: true } : v
     // 막히는 변화기 (매직미러 / 통하지 않음): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
     const tgtOpp = oo.kind === 'switch' ? benchView(c, 'opp', oo.to) : c.ov
     if (opt.kind === 'move' && opt.move) {
       const bl = blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0], 'opp')
       if (bl) {
-        const cell = cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo)
+        const cell = cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
         if (bl === 'bounce')
           cell.ex.myUtility = (cell.ex.myUtility || 0) - hazardValue(c, opt.move, 'mine', c.mi)
         return cell
@@ -2025,7 +2057,7 @@ export function useRecommend(b: Battle) {
       const tgt = opt.kind === 'switch' ? benchView(c, 'mine', opt.to) : c.mv
       const bl = blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false), 'mine')
       if (bl) {
-        const cell = cellOf(c, opt, { kind: 'move', move: '' })
+        const cell = cellOf(c, opt, { kind: 'move', move: '' }, blocked)
         if (bl === 'bounce')
           cell.ex.oppUtility = (cell.ex.oppUtility || 0) - hazardValue(c, oo.move, 'opp', c.oi)
         return cell
@@ -2044,7 +2076,7 @@ export function useRecommend(b: Battle) {
       const pm = movePriority('mine', c.mi, 'taunt', c.mv.mega)
       const po = movePriority('opp', c.oi, oo.move, c.ov.mega)
       if (pm !== po ? pm > po : firstOf(c.mv, c.ov, c.mi, c.env) >= 0.5)
-        return cellOf(c, opt, { kind: 'move', move: '' })
+        return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
     }
     const mi = c.mi
     const oi = c.oi
@@ -2273,7 +2305,7 @@ export function useRecommend(b: Battle) {
         boosts: addBoosts(mvIn.boosts, fo.target),
         ...(so.resetBoosts ? { boosts: zeroBoosts() } : {}),
       }
-      const oppHitIn = om ? oppHit(om, ovT, mvIn, envIn, dh(inHp)) : null
+      const oppHitIn = om ? oppHit(om, ovT, pierced(mvIn, onOppMove), envIn, dh(inHp)) : null
       const defIn = mineC(mvIn, false)
       const onMineIn = om
         ? [
@@ -2421,9 +2453,8 @@ export function useRecommend(b: Battle) {
           .filter((m) => !NO_SLEEPTALK.has(m))
           .map((m) => ({ w: 1, h: blocks(m) ? null : hitFn(m) })),
       )
-    // 방어를 뚫는 공격이면 1/4 데미지로 맞음
-    const mvD = guardVs(myGuard, om, 'opp', c.ov) === 'pierce' ? { ...mvT, pierced: true } : mvT
-    const ovD = guardVs(oppGuard, move, 'mine', c.mv) === 'pierce' ? { ...ovT, pierced: true } : ovT
+    const mvD = pierced(mvT, onOppMove)
+    const ovD = pierced(ovT, onMyMove)
     // 흑안개를 먼저 쓰면 이번 턴 상대 공격도 랭크 없이
     const myAtkView = !mineFirst && so.resetBoosts ? { ...mvT, boosts: zeroBoosts() } : mvT
     const oppAtkView = mineFirst && sm.resetBoosts ? { ...c.ov, boosts: zeroBoosts() } : c.ov
@@ -2434,7 +2465,7 @@ export function useRecommend(b: Battle) {
         : move === 'sleeptalk'
           ? talkHit(
               movesOf('mine', mi),
-              (m) => guardVs(oppGuard, m, 'mine', c.mv) === 'block',
+              (m) => !!guardOn(c, 'opp', oppOwn, m)?.block,
               (m) => mineHit(m, myAtkView, ovT, envIn, dh(tHp)),
             )
           : mineHit(move, myAtkView, ovD, envIn, dh(tHp))
@@ -2444,7 +2475,7 @@ export function useRecommend(b: Battle) {
         ? c.ov.status === 'slp'
           ? talkHit(
               oppMoves(oi).moves,
-              (m) => guardVs(myGuard, m, 'opp', c.ov) === 'block',
+              (m) => !!guardOn(c, 'mine', myOwn, m)?.block,
               (m) => oppHit(m, oppAtkView, mvT, envIn, dh(myHp)),
             )
           : null
@@ -2458,14 +2489,14 @@ export function useRecommend(b: Battle) {
       if (q > 0)
         oppHitNow = mixHits([
           { w: 1 - q, h: oppHitNow },
-          { w: q, h: oppHit(om, boosted(oppAtkView), mvT, envIn, dh(myHp)) },
+          { w: q, h: oppHit(om, boosted(oppAtkView), mvD, envIn, dh(myHp)) },
         ])
     } else if (!mineFirst && om && !failsAll && !sm.dealt) {
       const q = policyChance(om, oppAtk, myDef, mvT, oppHitNow)
       if (q > 0)
         myHitNow = mixHits([
           { w: 1 - q, h: myHitNow },
-          { w: q, h: mineHit(move, boosted(myAtkView), ovT, envIn, dh(tHp)) },
+          { w: q, h: mineHit(move, boosted(myAtkView), ovD, envIn, dh(tHp)) },
         ])
     }
     // 맞는 쪽 효과: 앙코르는 맞을 때 마지막 기술 (먼저 움직이면 지난 턴 기술, 나중이면 이번 턴 기술)
@@ -2955,6 +2986,8 @@ export function useRecommend(b: Battle) {
   //   광역기·방어·교체·자신에게 쓰는 기술 → 두 짝의 점수 합
   //   장(場)에 거는 변화기(설치기·날씨·트릭룸 등) → 한 짝의 점수 + 다른 상대와는 아무것도 안 한 점수 중 큰 쪽
   //   자신 외 전체 광역기(지진 등)는 아군이 맞는 기대 데미지(+쓰러질 때 ko 가중치)를 뺌 (조합에서 아군이 방어하면 돌려줌)
+  //   와이드가드·패스트가드는 진영 전체: 상대가 쓰면 그 비중만큼 다른 상대에게 가는 내 기술도 막히고 (상대 비중에도 그 가치를 더함),
+  //   내가 쓰면 아군이 덜 당하는 만큼 더함 (칸 순위 = 아군이 1순위 행동을 할 때, 조합 = 그 조합의 행동)
   //   아군에게만 쓰는 기술은 뺌. 두 칸 조합(상위 선택지끼리): 같은 상대를 같이 치면 합친 데미지로 KO 확률을 다시 (협공),
   //   같은 포켓몬으로 교체하는 조합은 뺌. 쓰러진 칸은 들어갈 포켓몬 추천
   const readyDoubles = () => {
@@ -2988,6 +3021,7 @@ export function useRecommend(b: Battle) {
     idle: Outcome[] // 내 선택지 × 상대가 나에게 아무것도 안 함
     noop: Outcome[] // 내가 아무것도 안 함 × 상대 선택지
     noopIdle: Outcome
+    ev: (opt: MineOption, oo: OppOption, cover?: Ctx['cover']) => Outcome // 한 칸 (cover: 아군이 세운 가드)
   }
   function pairOf(
     me: { i: number; slot: number },
@@ -2998,7 +3032,8 @@ export function useRecommend(b: Battle) {
     const oppAll = oppOptionsOf(c, w)
     const options = mineOptionsOf(c)
     if (!oppAll.length || !options.length) return null
-    const ev = (opt: MineOption, oo: OppOption) => evaluate(cellOf(c, opt, oo).ex, w)
+    const ev: Pair['ev'] = (opt, oo, cover) =>
+      evaluate(cellOf(cover ? { ...c, cover } : c, opt, oo).ex, w)
     return {
       me,
       foe,
@@ -3009,7 +3044,24 @@ export function useRecommend(b: Battle) {
       idle: options.map((opt) => ev(opt, OPP_NOOP)),
       noop: oppAll.map((oo) => ev(NOOP, oo)),
       noopIdle: ev(NOOP, OPP_NOOP),
+      ev,
     }
+  }
+  // 이번 턴 메가진화를 미루는 선택지면 메가 전 폼으로
+  const delayed = (c: Ctx, opt: MineOption, oo: OppOption): Ctx => ({
+    ...c,
+    ...(opt.kind === 'move' && !opt.mega && c.mv.mega && c.megaMine
+      ? { mv: { ...c.mv, mega: false } }
+      : {}),
+    ...(oo.kind === 'move' && oo.noMega && c.ov.mega && c.megaOpp
+      ? { ov: { ...c.ov, mega: false } }
+      : {}),
+  })
+  // 짝(가드를 쓴 포켓몬 × 공격한 포켓몬)에서 side 의 와이드가드·패스트가드가 상대 기술에 걸리는가 → 그 가드 기술 (아니면 '')
+  const coverOf = (c: Ctx, side: BattleSide, opt: MineOption, oo: OppOption) => {
+    if (opt.kind !== 'move' || oo.kind !== 'move') return ''
+    const [guard, foeMove] = side === 'mine' ? [opt.move, oo.move] : [oo.move, opt.move]
+    return isSideGuard(guard) && guardOn(delayed(c, opt, oo), side, guard, foeMove) ? guard : ''
   }
 
   // 상대 포켓몬 하나의 선택지 비중과, 짝마다 그 선택지가 나를 노리는 몫
@@ -3047,7 +3099,7 @@ export function useRecommend(b: Battle) {
       value,
       w.smart,
     )
-    return { canon, index, share, weights }
+    return { canon, index, share, weights, value }
   }
 
   // 선택지별 요약 (상대 비중으로 평균)
@@ -3115,29 +3167,88 @@ export function useRecommend(b: Battle) {
     for (const foe of foesAll) {
       const ps = pairs.filter((p) => p.foe.i === foe.i)
       if (!ps.length) continue
-      const m = foeModel(ps, w)
-      models.set(foe.i, { ...m, ps })
+      models.set(foe.i, { ...foeModel(ps, w), ps })
+    }
+    // 짝의 결과를 상대 비중 순서(canon)로: 나를 노리는 몫만큼 그 칸, 나머지는 아무것도 안 함
+    const inCanon = (p: Pair, row: Outcome[], idle: Outcome) => {
+      const md = models.get(p.foe.i)!
+      const m = md.ps.indexOf(p)
+      return md.canon.map((o, k) => {
+        const j = md.index[m]!.get(oppOptionKey(o))
+        return j == null ? idle : blendOutcome(row[j]!, idle, md.share[k]![m]!)
+      })
+    }
+
+    // ── 상대가 아군을 지키는 와이드가드·패스트가드 ──
+    // 짝 p 의 내 선택지 번호 → 다른 상대(user)의 가드 선택지 번호들(by)에 걸렸을 때의 결과
+    interface Covered {
+      user: number
+      by: number[]
+      row: Outcome[]
+      idle: Outcome
+    }
+    const covered = new Map<Pair, Map<number, Covered>>()
+    const gains: { md: ReturnType<typeof foeModel>; k: number; v: number }[] = []
+    for (const p of pairs) {
+      const up = pairs.find((x) => x.me.i === p.me.i && x.foe.i !== p.foe.i) // 가드를 쓰는 쪽과의 짝
+      const md = up && models.get(up.foe.i)
+      if (!up || !md?.canon.some((o) => o.kind === 'move' && isSideGuard(o.move))) continue
+      const rows = new Map<number, Covered>()
+      p.options.forEach((opt, i) => {
+        const guards = md.canon.map((o) => coverOf(up.c, 'opp', opt, o))
+        const by = guards.flatMap((g, k) => (g ? [k] : []))
+        if (!by.length) return
+        const cover = { opp: guards[by[0]!]! }
+        const x: Covered = {
+          user: up.foe.i,
+          by,
+          row: p.oppAll.map((oo) => p.ev(opt, oo, cover)),
+          idle: p.ev(opt, OPP_NOOP, cover),
+        }
+        rows.set(i, x)
+        // 가드를 쓴 상대의 이득: 내 점수가 줄어드는 만큼 (내 선택지를 고르게 평균, 맞는 쪽의 비중으로)
+        const weights = models.get(p.foe.i)!.weights
+        const was = inCanon(p, p.table[i]!, p.idle[i]!)
+        const now = inCanon(p, x.row, x.idle)
+        const v = weights.reduce((a, wt, k) => a + wt * (was[k]!.score - now[k]!.score), 0)
+        for (const k of by) gains.push({ md, k, v: v / p.options.length })
+      })
+      covered.set(p, rows)
+      yield
+    }
+    // 아군을 지키는 이득까지 넣어 비중을 다시 (이득은 모두 처음 비중으로 구한 것)
+    for (const md of new Set(gains.map((g) => g.md))) {
+      const value = md.value.map((v, k) =>
+        gains.reduce((a, g) => (g.md === md && g.k === k ? a + g.v : a), v),
+      )
+      md.weights = softPick(
+        md.canon.map((o) => o.prior),
+        value,
+        w.smart,
+      )
+    }
+    for (const foe of foesAll) {
+      const md = models.get(foe.i)
+      if (!md) continue
       foes.push({
         slot: foe.slot,
         oi: foe.i,
-        opp: m.canon.map(({ prior: _p, ...o }, k) => ({ ...o, weight: m.weights[k]! })),
+        opp: md.canon.map(({ prior: _p, ...o }, k) => ({ ...o, weight: md.weights[k]! })),
       })
     }
-    // 짝의 결과를 상대 비중 순서(canon)로: 나를 노리는 몫만큼 그 칸, 나머지는 아무것도 안 함
-    const rowsOf = (p: Pair) => {
-      const md = models.get(p.foe.i)!
-      const m = md.ps.indexOf(p)
-      const at = (row: Outcome[], idle: Outcome) =>
-        md.canon.map((o, k) => {
-          const j = md.index[m]!.get(oppOptionKey(o))
-          return j == null ? idle : blendOutcome(row[j]!, idle, md.share[k]![m]!)
-        })
-      return {
-        weights: md.weights,
-        table: p.table.map((row, i) => at(row, p.idle[i]!)),
-        noop: at(p.noop, p.noopIdle),
-      }
-    }
+    const rowsOf = (p: Pair) => ({
+      weights: models.get(p.foe.i)!.weights,
+      // 다른 상대의 가드에 걸리는 선택지는 그 가드를 쓸 비중만큼 막힌 결과로
+      table: p.table.map((row, i) => {
+        const was = inCanon(p, row, p.idle[i]!)
+        const x = covered.get(p)?.get(i)
+        if (!x) return was
+        const user = models.get(x.user)!
+        const g = x.by.reduce((a, k) => a + user.weights[k]!, 0)
+        return inCanon(p, x.row, x.idle).map((o, k) => blendOutcome(o, was[k]!, g))
+      }),
+      noop: inCanon(p, p.noop, p.noopIdle),
+    })
 
     // 자신 외 전체 광역기가 아군에게 주는 손해
     const allyLoss = (mi: number, ally: number | undefined, moveId: string) => {
@@ -3172,6 +3283,7 @@ export function useRecommend(b: Battle) {
           expected,
           worst: expected,
           allyLoss: 0,
+          allySave: 0,
           summary: { ...summaryOf([first], [1]), parts: { ...first.parts, future } },
         }
       })
@@ -3227,6 +3339,7 @@ export function useRecommend(b: Battle) {
             expected: x.expected - loss,
             worst: x.worst - loss,
             allyLoss: loss,
+            allySave: 0,
             summary: x.summary,
           })
         if (move && SINGLE_TARGET.has(tgt) && !wide && per.length > 1)
@@ -3248,22 +3361,74 @@ export function useRecommend(b: Battle) {
         }
       }
       plans.sort((a, b) => b.expected - a.expected)
-      let safe = -1
-      plans.forEach((p, k) => {
-        if (safe < 0 || p.worst > plans[safe]!.worst + 1e-9) safe = k
-      })
-      slots.push({ slot: me.slot, mi: me.i, mode: 'turn', plans, safe })
+      slots.push({ slot: me.slot, mi: me.i, mode: 'turn', plans, safe: 0 })
       yield
     }
     slots.sort((a, b) => a.slot - b.slot)
     if (!slots.length) return null
+
+    // ── 내 와이드가드·패스트가드가 아군을 지키는 이득 ──
+    // 칸 sl 이 p 를 쓰고 아군 칸 al 이 q 를 할 때: 막히는 상대 기술마다 (막힌 결과 − 그대로) × 비중 × 아군을 노리는 몫
+    const deltas = new Map<string, number>()
+    const saveOf = (sl: DoublesSlot, p: DoublesPlan, al: DoublesSlot, q?: DoublesPlan) => {
+      const mine = p.option
+      if (mine.kind !== 'move' || !isSideGuard(mine.move) || al.mode !== 'turn' || !q) return 0
+      let sum = 0
+      for (const pr of pairs) {
+        const own = pairs.find((x) => x.me.i === sl.mi && x.foe.i === pr.foe.i)
+        if (pr.me.i !== al.mi || !own) continue
+        const md = models.get(pr.foe.i)!
+        const m = md.ps.indexOf(pr)
+        // 아군이 다른 상대를 노리면 이 상대와는 아무것도 안 한 결과로
+        const i =
+          q.target != null && q.target !== pr.foe.slot
+            ? -1
+            : pr.options.findIndex((o) => optKey(o) === optKey(q.option))
+        md.canon.forEach((o, k) => {
+          const part = md.weights[k]! * md.share[k]![m]!
+          const j = md.index[m]!.get(oppOptionKey(o))
+          const guard = part > 1e-6 && j != null ? coverOf(own.c, 'mine', mine, o) : ''
+          if (!guard) return
+          const key = [pr.me.i, pr.foe.i, i, j, guard].join('|')
+          if (!deltas.has(key)) {
+            const now = pr.ev(i < 0 ? NOOP : pr.options[i]!, o, { mine: guard })
+            deltas.set(key, now.score - (i < 0 ? pr.noop : pr.table[i]!)[j!]!.score)
+          }
+          sum += part * deltas.get(key)!
+        })
+      }
+      return sum
+    }
+    const firsts = slots.map((sl) => sl.plans[0])
+    slots.forEach((sl, k) => {
+      if (sl.mode !== 'turn') return
+      const al = slots[1 - k]
+      if (al)
+        for (const p of sl.plans) {
+          p.allySave = saveOf(sl, p, al, firsts[1 - k])
+          p.expected += p.allySave
+        }
+      sl.plans.sort((a, b) => b.expected - a.expected)
+      sl.safe = sl.plans.reduce((s, p, i) => (p.worst > sl.plans[s]!.worst + 1e-9 ? i : s), 0)
+    })
+    yield
 
     // ── 두 칸 조합 ──
     const combos: DoublesCombo[] = []
     if (slots.length === 2) {
       const [A, B] = slots as [DoublesSlot, DoublesSlot]
       const into = (o: MineOption) => (o.kind === 'switch' ? o.to : (o.pivotTo ?? null))
-      const protects = (o: MineOption) => o.kind === 'move' && isSelfGuard(o.move)
+      const pairWith = (mi: number, oi?: number) =>
+        pairs.find((x) => x.me.i === mi && (oi == null || x.foe.i === oi))
+      // 칸 sl 의 p 가 방어 기술이면 아군 광역기(q)가 그 칸에 주는 손해를 막는가
+      const shields = (sl: DoublesSlot, p: DoublesPlan, al: DoublesSlot, q: DoublesPlan) => {
+        const c = pairWith(sl.mi)?.c
+        const ac = pairWith(al.mi)?.c
+        if (!q.allyLoss || !c || !ac || p.option.kind !== 'move' || q.option.kind !== 'move')
+          return false
+        const guard = guardUp(p.option.move, c.myLast, c.myActs)
+        return !!guard && guardVs(guard, q.option.move, 'mine', ac.mv, ac.env) === 'block'
+      }
       // 이 선택지가 맞히는 상대 칸 (한 대상 공격기 → 그 칸, 광역 공격기 → 상대 필드 전부)
       const hitsOn = (sl: DoublesSlot, p: DoublesPlan) => {
         if (sl.mode !== 'turn' || p.option.kind !== 'move') return []
@@ -3276,20 +3441,43 @@ export function useRecommend(b: Battle) {
       const hitFor = (sl: DoublesSlot, p: DoublesPlan, foeSlot: number) => {
         const pr = pairs.find((x) => x.me.i === sl.mi && x.foe.slot === foeSlot)
         if (!pr || p.option.kind !== 'move') return null
-        const c = pr.c
-        const mv = !p.option.mega && c.mv.mega && c.megaMine ? { ...c.mv, mega: false } : c.mv
-        return mineHit(p.option.move, mv, c.ov, c.env)
+        const c = delayed(pr.c, p.option, OPP_NOOP)
+        return mineHit(p.option.move, c.mv, c.ov, c.env)
       }
-      // 상대가 그 자리에서 맞는 몫 (교체·교체기·방어가 아닐 때)
-      const stays = (oi: number) => {
+      // 상대 oi 가 그 자리에서 두 공격을 다 맞는 몫: 교체·교체기가 아니고, 자기 방어나 아군의 와이드가드·패스트가드에 하나도 막히지 않을 때
+      const stays = (oi: number, hits: { mi: number; option: MineOption }[]) => {
         const md = models.get(oi)
         if (!md) return 0
-        return md.canon.reduce(
+        const blocks = (user: number, o: OppOption) =>
+          o.kind === 'move' &&
+          hits.some(({ mi, option }) => {
+            const c = pairWith(mi, user)?.c
+            return (
+              !!c &&
+              option.kind === 'move' &&
+              !!guardOn(delayed(c, option, o), 'opp', o.move, option.move)?.block
+            )
+          })
+        const here = md.canon.reduce(
           (a, o, k) =>
-            a +
-            (o.kind === 'move' && o.pivotTo == null && !isSelfGuard(o.move) ? md.weights[k]! : 0),
+            a + (o.kind === 'move' && o.pivotTo == null && !blocks(oi, o) ? md.weights[k]! : 0),
           0,
         )
+        const cover = [...models].reduce(
+          (a, [user, x]) =>
+            user === oi
+              ? a
+              : x.canon.reduce(
+                  (s, o, k) =>
+                    s +
+                    (o.kind === 'move' && isSideGuard(o.move) && blocks(user, o)
+                      ? x.weights[k]!
+                      : 0),
+                  a,
+                ),
+          0,
+        )
+        return here * (1 - cover)
       }
       const topA = A.plans.slice(0, COMBO_TOP)
       const topB = B.plans.slice(0, COMBO_TOP)
@@ -3307,7 +3495,10 @@ export function useRecommend(b: Battle) {
             const hp = hpFrac('opp', f.i)
             const both = comboHit(ha, hb, hp)
             focus +=
-              stays(f.i) *
+              stays(f.i, [
+                { mi: A.mi, option: pa.option },
+                { mi: B.mi, option: pb.option },
+              ]) *
               (both.dealt -
                 cappedDamage(ha, hp) -
                 cappedDamage(hb, hp) +
@@ -3315,14 +3506,17 @@ export function useRecommend(b: Battle) {
           }
           // 아군이 방어하면 광역기가 아군에게 주는 손해는 없음
           const guard =
-            (protects(pa.option) ? pb.allyLoss : 0) + (protects(pb.option) ? pa.allyLoss : 0)
+            (shields(A, pa, B, pb) ? pb.allyLoss : 0) + (shields(B, pb, A, pa) ? pa.allyLoss : 0)
+          // 아군을 지키는 이득은 이 조합의 아군 행동으로 다시
+          const save = saveOf(A, pa, B, pb) + saveOf(B, pb, A, pa)
           combos.push({
             picks: [
               { slot: A.slot, plan: ia },
               { slot: B.slot, plan: ib },
             ],
-            expected: pa.expected + pb.expected + focus + guard,
+            expected: pa.expected - pa.allySave + pb.expected - pb.allySave + focus + guard + save,
             focus,
+            save,
           })
         }),
       )
