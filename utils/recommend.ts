@@ -120,8 +120,6 @@ export interface Exchange {
   entryChip?: number // 교체로 들어올 때 설치기 데미지
   oppSwitchIn?: boolean // 상대가 교체 → 상대 공격 없음, 내 공격은 들어오는 포켓몬이 받음
   oppEntryChip?: number
-  myProtect?: boolean // 방어류: 상대 공격을 막음
-  oppProtect?: boolean
   myShieldFirst?: boolean // 대타: 내가 먼저 깔았으면 이번 턴 상대 공격을 막음
   oppShieldFirst?: boolean
   myDestinyBond?: boolean // 길동무: 먼저 썼는데 이번 턴 상대 공격에 쓰러지면 상대도 쓰러짐
@@ -464,12 +462,12 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
         ? x.mineRevenge != null
           ? null
           : (x.oppPivot?.mine ?? null)
-        : x.oppProtect || (x.oppShieldFirst && l.oppActed)
+        : x.oppShieldFirst && l.oppActed
           ? null
           : x.mineRevenge != null
             ? revenge(x.mineRevenge, l.myTaken, l.oppHp)
             : x.mine
-      const stops = x.oppProtect || l.oppActed || x.oppSwitchIn ? 0 : x.mineStops || 0
+      const stops = l.oppActed || x.oppSwitchIn ? 0 : x.mineStops || 0
       const after = (oppHp: number, oppLoss: number, dealt: number): Partial<Leaf>[] => {
         // 막힌 공격은 생명의구슬도 없음
         const sd = selfDelta(x.mySelf, dealt, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
@@ -540,12 +538,12 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
         ? x.oppRevenge != null
           ? null
           : (x.pivot?.opp ?? null)
-        : x.myProtect || (x.myShieldFirst && l.mineActed)
+        : x.myShieldFirst && l.mineActed
           ? null
           : x.oppRevenge != null
             ? revenge(x.oppRevenge, l.oppTaken, l.myHp)
             : x.opp
-      const stops = x.myProtect || l.mineActed || x.switchIn ? 0 : x.oppStops || 0
+      const stops = l.mineActed || x.switchIn ? 0 : x.oppStops || 0
       const after = (myHp: number, myLoss: number, dealt: number, ko: boolean): Partial<Leaf> => {
         const sd = selfDelta(x.oppSelf, dealt, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
         const oppHp = l.oppHp - sd

@@ -20,7 +20,8 @@ const SELF_GUARDS: Record<string, GuardReaction | null> = {
 // 자기 쪽 전체를 지키는 기술 (접촉 반응 없음)
 const SIDE_GUARDS = new Set(['wideguard', 'quickguard'])
 export const isSideGuard = (moveId: string) => SIDE_GUARDS.has(moveId)
-export const isGuardMove = (moveId: string) => moveId in SELF_GUARDS || SIDE_GUARDS.has(moveId)
+export const isSelfGuard = (moveId: string) => moveId in SELF_GUARDS
+export const isGuardMove = (moveId: string) => isSelfGuard(moveId) || isSideGuard(moveId)
 
 // 관통드릴·보이지않는주먹: 접촉 기술이 방어를 뚫고 1/4 데미지 (챔피언스)
 const PIERCERS = new Set(['piercingdrill', 'unseenfist'])

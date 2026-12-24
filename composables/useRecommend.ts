@@ -8,7 +8,7 @@
 //   - 상대 배분은 추정 범위의 양 끝, 도구는 확정 전이면 선출 화면 도구(추측)로 계산
 //   - 메가진화할 수 있으면 메가진화한다고 보고 계산 (상대도 마찬가지)
 //   - 반영: 행동 불가(잠듦·얼음·반동·마비·혼란·헤롱헤롱), 풀죽음(속이기는 나온 첫 턴만), 잠듦·화상·마비·독(변화기 + 부가효과 확률),
-//     반동·흡수·생명의구슬, 방어, 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
+//     반동·흡수·생명의구슬, 방어(접촉 반응 포함), 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
 //     날씨·필드·트릭룸·순풍(기술·등장 특성), 앙코르, 도발, 하품, 대타, 씨뿌리기, 탁쳐서떨구기, 등장 시 위협, 턴 끝 회복·데미지
 //   - 두 턴 앞 (depth 2): 이번 턴이 끝난 상태(Ctx)에서 다음 턴을 한 번 더 같은 방식으로 계산해, 맞대결 전망 대신 그 최선값을 더한다
 //   - 데이터에 효과가 없는 기술(잠자기·저주·아픔나누기·울부짖기 등)은 specialOf 에서 직접
@@ -33,6 +33,7 @@ import {
   type FieldState,
 } from '~/utils/damage'
 import { hitChance } from '~/utils/accuracy'
+import { guardReaction, guardResult, isSelfGuard } from '~/utils/guard'
 import { boostMultiplier, clampBoost } from '~/utils/stats'
 import { statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import {
@@ -90,16 +91,6 @@ import {
 
 type Battle = ReturnType<typeof useBattle>
 
-const PROTECT_MOVES = new Set([
-  'protect',
-  'detect',
-  'kingsshield',
-  'spikyshield',
-  'banefulbunker',
-  'silktrap',
-  'burningbulwark',
-  'obstruct',
-])
 const CHOICE_ITEMS = new Set(['choiceband', 'choicespecs', 'choicescarf'])
 // 2~3턴 같은 기술로 고정되고 교체도 못 하는 기술 (역린류)
 const RAMPAGE_MOVES = new Set(['outrage', 'petaldance', 'thrash', 'ragingfury'])
@@ -164,6 +155,8 @@ const CURE_BERRY: Record<string, Status | 'any'> = { lumberry: 'any', chestoberr
 // 접촉 공격을 한 쪽이 잃는 HP (울퉁불퉁멧 1/6, 까칠한피부·철가시 1/8)
 const CONTACT_PUNISH_ITEM: Record<string, number> = { rockyhelmet: 1 / 6 }
 const CONTACT_PUNISH_ABILITY: Record<string, number> = { roughskin: 1 / 8, ironbarbs: 1 / 8 }
+// 니들가드에 막힌 접촉 공격을 한 쪽이 잃는 HP
+const SPIKY_SHIELD_CHIP = 1 / 8
 // 가득일 때 받는 데미지 절반
 const FULL_HP_GUARD = new Set(['multiscale', 'shadowshield'])
 // 재생력: 물러나면 1/3 회복
@@ -367,6 +360,7 @@ interface View {
   busted?: boolean // 탈이 풀림 (따라큐)
   healBlock?: boolean // 회복봉인
   torment?: boolean // 트집: 같은 기술 연속 불가
+  pierced?: boolean // 방어가 뚫린 채로 맞음 (관통드릴·보이지않는주먹: 1/4 데미지) — 이번 턴 공격 계산에만
   duel?: boolean // 맞대결 계산용: 지금 깔린 대타는 absorb 로 따로 셈
 }
 // 날씨·필드·트릭룸
@@ -419,6 +413,12 @@ interface Effect {
   delta?: Partial<Record<BoostKey, number>> // 랭크 변화 (다른 효과와 겹칠 수 있게 더함)
 }
 const NO_EFFECT: Effect = { p: 0, patch: {} }
+// 방어 기술(guard)에 막힌 공격(move)을 한 쪽
+interface Blocked {
+  side: BattleSide
+  move: string
+  guard: string
+}
 // 턴 뒤 경우 하나 (맞는 쪽 효과가 생겼는지별)
 interface NextCase {
   p: number
@@ -564,6 +564,14 @@ export function useRecommend(b: Battle) {
     if (ability === 'defiant') return { atk: 1 }
     if (ability === 'competitive') return { atk: -1, spa: 2 }
     if (ability === 'rattled') return { atk: -1, spe: 1 }
+    return { atk: -1 }
+  }
+
+  // 상대 때문에 공격이 1 떨어질 때 (위협이 아닌 경우: 킹실드)
+  const foeAtkDrop = (ability: string): Partial<Record<BoostKey, number>> => {
+    if (NO_DROP.has(ability)) return {}
+    if (ability === 'contrary' || ability === 'defiant') return { atk: 1 }
+    if (ability === 'competitive') return { atk: -1, spa: 2 }
     return { atk: -1 }
   }
 
@@ -726,6 +734,8 @@ export function useRecommend(b: Battle) {
     if (!hitCache.has(key)) hitCache.set(key, fn())
     return hitCache.get(key)!
   }
+  const guardOpts = (o: DamageOptions, def: View): DamageOptions =>
+    def.pierced ? { ...o, throughGuard: true } : o
   // 내 공격 → 상대 ov (defHp: 맞는 쪽 HP 비율, KO 확률용)
   const mineHit = (moveId: string, mv: View, ov: View, env: Env, defHp?: number) =>
     memo(JSON.stringify(['m', moveId, mv, ov, env, defHp]), () => {
@@ -738,7 +748,7 @@ export function useRecommend(b: Battle) {
         [atk],
         oppCs(ov, false, defStatOf(move, field), defHp),
         field,
-        optsFor('mine', mv.idx, moveId),
+        guardOpts(optsFor('mine', mv.idx, moveId), ov),
       )
     })
   // 상대 ov 공격 → 내 mv
@@ -751,7 +761,7 @@ export function useRecommend(b: Battle) {
         oppCs(ov, true),
         [def],
         fieldWith(fieldFor('mine', mv.idx), env, mv.screens, 'mine'),
-        optsFor('opp', ov.idx, moveId),
+        guardOpts(optsFor('opp', ov.idx, moveId), mv),
       )
     })
 
@@ -905,6 +915,11 @@ export function useRecommend(b: Battle) {
     if (S().sides[defSide].screens.safeguard && atk.ability !== 'infiltrator') return true
     return statusImmune(status, def, field, atk)
   }
+  // 상태이상이 걸린 뒤 (시든열매·잠깸열매: 바로 고치고 열매를 잃음)
+  const statusPatch = (status: Status, def: Combatant, dv: View): Partial<View> => {
+    const cure = dv.itemGone ? undefined : CURE_BERRY[def.item || '']
+    return cure === 'any' || cure === status ? { itemGone: true } : { status }
+  }
   // 상태이상이 걸릴 확률: 변화기는 명중률, 공격기는 명중 × 부가효과 확률(하늘의은총 2배, 우격다짐·인분이면 없음)
   // tried: 잠들게 했을 때 이번 턴에 이미 행동하려 한 것으로 치는가 (먼저 맞혀서 이번 턴 행동을 막은 경우)
   const statusEffect = (
@@ -930,11 +945,8 @@ export function useRecommend(b: Battle) {
       const c = Math.min(100, (e.chance ?? 100) * (atk.ability === 'serenegrace' ? 2 : 1))
       p *= c / 100
     }
-    // 시든열매·잠깸열매: 바로 고치고 열매를 잃음
-    const cure = dv.itemGone ? undefined : CURE_BERRY[def.item || '']
-    if (cure === 'any' || cure === e.status) return { p, patch: { itemGone: true } }
-    const patch: Partial<View> = { status: e.status }
-    if (e.status === 'slp')
+    const patch = statusPatch(e.status, def, dv)
+    if (patch.status === 'slp')
       patch.skip = skipDist(wakeTable('slp', false, def.ability), tried ? 1 : 0)
     return { p, patch }
   }
@@ -990,6 +1002,45 @@ export function useRecommend(b: Battle) {
           return { p: acc(), patch: { [key]: true } }
       }
     return NO_EFFECT
+  }
+
+  // ── 방어 기술 ─────────────
+  // 이번 턴 성공하는 방어 기술 (없으면 ''): 연속으로 쓰면 실패로, 행동하지 못할 가능성이 더 크면(잠듦) 못 쓴 것으로 봄
+  const guardUp = (moveId: string, last: string, acts: number) =>
+    isSelfGuard(moveId) && !isSelfGuard(last) && acts >= 0.5 ? moveId : ''
+  // side 의 공격이 방어 기술에 막히는가 ('block' / 'pierce' = 뚫고 1/4 / null = 상관없음)
+  const guardVs = (guard: string, moveId: string, side: BattleSide, v: View) => {
+    const move = guard ? gd.move(moveId) : null
+    const atk = move ? oneC(side, v, true) : null
+    return move && atk
+      ? guardResult(guard, move, atk, fieldFor(side === 'mine' ? 'opp' : 'mine'))
+      : null
+  }
+  // 막힌 접촉 공격을 한 쪽(v)이 받는 것: 킹실드 = 공격 −1, 니들가드 = HP (chip), 토치카 = 독. acts: 그 포켓몬이 행동할 확률
+  //   onSelf = 공격한 쪽, onGuard = 방어한 쪽 (미러아머가 되돌린 공격 −1)
+  const guardReactionOf = (k: Blocked, v: View, acts: number) => {
+    const out: { chip: number; onSelf: Effect; onGuard: Effect } = {
+      chip: 0,
+      onSelf: NO_EFFECT,
+      onGuard: NO_EFFECT,
+    }
+    const move = gd.move(k.move)
+    const c = oneC(k.side, v, true)
+    // 기습·카운터류는 상대가 방어하면 닿기 전에 실패
+    if (!move || !c || SUCKER_MOVES.has(k.move) || REVENGE_MOVES.has(k.move)) return out
+    const r = guardReaction(k.guard, move, c.ability)
+    if (r === 'damage' && c.ability !== 'magicguard') out.chip = SPIKY_SHIELD_CHIP
+    else if (r === 'atk') {
+      if (c.ability === 'mirrorarmor') out.onGuard = { p: acts, patch: {}, delta: { atk: -1 } }
+      else out.onSelf = { p: acts, patch: {}, delta: foeAtkDrop(c.ability) }
+    } else if (
+      r === 'psn' &&
+      !v.status &&
+      !S().sides[k.side].screens.safeguard &&
+      !statusImmune('psn', c, fieldFor(k.side))
+    )
+      out.onSelf = { p: acts, patch: statusPatch('psn', c, v) }
+    return out
   }
 
   // 공격을 맞고 살아남은 쪽에 생기는 효과: 지구력(방어 +1), 깨어진갑옷(물리: 방어 −1 스피드 +2),
@@ -1936,7 +1987,8 @@ export function useRecommend(b: Battle) {
   })
 
   // 내 선택지 × 상대 선택지 한 칸 + 다음 턴 재료
-  const cellOf = (c: Ctx, opt: MineOption, oo: OppOption): Cell2 => {
+  //   blocked: 방어 기술에 막힌 쪽 — 그쪽 기술은 빈 것('')으로 들어오고, 마지막 기술·구애 고정과 접촉 반응만 남는다
+  const cellOf = (c: Ctx, opt: MineOption, oo: OppOption, blocked?: Blocked): Cell2 => {
     // 이번 턴 메가진화하지 않는 선택지: 메가 전 폼으로 계산 (다음 턴에 할 수 있음)
     if (opt.kind === 'move' && !opt.mega && c.mv.mega && c.megaMine)
       return cellOf({ ...c, mv: { ...c.mv, mega: false } }, opt, oo)
@@ -1946,6 +1998,17 @@ export function useRecommend(b: Battle) {
       return c.ov.mega && c.megaOpp
         ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest)
         : cellOf(c, opt, rest)
+    }
+    // 방어 기술에 막힘: 데미지·부가효과·교체기·자기 랭크 변화 모두 없음
+    const myGuard = opt.kind === 'move' ? guardUp(opt.move, c.myLast, c.myActs) : ''
+    const oppGuard = oo.kind === 'move' ? guardUp(oo.move, c.oppLast, c.oppActs) : ''
+    if (opt.kind === 'move' && guardVs(oppGuard, opt.move, 'mine', c.mv) === 'block') {
+      const by: Blocked = { side: 'mine', move: opt.move, guard: oppGuard }
+      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, by)
+    }
+    if (oo.kind === 'move' && guardVs(myGuard, oo.move, 'opp', c.ov) === 'block') {
+      const by: Blocked = { side: 'opp', move: oo.move, guard: myGuard }
+      return cellOf(c, opt, { kind: 'move', move: '' }, by)
     }
     // 막히는 변화기 (매직미러 / 통하지 않음): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
     const tgtOpp = oo.kind === 'switch' ? benchView(c, 'opp', oo.to) : c.ov
@@ -2007,6 +2070,8 @@ export function useRecommend(b: Battle) {
     const mvBase = (v: View, ab: string) =>
       oppInAb === 'intimidate' ? { ...v, boosts: addBoosts(v.boosts, intimidateDelta(ab)) } : v
     const om = oo.kind === 'move' ? oo.move : ''
+    // 이번 턴 고른 기술 (막혔어도 마지막 기술·구애 고정은 이 기술)
+    const omUsed = blocked?.side === 'opp' ? blocked.move : om
     const fo = fxOf(om)
     // 설치기: 지금 깔린 것, 턴이 끝났을 때 양쪽 필드에 있을 포켓몬 (설치기 가치는 그 포켓몬을 빼고 앞으로 들어올 포켓몬 기준)
     const hz0 = hazardsOf(c)
@@ -2027,7 +2092,6 @@ export function useRecommend(b: Battle) {
       oppSwitchIn: oppIn,
       oppEntryChip: oppIn ? hazardChip('opp', oo.to, hzChip.opp) : 0,
       oppActs: c.oppActs,
-      oppProtect: !oppIn && PROTECT_MOVES.has(om) && !PROTECT_MOVES.has(c.oppLast),
       oppHeal: c.ov.healBlock ? 0 : fo.heal,
       oppUtility: om ? hazardValue(c, om, 'mine', myField) : 0,
       oppBerry: berryOf('opp', ovT, hpIn(c, 'opp', ovIdx)),
@@ -2048,7 +2112,7 @@ export function useRecommend(b: Battle) {
             boosts: addBoosts(base.boosts, fo.self, speedBoostOf(c, 'opp', base.idx)),
             screens: newScreens('opp', fo, env),
             ...newTailwind('opp', fo),
-            ...(oppChoice && om ? { locked: om } : {}),
+            ...(oppChoice && omUsed ? { locked: omUsed } : {}),
             ...(RAMPAGE_MOVES.has(om) ? { locked: om, rampage: true } : {}),
             ...(fo.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
           })
@@ -2106,7 +2170,7 @@ export function useRecommend(b: Battle) {
         hp: { mine: mineHp, opp: oppHp },
         env: expire(c, p.env),
         myLast: cs?.mi != null ? '' : myLast,
-        oppLast: oppIn || p.oi != null || cs?.oi != null ? '' : om,
+        oppLast: oppIn || p.oi != null || cs?.oi != null ? '' : omUsed,
         myFresh: myFresh || cs?.mi != null,
         oppFresh: oppIn || p.oi != null || cs?.oi != null,
         myActs: nm.acts,
@@ -2266,6 +2330,15 @@ export function useRecommend(b: Battle) {
     }
 
     const move = opt.move
+    const moveUsed = blocked?.side === 'mine' ? blocked.move : move
+    const react = blocked
+      ? guardReactionOf(
+          blocked,
+          blocked.side === 'mine' ? c.mv : c.ov,
+          blocked.side === 'mine' ? c.myActs : c.oppActs,
+        )
+      : null
+    const chipOf = (side: BattleSide) => (react && blocked?.side === side ? react.chip : 0)
     const fm = fxOf(move)
     const mvT = mvBase(c.mv, abilityOf('mine', mi))
     const pm = movePriority('mine', mi, move, c.mv.mega)
@@ -2313,7 +2386,7 @@ export function useRecommend(b: Battle) {
             boosts: addBoosts(mvT.boosts, fm.self, fo.target, speedBoostOf(c, 'mine', mi)),
             screens: newScreens('mine', fm, env),
             ...newTailwind('mine', fm),
-            ...(myChoice ? { locked: move } : {}),
+            ...(myChoice ? { locked: moveUsed } : {}),
             ...(RAMPAGE_MOVES.has(move) && !failsAll ? { locked: move, rampage: true } : {}),
             ...(fm.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
             ...(mvT.absorb && om && !isStatus(om) ? { absorb: 0 } : {}),
@@ -2337,9 +2410,20 @@ export function useRecommend(b: Battle) {
       ),
     )
     // 이번 턴 한 번의 공격
-    //   잠꼬대: 잠든 동안 다른 기술 중 하나 (고르는 확률 같음, 행동 확률 = 이번 턴에 안 깰 확률)
-    const talkHit = (list: string[], hitFn: (m: string) => Hit | null) =>
-      mixHits(list.filter((m) => !NO_SLEEPTALK.has(m)).map((m) => ({ w: 1, h: hitFn(m) })))
+    //   잠꼬대: 잠든 동안 다른 기술 중 하나 (고르는 확률 같음, 행동 확률 = 이번 턴에 안 깰 확률). 나온 기술이 방어에 막히면 0
+    const talkHit = (
+      list: string[],
+      blocks: (m: string) => boolean,
+      hitFn: (m: string) => Hit | null,
+    ) =>
+      mixHits(
+        list
+          .filter((m) => !NO_SLEEPTALK.has(m))
+          .map((m) => ({ w: 1, h: blocks(m) ? null : hitFn(m) })),
+      )
+    // 방어를 뚫는 공격이면 1/4 데미지로 맞음
+    const mvD = guardVs(myGuard, om, 'opp', c.ov) === 'pierce' ? { ...mvT, pierced: true } : mvT
+    const ovD = guardVs(oppGuard, move, 'mine', c.mv) === 'pierce' ? { ...ovT, pierced: true } : ovT
     // 흑안개를 먼저 쓰면 이번 턴 상대 공격도 랭크 없이
     const myAtkView = !mineFirst && so.resetBoosts ? { ...mvT, boosts: zeroBoosts() } : mvT
     const oppAtkView = mineFirst && sm.resetBoosts ? { ...c.ov, boosts: zeroBoosts() } : c.ov
@@ -2348,16 +2432,24 @@ export function useRecommend(b: Battle) {
       : sm.dealt
         ? { min: sm.dealt, max: sm.dealt, acc: 1, ko: 0 }
         : move === 'sleeptalk'
-          ? talkHit(movesOf('mine', mi), (m) => mineHit(m, myAtkView, ovT, envIn, dh(tHp)))
-          : mineHit(move, myAtkView, ovT, envIn, dh(tHp))
+          ? talkHit(
+              movesOf('mine', mi),
+              (m) => guardVs(oppGuard, m, 'mine', c.mv) === 'block',
+              (m) => mineHit(m, myAtkView, ovT, envIn, dh(tHp)),
+            )
+          : mineHit(move, myAtkView, ovD, envIn, dh(tHp))
     let oppHitNow: Hit | null = so.dealt
       ? { min: so.dealt, max: so.dealt, acc: 1, ko: 0 }
       : om === 'sleeptalk'
         ? c.ov.status === 'slp'
-          ? talkHit(oppMoves(oi).moves, (m) => oppHit(m, oppAtkView, mvT, envIn, dh(myHp)))
+          ? talkHit(
+              oppMoves(oi).moves,
+              (m) => guardVs(myGuard, m, 'opp', c.ov) === 'block',
+              (m) => oppHit(m, oppAtkView, mvT, envIn, dh(myHp)),
+            )
           : null
         : om
-          ? oppHit(om, oppAtkView, mvT, envIn, dh(myHp))
+          ? oppHit(om, oppAtkView, mvD, envIn, dh(myHp))
           : null
     // 약점보험: 먼저 맞고 살아남으면 나중에 움직이는 이번 턴 공격도 공격·특공 +2
     const boosted = (v: View): View => ({ ...v, boosts: addBoosts(v.boosts, { atk: 2, spa: 2 }) })
@@ -2399,6 +2491,11 @@ export function useRecommend(b: Battle) {
           ...hitFx(om, oppAtk, myDef, mvT, oppHitNow),
         ]
       : []
+    if (react) {
+      const [self, guard] = blocked?.side === 'mine' ? [onMine, onOpp] : [onOpp, onMine]
+      self.push(react.onSelf)
+      guard.push(react.onGuard)
+    }
     // 대타를 먼저 깔면 상대 변화기는 막힘
     if (sub) onMine = onMine.map((e) => ({ ...e, p: e.p * (1 - pFirst) }))
     // 대타: 먼저 깔았으면 이번 턴 공격을 막고(맞대결에서는 깨진 것으로), 나중에 깔았으면 맞대결에서 한 번 막아 줌
@@ -2434,7 +2531,6 @@ export function useRecommend(b: Battle) {
       myRegen: opt.pivotTo != null ? regenOf(c, 'mine', mi) : undefined,
       mineStops: fails ? 0 : stopsOf(move, myAtk, defT, 'opp', ovT),
       oppStops: om ? stopsOf(om, oppAtk, myDef, 'mine', mvT) : 0,
-      myProtect: PROTECT_MOVES.has(move) && !PROTECT_MOVES.has(c.myLast),
       myShieldFirst: sub,
       myDestinyBond: sm.destinyBond,
       oppDestinyBond: so.destinyBond,
@@ -2447,13 +2543,16 @@ export function useRecommend(b: Battle) {
         : failsAll
           ? undefined
           : blockDrain(
-              costed(selfOf(move, myAtk, maxHp('mine', mi), maxHp('opp', ovIdx), defT), sm.cost),
+              costed(
+                selfOf(move, myAtk, maxHp('mine', mi), maxHp('opp', ovIdx), defT),
+                sm.cost + chipOf('mine'),
+              ),
               mvT,
             ),
       oppSelf: blockDrain(
         costed(
           om ? selfOf(om, oppAtk, maxHp('opp', oi), maxHp('mine', mi), myDef) : undefined,
-          so.fails ? 0 : so.cost,
+          (so.fails ? 0 : so.cost) + chipOf('opp'),
         ),
         c.ov,
       ),
@@ -2480,7 +2579,7 @@ export function useRecommend(b: Battle) {
       next: (_, __, cs, mh, oh, ate) =>
         nextCtx(
           { mi, mv: cs.mv, ov: cs.ov, myHp: mh, oppHp: oh, env },
-          move,
+          moveUsed,
           false,
           opt.mega,
           cs,
@@ -2492,7 +2591,7 @@ export function useRecommend(b: Battle) {
       mv: mvAfter,
       onMine,
       env,
-      last: move,
+      last: moveUsed,
       fresh: false,
       mega: opt.mega,
     }
@@ -3164,7 +3263,7 @@ export function useRecommend(b: Battle) {
     if (slots.length === 2) {
       const [A, B] = slots as [DoublesSlot, DoublesSlot]
       const into = (o: MineOption) => (o.kind === 'switch' ? o.to : (o.pivotTo ?? null))
-      const protects = (o: MineOption) => o.kind === 'move' && PROTECT_MOVES.has(o.move)
+      const protects = (o: MineOption) => o.kind === 'move' && isSelfGuard(o.move)
       // 이 선택지가 맞히는 상대 칸 (한 대상 공격기 → 그 칸, 광역 공격기 → 상대 필드 전부)
       const hitsOn = (sl: DoublesSlot, p: DoublesPlan) => {
         if (sl.mode !== 'turn' || p.option.kind !== 'move') return []
@@ -3188,9 +3287,7 @@ export function useRecommend(b: Battle) {
         return md.canon.reduce(
           (a, o, k) =>
             a +
-            (o.kind === 'move' && o.pivotTo == null && !PROTECT_MOVES.has(o.move)
-              ? md.weights[k]!
-              : 0),
+            (o.kind === 'move' && o.pivotTo == null && !isSelfGuard(o.move) ? md.weights[k]! : 0),
           0,
         )
       }

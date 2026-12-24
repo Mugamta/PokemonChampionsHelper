@@ -134,8 +134,7 @@ describe('utils/recommend', () => {
     expect(o.oppLoss).toBeCloseTo(0.45)
   })
 
-  it('방어: 상대 공격을 막음 / 회복: 잃은 만큼까지만', () => {
-    expect(evaluate(ex({ myProtect: true, opp: hit(0.5, 0.5, 0.2) })).myLoss).toBe(0)
+  it('회복: 잃은 만큼까지만', () => {
     const healed = evaluate(ex({ myHp: 0.8, myHeal: 0.5, opp: hit(0.1, 0.1) }))
     expect(healed.myLoss).toBeCloseTo(-0.2)
   })
@@ -1324,6 +1323,202 @@ describe('useRecommend: 더블', () => {
     const rec = useRecommend(b)
     rec.enabled.value = true
     expect(rec.result.value).toBeNull()
+  })
+})
+
+describe('useRecommend: 방어 기술', () => {
+  type B = ReturnType<typeof setup>
+  // 1턴 결과표의 한 칸: 내 기술 × 상대 기술
+  const at = (b: B, mine: string, opp: string) => {
+    const r = useRecommend(b).run()!
+    const row = r.ranked.find((x) => isMove(r.options[x.index]!, mine))!
+    const j = r.opp.findIndex((o) => o.kind === 'move' && o.move === opp)
+    return row.outcomes[j]!
+  }
+  beforeEach(() => {
+    useRecWeights().depth.value = 1
+  })
+  // 방어하는 쪽은 공격 랭크 하나로 쓰러뜨리는 타수가 갈리는 야도란, 공격하는 쪽은 접촉(드래곤클로)·비접촉(지진)을 가진 한카리아스
+  const foeGuard = (guard: string, mine: TeamSlot) =>
+    setup([mine], [slot('slowbro', { moves: moves(guard, 'shadowball') })])
+  const chomp = (extra: Partial<TeamSlot> = {}) =>
+    slot('garchomp', { ability: 'sandveil', moves: moves('dragonclaw', 'earthquake'), ...extra })
+  // 내가 방어, 상대가 공격
+  const myGuard = (guard: string, foe: TeamSlot) =>
+    setup([slot('slowbro', { moves: moves(guard, 'shadowball') })], [foe])
+
+  it('킹실드에 접촉하면 내 공격이 떨어져 턴 뒤 전망이 나빠짐, 비접촉은 그대로', () => {
+    const b = foeGuard('kingsshield', chomp())
+    const hitIt = at(b, 'dragonclaw', 'kingsshield')
+    const safe = at(b, 'earthquake', 'kingsshield')
+    expect([hitIt.oppLoss, hitIt.myLoss, safe.oppLoss, safe.myLoss]).toEqual([0, 0, 0, 0])
+    expect(hitIt.duel).toBeLessThan(safe.duel)
+    // 방어는 막기만 함
+    resetNuxtState()
+    const p = foeGuard('protect', chomp())
+    expect(at(p, 'dragonclaw', 'protect').duel).toBeCloseTo(at(p, 'earthquake', 'protect').duel)
+  })
+
+  it('킹실드: 클리어바디는 그대로, 오기는 오히려 오름, 하양허브는 되돌림', () => {
+    const diff = (mine: TeamSlot) => {
+      resetNuxtState()
+      const b = foeGuard('kingsshield', mine)
+      return at(b, 'dragonclaw', 'kingsshield').duel - at(b, 'earthquake', 'kingsshield').duel
+    }
+    expect(diff(chomp())).toBeLessThan(0)
+    expect(diff(chomp({ ability: 'clearbody' }))).toBeCloseTo(0)
+    expect(diff(chomp({ ability: 'defiant' }))).toBeGreaterThan(0)
+    expect(diff(chomp({ item: 'whiteherb' }))).toBeCloseTo(0)
+    // 원격이면 접촉이 아님
+    expect(diff(chomp({ ability: 'longreach' }))).toBeCloseTo(0)
+  })
+
+  it('니들가드에 접촉하면 최대 HP 1/8, 매직가드면 없음. 상대가 접촉해도 같음', () => {
+    const b = foeGuard('spikyshield', chomp())
+    expect(at(b, 'dragonclaw', 'spikyshield').myLoss).toBeCloseTo(1 / 8)
+    expect(at(b, 'earthquake', 'spikyshield').myLoss).toBe(0)
+    resetNuxtState()
+    const m = foeGuard('spikyshield', chomp({ ability: 'magicguard' }))
+    expect(at(m, 'dragonclaw', 'spikyshield').myLoss).toBe(0)
+    resetNuxtState()
+    const d = myGuard('spikyshield', chomp())
+    expect(at(d, 'spikyshield', 'dragonclaw')).toMatchObject({ myLoss: 0 })
+    expect(at(d, 'spikyshield', 'dragonclaw').oppLoss).toBeCloseTo(1 / 8)
+    expect(at(d, 'spikyshield', 'earthquake').oppLoss).toBe(0)
+    // HP 가 1/8 이하면 쓰러짐
+    d.state.value!.sides.opp.mons[0]!.hp = 10
+    expect(at(d, 'spikyshield', 'dragonclaw').oppKo).toBe(1)
+  })
+
+  it('토치카에 접촉하면 독, 이미 상태이상이거나 면역이면 없음', () => {
+    const diff = (mine: TeamSlot, touch: (b: B) => void = () => {}) => {
+      resetNuxtState()
+      const b = foeGuard('banefulbunker', mine)
+      touch(b)
+      const [touching, safe] = mine.moves
+      return at(b, touching, 'banefulbunker').duel - at(b, safe, 'banefulbunker').duel
+    }
+    expect(diff(chomp())).toBeLessThan(0)
+    // 강철 타입
+    const meta = slot('metagross', { moves: moves('zenheadbutt', 'earthquake') })
+    expect(diff(meta)).toBeCloseTo(0)
+    expect(diff(chomp(), (b) => (b.state.value!.sides.mine.mons[0]!.status = 'par'))).toBeCloseTo(0)
+    const guarded = (b: B) =>
+      (b.state.value!.sides.mine.screens.safeguard = { cur: 0, total: 5 } as never)
+    expect(diff(chomp(), guarded)).toBeCloseTo(0)
+  })
+
+  it('내가 막으면 상대에게 반응: 킹실드·토치카가 방어보다 턴 뒤 전망이 좋음 (접촉기만)', () => {
+    const duel = (guard: string, move: string) => {
+      resetNuxtState()
+      return at(myGuard(guard, chomp()), guard, move).duel
+    }
+    const base = duel('protect', 'dragonclaw')
+    expect(duel('kingsshield', 'dragonclaw')).toBeGreaterThan(base)
+    expect(duel('banefulbunker', 'dragonclaw')).toBeGreaterThan(base)
+    expect(duel('kingsshield', 'earthquake')).toBeCloseTo(duel('protect', 'earthquake'))
+  })
+
+  it('연속으로 쓰거나 잠들어 있으면 막지 못하고 반응도 없음', () => {
+    const b = myGuard('spikyshield', chomp())
+    const m = b.state.value!.sides.mine.mons[0]!
+    m.lastMove = 'protect'
+    expect(at(b, 'spikyshield', 'dragonclaw').myLoss).toBeGreaterThan(0)
+    expect(at(b, 'spikyshield', 'dragonclaw').oppLoss).toBe(0)
+    m.lastMove = null as never
+    expect(at(b, 'spikyshield', 'dragonclaw').myLoss).toBe(0)
+    m.status = 'slp'
+    expect(at(b, 'spikyshield', 'dragonclaw').myLoss).toBeGreaterThan(0)
+  })
+
+  it('막힌 기술은 부가효과·교체기도 없음, 킹실드는 변화기를 막지 못함', () => {
+    const burn = (guard: string) => {
+      resetNuxtState()
+      const foe = slot('gyarados', { ability: 'moxie', moves: moves('willowisp', 'earthquake') })
+      const b = setup([slot('garchomp', { moves: moves(guard, 'dragonclaw') })], [foe])
+      return at(b, guard, 'willowisp').duel - at(b, guard, 'earthquake').duel
+    }
+    expect(burn('protect')).toBeCloseTo(0)
+    expect(burn('kingsshield')).toBeLessThan(0)
+    // 유턴이 막히면 물러나지 못함: 어느 포켓몬으로 나갈지와 상관없이 같은 결과
+    resetNuxtState()
+    const b = setup(
+      [
+        slot('scizor', { moves: moves('uturn') }),
+        slot('garchomp', { moves: moves('earthquake') }),
+        slot('charizard', { moves: moves('flamethrower') }),
+      ],
+      [slot('aegislash', { moves: moves('protect', 'shadowball') })],
+    )
+    const r = useRecommend(b).run()!
+    const j = r.opp.findIndex((o) => o.kind === 'move' && o.move === 'protect')
+    const turns = r.ranked.filter((x) => isMove(r.options[x.index]!, 'uturn'))
+    expect(turns).toHaveLength(2)
+    expect(turns[0]!.outcomes[j]!.score).toBeCloseTo(turns[1]!.outcomes[j]!.score)
+    expect(turns[0]!.outcomes[j]!.ends.every((e) => !e.pivoted)).toBe(true)
+  })
+
+  it('페인트는 막히지 않고, 관통드릴은 1/4 데미지에 반응 없음', () => {
+    const c = setup(
+      [chomp({ moves: moves('feint', 'dragonclaw') })],
+      [slot('chesnaught', { moves: moves('spikyshield', 'woodhammer') })],
+    )
+    expect(at(c, 'feint', 'spikyshield').oppLoss).toBeGreaterThan(0)
+    expect(at(c, 'feint', 'spikyshield').myLoss).toBe(0)
+    resetNuxtState()
+    const d = setup(
+      [slot('excadrill', { item: 'excadrite', moves: moves('ironhead', 'earthquake') })],
+      [slot('clefable', { moves: moves('spikyshield', 'moonblast') })],
+    )
+    const open1 = at(d, 'ironhead', 'moonblast')
+    const pierced = at(d, 'ironhead', 'spikyshield')
+    expect(pierced.oppLoss).toBeGreaterThan(0)
+    expect(pierced.oppLoss).toBeLessThan(open1.oppLoss)
+    expect(pierced.myLoss).toBe(0)
+    expect(at(d, 'earthquake', 'spikyshield').oppLoss).toBe(0)
+  })
+
+  it('막혀도 구애 도구는 그 기술로 고정: 다른 기술이 있어도 다음 턴 값이 같음', () => {
+    const score = (item: string, ...foe: string[]) => {
+      resetNuxtState()
+      useRecWeights().depth.value = 2
+      const b = setup(
+        [
+          slot('slowbro', { moves: moves('protect', 'shadowball') }),
+          slot('corviknight', { moves: moves('bravebird') }),
+          slot('clefable', { moves: moves('moonblast') }),
+        ],
+        [chomp({ item, moves: moves(...foe) })],
+      )
+      b.state.value!.sides.opp.mons[0]!.itemKnown = true
+      return at(b, 'protect', 'earthquake').score
+    }
+    const locked = score('choicescarf', 'earthquake')
+    expect(score('choicescarf', 'earthquake', 'crunch')).toBeCloseTo(locked)
+    // 고정이 아니면 야도란에게 더 아픈 깨물어부수기를 쓸 수 있음
+    expect(score('', 'earthquake', 'crunch')).toBeLessThan(score('', 'earthquake') - 0.01)
+  })
+
+  it('더블: 니들가드를 쓰는 상대에게 접촉하면 그 상대를 노린 줄만 손해', () => {
+    useTeam('mine').slots.value = pad6([
+      chomp(),
+      slot('incineroar', { moves: moves('flareblitz') }),
+    ])
+    useTeam('opp').slots.value = pad6([
+      slot('chesnaught', { moves: moves('spikyshield') }),
+      slot('clefable', { moves: moves('protect') }),
+    ])
+    useEntry('double').picks.value = [0, 1]
+    const b = useBattle('double')
+    b.ensure()
+    b.sendOut('opp', 0, 0)
+    b.sendOut('opp', 1, 1)
+    const r = useRecommend(b).runDoubles()!
+    const loss = (target: number) =>
+      r.slots[0]!.plans.find((p) => isMove(p.option, 'dragonclaw') && p.target === target)!.summary
+        .myLoss
+    expect(loss(0)).toBeCloseTo(1 / 8)
+    expect(loss(1)).toBe(0)
   })
 })
 
