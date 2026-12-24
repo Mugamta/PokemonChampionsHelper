@@ -348,6 +348,21 @@
     }
   },
   "battle": {
+    "mini": {
+      "open": "Mini window",
+      "close": "Close mini window",
+      "buttonHint": "Show expected damage in a small always-on-top window you can place over the game",
+      "none": "Waiting",
+      "liveOff": "Live sync off",
+      "unsure": "Needs checking",
+      "tie": "Speed tie",
+      "speedUnknown": "Order unknown",
+      "deal": "Damage dealt",
+      "take": "Damage taken",
+      "noMoves": "No attacking moves",
+      "waiting": "Shown once both Pokémon are out",
+      "notReady": "Check your selection and teams on the battle page"
+    },
     "titleSingle": "Single Battle",
     "titleDouble": "Double Battle",
     "turn": "Turn {n}",

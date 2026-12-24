@@ -348,6 +348,21 @@
     }
   },
   "battle": {
+    "mini": {
+      "open": "작은 창",
+      "close": "작은 창 닫기",
+      "buttonHint": "예상 데미지를 항상 위에 뜨는 작은 창으로 띄웁니다. 게임 화면 위로 옮겨 쓰세요",
+      "none": "대기 중",
+      "liveOff": "실시간 인식 꺼짐",
+      "unsure": "확인 필요",
+      "tie": "동속",
+      "speedUnknown": "선후공 모름",
+      "deal": "주는 데미지",
+      "take": "받는 데미지",
+      "noMoves": "공격 기술 없음",
+      "waiting": "양쪽 포켓몬이 나오면 표시합니다",
+      "notReady": "배틀 화면에서 선출·구성을 확인하세요"
+    },
     "titleSingle": "싱글 배틀",
     "titleDouble": "더블 배틀",
     "turn": "{n}턴",

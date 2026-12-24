@@ -1074,6 +1074,7 @@ export function useBattleAnalysis(b: Battle) {
     order,
     trickRoom,
     mineVsScenario,
+    mineVsActual,
     oppVsMine,
     oppHpRange,
     forecast,

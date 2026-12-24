@@ -31,6 +31,16 @@
           >
             {{ t(live.running.value ? 'recog.live.stop' : 'recog.live.start') }}
           </button>
+          <button
+            v-if="mini.supported.value"
+            type="button"
+            class="btn btn-sm"
+            :aria-pressed="!!miniWin"
+            :title="t('battle.mini.buttonHint')"
+            @click="miniWin ? mini.close() : mini.open(360, 330)"
+          >
+            {{ t(miniWin ? 'battle.mini.close' : 'battle.mini.open') }}
+          </button>
         </template>
         <!-- 정정 모드: 필드 포켓몬을 바꿔도 교체 효과(설치기·등장 특성·물러남 효과) 없이 상태만 고침 -->
         <button
@@ -49,6 +59,11 @@
       </div>
     </div>
 
+    <!-- 게임 위에 띄우는 작은 창 (다른 창의 document 로 내용을 옮김) -->
+    <Teleport v-if="miniWin" :to="miniWin.document.body">
+      <BattleMiniView v-if="canRecog" :b="b" :an="an" :live="live" />
+      <p v-else class="muted">{{ t('battle.mini.notReady') }}</p>
+    </Teleport>
     <BattleLiveBar v-if="canRecog && live.running.value" :live="live" />
 
     <!-- 선출만 덜 됨: 화면을 옮기지 않고 여기서 바로 고름 (다 고르면 배틀 시작) -->
@@ -221,6 +236,7 @@ import { useEntry, type BattleMode } from '~/composables/useEntry'
 import { useBattle } from '~/composables/useBattle'
 import { useBattleAnalysis } from '~/composables/useBattleAnalysis'
 import { useLiveRecog } from '~/composables/useLiveRecog'
+import { useMiniWindow } from '~/composables/useMiniWindow'
 
 const props = defineProps<{ mode: BattleMode }>()
 const { t } = useI18n()
@@ -230,6 +246,9 @@ const opp = useTeam('opp')
 const b = useBattle(props.mode)
 const an = useBattleAnalysis(b)
 const live = useLiveRecog(b)
+const mini = useMiniWindow()
+const miniWin = mini.win
+onBeforeUnmount(mini.close)
 const fit = useFitLayout()
 type TableTab = 'scenario' | 'incoming' | 'speed' | 'estimate'
 const tableTab = ref<TableTab>('scenario')

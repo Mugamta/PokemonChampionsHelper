@@ -4,6 +4,7 @@
 // 기술·랭크·상태이상·날씨는 읽지 않는다 → 턴 입력을 대신하지 않고, 화면에 보이는 값만 맞춘다.
 
 import type { useBattle } from '~/composables/useBattle'
+import { restAwake } from '~/composables/useMiniWindow'
 import { useRecogApply } from '~/composables/useRecogApply'
 import { useScreenRecog, type PlateCache } from '~/composables/useScreenRecog'
 import type { BattleSide } from '~/utils/battleState'
@@ -66,9 +67,7 @@ export function useLiveRecog(b: ReturnType<typeof useBattle>) {
           settle(side, cur)
         }
       }
-      await new Promise((res) =>
-        setTimeout(res, Math.max(MIN_REST, INTERVAL - (performance.now() - t0))),
-      )
+      await restAwake(Math.max(MIN_REST, INTERVAL - (performance.now() - t0)))
     }
     if (id === session) stop()
   }
