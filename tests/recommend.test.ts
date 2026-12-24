@@ -1742,6 +1742,156 @@ describe('useRecommend: 와이드가드 · 패스트가드', () => {
     expect(focus('wideguard')).toBeCloseTo(0, 9)
   })
 
+  // 속이기(칸 0) + 다른 기술(칸 1) 조합. target: 속이기를 맞는 상대 칸
+  const fakeCombo = (r: R, target: number, move: string) =>
+    r.combos.find((c) => {
+      const [a, z] = c.picks.map((p) => r.slots.find((x) => x.slot === p.slot)!.plans[p.plan]!)
+      return isMove(a!.option, 'fakeout') && a!.target === target && isMove(z!.option, move)
+    })
+  const breaker = (
+    guard: TeamSlot,
+    fake = 'sneasler',
+    prep?: (b: B) => void,
+    ally = slot('garchomp', { moves: moves('rockslide') }),
+  ) =>
+    double(
+      [slot(fake, { moves: moves('fakeout') }), ally],
+      [guard, slot('charizard', { moves: moves('heatwave') })],
+      prep,
+    )
+
+  it('더블: 먼저 들어간 속이기가 와이드가드를 끊으면 가드가 없는 것과 같은 점수', () => {
+    // 패스트가드는 스톤샤워를 막지 않으므로 "해가 없는 가드"로 비교 (둘 다 속이기에 풀이 죽음)
+    const run = (guard: string, hp: number) =>
+      breaker(slot('avalugg', { moves: moves(guard) }), 'sneasler', (b) => {
+        b.state.value!.sides.opp.mons[0]!.hp = hp
+      })
+    const wide = run('wideguard', 100)
+    const c = fakeCombo(wide, 0, 'rockslide')!
+    const none = fakeCombo(run('quickguard', 100), 0, 'rockslide')!
+    expect(c.unguard).toBeGreaterThan(0.3)
+    expect(c.expected).toBeCloseTo(none.expected, 9)
+    expect(none.unguard).toBe(0)
+    // HP 가 적어 둘이 같이 치면 데미지가 넘치는 경우 (협공 보정도 같음)
+    const low = fakeCombo(run('wideguard', 20), 0, 'rockslide')!
+    const lowNone = fakeCombo(run('quickguard', 20), 0, 'rockslide')!
+    expect(Math.abs(low.focus)).toBeGreaterThan(0.01)
+    expect(low.focus).toBeCloseTo(lowNone.focus, 9)
+    expect(low.expected).toBeCloseTo(lowNone.expected, 9)
+    // 가드를 쓰는 포켓몬이 아닌 쪽을 노리면 그대로 막힘
+    expect(fakeCombo(wide, 1, 'rockslide')!.unguard).toBe(0)
+  })
+
+  it('더블: 속이기가 늦거나 통하지 않으면 가드를 끊지 못함', () => {
+    const got = (...x: Parameters<typeof breaker>) =>
+      fakeCombo(breaker(...x), 0, 'rockslide')!.unguard
+    const user = slot('gallade', { moves: moves('wideguard') })
+    const room = (b: B) => {
+      Object.assign(b.state.value!.rooms, { trickroom: { cur: 0, total: 5 } })
+    }
+    expect(got(user, 'incineroar')).toBe(0) // 어흥염이 더 느림
+    expect(got(user, 'incineroar', room)).toBeGreaterThan(0.3)
+    // 배분을 몰라 스피드가 겹치면 빠를 확률만큼만
+    const some = got(user, 'sneasler')
+    const sure = got(user, 'sneasler', (b) => {
+      b.state.value!.sides.opp.mons[0]!.boosts.spe = -6
+    })
+    expect(some).toBeGreaterThan(0.1)
+    expect(some).toBeLessThan(sure - 0.1)
+    // 트릭룸이면 확실히 느린 상대가 먼저
+    expect(got(slot('avalugg', { moves: moves('wideguard') }), 'sneasler', room)).toBe(0)
+    expect(got(slot('gallade', { ability: 'innerfocus', moves: moves('wideguard') }))).toBe(0)
+    expect(got(slot('aegislash', { moves: moves('wideguard') }))).toBe(0) // 고스트
+    const psychic = (b: B) => {
+      Object.assign(b.state.value!.terrain, { key: 'psychic', cur: 0, total: 5 })
+    }
+    expect(got(user, 'sneasler', psychic)).toBe(0)
+  })
+
+  it('더블: 가드를 끊는 속이기는 혼자서는 순위가 낮아도 조합 후보에 넣음', () => {
+    const r = double(
+      [
+        slot('sneasler', { moves: moves('closecombat', 'gunkshot', 'acrobatics', 'fakeout') }),
+        slot('garchomp', { moves: moves('rockslide') }),
+        slot('incineroar', { moves: moves('flareblitz') }),
+        slot('gyarados', { moves: moves('waterfall') }),
+      ],
+      [
+        slot('avalugg', { moves: moves('wideguard') }),
+        slot('charizard', { moves: moves('protect', 'heatwave') }),
+      ],
+    )
+    const fake = r.slots[0]!.plans.findIndex((p) => isMove(p.option, 'fakeout') && p.target === 0)
+    expect(fake).toBeGreaterThanOrEqual(8)
+    expect(r.combos[0]!.picks[0]!.plan).toBe(fake)
+    expect(r.combos[0]!.unguard).toBeGreaterThan(0.3)
+  })
+
+  it('더블: 다른 상대의 패스트가드가 먼저면 속이기가 막혀 와이드가드를 못 끊음', () => {
+    const got = (spe: number) =>
+      fakeCombo(
+        double(
+          [
+            slot('sneasler', { moves: moves('fakeout') }),
+            slot('garchomp', { moves: moves('rockslide') }),
+          ],
+          [
+            slot('avalugg', { moves: moves('wideguard') }),
+            slot('gallade', { moves: moves('quickguard') }),
+          ],
+          (b) => {
+            b.state.value!.sides.opp.mons[1]!.boosts.spe = spe
+          },
+        ),
+        0,
+        'rockslide',
+      )!.unguard
+    expect(got(-6)).toBeGreaterThan(0.2)
+    expect(got(6)).toBeCloseTo(0, 9)
+  })
+
+  it('더블: 패스트가드도 끊음 (아군의 선공기가 통함)', () => {
+    const r = breaker(
+      slot('gallade', { moves: moves('quickguard') }),
+      'sneasler',
+      undefined,
+      slot('dragonite', { moves: moves('extremespeed') }),
+    )
+    for (const c of r.combos) {
+      const [a, z] = c.picks.map((p) => r.slots.find((x) => x.slot === p.slot)!.plans[p.plan]!)
+      expect(isMove(z!.option, 'extremespeed')).toBe(true)
+      if (a!.target === 0) expect(c.unguard).toBeGreaterThan(0.05)
+      else expect(c.unguard).toBe(0)
+    }
+    expect(fakeCombo(r, 0, 'extremespeed')).toBeTruthy()
+  })
+
+  it('속이기가 통하지 않는 상대(고스트·사이코필드·테일아머·대타)는 풀이 죽지 않음', () => {
+    const taken = (foe: TeamSlot, prep?: (b: B) => void) => {
+      resetNuxtState()
+      useRecWeights().depth.value = 1
+      const b = setup([slot('sneasler', { moves: moves('fakeout') })], [foe])
+      prep?.(b)
+      return at(b, 'fakeout', foe.moves[0]!).myLoss
+    }
+    const chomp = slot('garchomp', { moves: moves('dragonclaw') })
+    expect(taken(chomp)).toBe(0)
+    expect(taken(slot('gholdengo', { moves: moves('makeitrain') }))).toBeGreaterThan(0)
+    expect(
+      taken(slot('farigiraf', { ability: 'armortail', moves: moves('psychic') })),
+    ).toBeGreaterThan(0)
+    expect(
+      taken(chomp, (b) => {
+        Object.assign(b.state.value!.terrain, { key: 'psychic', cur: 0, total: 5 })
+      }),
+    ).toBeGreaterThan(0)
+    expect(
+      taken(chomp, (b) => {
+        b.state.value!.sides.opp.mons[0]!.volatiles.substitute = 1
+      }),
+    ).toBeGreaterThan(0)
+  })
+
   it('더블: 아군의 지진은 와이드가드가 막아 줌', () => {
     const run = (guard: string) => {
       const r = double(

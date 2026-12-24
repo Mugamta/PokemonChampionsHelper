@@ -226,14 +226,15 @@ const details = (sl: DoublesSlot, p: DoublesPlan) => {
   out.push({ text: t('battle.rec.worstScore', { score: signed(p.worst) }) })
   return out
 }
-// 조합 한 줄: 협공 보정 · 아군 보호 (있을 때만)
+// 조합 한 줄: 협공 보정 · 아군 보호 · 가드 끊기 (있을 때만)
 const comboDetails = (c: DoublesCombo) =>
-  (['focus', 'save'] as const)
-    .filter((k) => Math.abs(c[k]) >= 0.01)
-    .map((k) => ({
-      text: t(k === 'focus' ? 'battle.rec.focus' : 'battle.rec.allySave', { p: signed(c[k]) }),
-      tone: tone(c[k]),
-    }))
+  [
+    { v: c.focus, key: 'battle.rec.focus' },
+    { v: c.save, key: 'battle.rec.allySave' },
+    { v: c.unguard, key: 'battle.rec.unguard' },
+  ]
+    .filter(({ v }) => Math.abs(v) >= 0.01)
+    .map(({ v, key }) => ({ text: t(key, { p: signed(v) }), tone: tone(v) }))
 
 // ── 행동 칸에 넣기 ─────────────
 // 그 칸의 행동에 넣기 (데미지 등 입력은 비움). 두 칸을 다 넣을 수 있게 닫지 않음

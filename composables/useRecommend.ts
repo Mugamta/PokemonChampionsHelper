@@ -334,6 +334,7 @@ export interface DoublesCombo {
   expected: number
   focus: number // 협공 보정 (같은 상대를 같이 칠 때 합친 데미지로 다시 본 차이)
   save: number // 와이드가드·패스트가드가 아군을 지키는 이득 (이 조합의 아군 행동 기준)
+  unguard: number // 한 칸의 속이기가 상대의 와이드가드·패스트가드를 먼저 끊어 다른 칸의 기술이 통하는 이득
 }
 export interface DoublesRecommendation {
   slots: DoublesSlot[]
@@ -1143,15 +1144,18 @@ export function useRecommend(b: Battle) {
     return statusMoveBlock(move, user, target, fieldFor(targetSide)) ? 'block' : ''
   }
   // 먼저 맞히면 상대가 이번 턴 행동하지 못할 확률 (풀죽음, 잠들게 하는 변화기)
+  //   hit: 이번 공격. 데미지가 없는 공격기(타입 무효·사이코필드·테일아머·대타)는 풀죽음도 없음
   const stopsOf = (
     moveId: string,
     atk: Combatant | null | undefined,
     def: Combatant | null | undefined,
     defSide: BattleSide,
     dv: View,
+    hit: Hit | null,
   ) => {
     const move = gd.move(moveId)
     if (!move || !atk || !def) return 0
+    if (move.category !== 'status' && !(hit && hit.max > 0)) return 0
     let keep = 1
     const fl = move.effects.find((x) => x.type === 'volatile' && x.status === 'flinch')
     if (
@@ -2560,8 +2564,8 @@ export function useRecommend(b: Battle) {
         : {}),
       myBerry: berryOf('mine', mvT, myHp),
       myRegen: opt.pivotTo != null ? regenOf(c, 'mine', mi) : undefined,
-      mineStops: fails ? 0 : stopsOf(move, myAtk, defT, 'opp', ovT),
-      oppStops: om ? stopsOf(om, oppAtk, myDef, 'mine', mvT) : 0,
+      mineStops: fails ? 0 : stopsOf(move, myAtk, defT, 'opp', ovT, myHitNow),
+      oppStops: om ? stopsOf(om, oppAtk, myDef, 'mine', mvT, oppHitNow) : 0,
       myShieldFirst: sub,
       myDestinyBond: sm.destinyBond,
       oppDestinyBond: so.destinyBond,
@@ -2987,7 +2991,8 @@ export function useRecommend(b: Battle) {
   //   장(場)에 거는 변화기(설치기·날씨·트릭룸 등) → 한 짝의 점수 + 다른 상대와는 아무것도 안 한 점수 중 큰 쪽
   //   자신 외 전체 광역기(지진 등)는 아군이 맞는 기대 데미지(+쓰러질 때 ko 가중치)를 뺌 (조합에서 아군이 방어하면 돌려줌)
   //   와이드가드·패스트가드는 진영 전체: 상대가 쓰면 그 비중만큼 다른 상대에게 가는 내 기술도 막히고 (상대 비중에도 그 가치를 더함),
-  //   내가 쓰면 아군이 덜 당하는 만큼 더함 (칸 순위 = 아군이 1순위 행동을 할 때, 조합 = 그 조합의 행동)
+  //   내가 쓰면 아군이 덜 당하는 만큼 더함 (칸 순위 = 아군이 1순위 행동을 할 때, 조합 = 그 조합의 행동).
+  //   조합에서 한 칸의 속이기가 상대보다 먼저 들어가 가드를 못 쓰게 하면, 그 확률만큼 다른 칸의 막히던 기술이 통한 결과로
   //   아군에게만 쓰는 기술은 뺌. 두 칸 조합(상위 선택지끼리): 같은 상대를 같이 치면 합친 데미지로 KO 확률을 다시 (협공),
   //   같은 포켓몬으로 교체하는 조합은 뺌. 쓰러진 칸은 들어갈 포켓몬 추천
   const readyDoubles = () => {
@@ -3236,16 +3241,19 @@ export function useRecommend(b: Battle) {
         opp: md.canon.map(({ prior: _p, ...o }, k) => ({ ...o, weight: md.weights[k]! })),
       })
     }
+    // 짝 p 의 내 선택지 i 가 다른 상대의 가드에 걸릴 비중 (g) 과 걸렸을 때의 결과 (x). 걸리지 않으면 null
+    const coverAt = (p: Pair, i: number) => {
+      const x = covered.get(p)?.get(i)
+      return x ? { x, g: x.by.reduce((a, k) => a + models.get(x.user)!.weights[k]!, 0) } : null
+    }
     const rowsOf = (p: Pair) => ({
       weights: models.get(p.foe.i)!.weights,
       // 다른 상대의 가드에 걸리는 선택지는 그 가드를 쓸 비중만큼 막힌 결과로
       table: p.table.map((row, i) => {
         const was = inCanon(p, row, p.idle[i]!)
-        const x = covered.get(p)?.get(i)
-        if (!x) return was
-        const user = models.get(x.user)!
-        const g = x.by.reduce((a, k) => a + user.weights[k]!, 0)
-        return inCanon(p, x.row, x.idle).map((o, k) => blendOutcome(o, was[k]!, g))
+        const cv = coverAt(p, i)
+        if (!cv) return was
+        return inCanon(p, cv.x.row, cv.x.idle).map((o, k) => blendOutcome(o, was[k]!, cv.g))
       }),
       noop: inCanon(p, p.noop, p.noopIdle),
     })
@@ -3418,6 +3426,8 @@ export function useRecommend(b: Battle) {
     if (slots.length === 2) {
       const [A, B] = slots as [DoublesSlot, DoublesSlot]
       const into = (o: MineOption) => (o.kind === 'switch' ? o.to : (o.pivotTo ?? null))
+      const rowOf = (pr: Pair, o: MineOption) =>
+        pr.options.findIndex((x) => optKey(x) === optKey(o))
       const pairWith = (mi: number, oi?: number) =>
         pairs.find((x) => x.me.i === mi && (oi == null || x.foe.i === oi))
       // 칸 sl 의 p 가 방어 기술이면 아군 광역기(q)가 그 칸에 주는 손해를 막는가
@@ -3444,8 +3454,67 @@ export function useRecommend(b: Battle) {
         const c = delayed(pr.c, p.option, OPP_NOOP)
         return mineHit(p.option.move, c.mv, c.ov, c.env)
       }
+      // 칸 sl 의 p 가 상대 oi 의 가드(k 번 선택지)보다 먼저 들어가 이번 턴 못 쓰게 할 확률: 속이기의 풀죽음·쓰러뜨림.
+      //   짝 결과의 선공 확률·명중·풀죽음 확률을 그대로 쓰고 (패스트가드가 먼저면 속이기가 막혀서 0), 다른 상대의 패스트가드에 막힐 몫은 뺌
+      const stops = new Map<string, number>()
+      const stopChance = (sl: DoublesSlot, p: DoublesPlan, oi: number, k: number) => {
+        const o = models.get(oi)?.canon[k]
+        const pr = pairWith(sl.mi, oi)
+        if (!pr || o?.kind !== 'move' || !isSideGuard(o.move)) return 0
+        if (!hitsOn(sl, p).includes(pr.foe.slot)) return 0
+        const key = [sl.mi, oi, k, optKey(p.option)].join('|')
+        if (!stops.has(key)) {
+          const x = cellOf(pr.c, p.option, o).ex
+          const ko = x.mine?.ko ?? 0
+          const cover = coverAt(pr, rowOf(pr, p.option))?.g ?? 0
+          stops.set(
+            key,
+            x.pFirst * (x.myActs ?? 1) * (ko + (1 - ko) * (x.mineStops || 0)) * (1 - cover),
+          )
+        }
+        return stops.get(key)!
+      }
+      // 칸 sl 의 p 가 상대의 가드를 끊어서 아군 칸 al 의 q 가 얻는 이득: 그 가드를 쓸 비중 × 끊을 확률 × (통한 결과 − 막힌 결과)
+      const unguardOf = (sl: DoublesSlot, p: DoublesPlan, al: DoublesSlot, q: DoublesPlan) => {
+        if (al.mode !== 'turn' || q.option.kind !== 'move') return 0
+        let sum = 0
+        for (const [oi, md] of models) {
+          const own = pairWith(al.mi, oi)
+          md.canon.forEach((o, k) => {
+            const part = md.weights[k]! * stopChance(sl, p, oi, k)
+            if (part < 1e-6 || !own || !coverOf(own.c, 'opp', q.option, o)) return
+            for (const pr of pairs) {
+              // 아군이 그 상대에게 쓸 때만
+              if (pr.me.i !== al.mi || (q.target != null && q.target !== pr.foe.slot)) continue
+              const i = rowOf(pr, q.option)
+              if (i < 0) continue
+              if (pr === own) {
+                // 가드를 쓰려던 상대: 이번 턴 아무것도 못 한 결과로 (다른 상대도 가드를 쓰면 그 몫은 여전히 막힘)
+                const j = md.index[md.ps.indexOf(pr)]!.get(oppOptionKey(o))
+                const cv = coverAt(pr, i)
+                const free = cv ? blendOutcome(cv.x.idle, pr.idle[i]!, cv.g) : pr.idle[i]!
+                if (j != null) sum += part * (free.score - pr.table[i]![j]!.score)
+                continue
+              }
+              const x = covered.get(pr)?.get(i)
+              if (!x) continue
+              const was = inCanon(pr, pr.table[i]!, pr.idle[i]!)
+              const now = inCanon(pr, x.row, x.idle)
+              models
+                .get(pr.foe.i)!
+                .weights.forEach((wt, n) => (sum += part * wt * (was[n]!.score - now[n]!.score)))
+            }
+          })
+        }
+        return sum
+      }
       // 상대 oi 가 그 자리에서 두 공격을 다 맞는 몫: 교체·교체기가 아니고, 자기 방어나 아군의 와이드가드·패스트가드에 하나도 막히지 않을 때
-      const stays = (oi: number, hits: { mi: number; option: MineOption }[]) => {
+      //   (속이기가 그 가드를 먼저 끊을 확률만큼은 맞는 것으로)
+      const stays = (
+        oi: number,
+        hits: { mi: number; option: MineOption }[],
+        cut: (k: number) => number, // 상대 oi 의 k 번 선택지(가드)를 끊을 확률
+      ) => {
         const md = models.get(oi)
         if (!md) return 0
         const blocks = (user: number, o: OppOption) =>
@@ -3460,7 +3529,9 @@ export function useRecommend(b: Battle) {
           })
         const here = md.canon.reduce(
           (a, o, k) =>
-            a + (o.kind === 'move' && o.pivotTo == null && !blocks(oi, o) ? md.weights[k]! : 0),
+            o.kind === 'move' && o.pivotTo == null
+              ? a + md.weights[k]! * (blocks(oi, o) ? cut(k) : 1)
+              : a,
           0,
         )
         const cover = [...models].reduce(
@@ -3479,10 +3550,27 @@ export function useRecommend(b: Battle) {
         )
         return here * (1 - cover)
       }
-      const topA = A.plans.slice(0, COMBO_TOP)
-      const topB = B.plans.slice(0, COMBO_TOP)
-      topA.forEach((pa, ia) =>
-        topB.forEach((pb, ib) => {
+      // 상위 선택지끼리. 상대가 와이드가드·패스트가드를 쓸 수 있으면, 그것을 끊는 속이기와 거기에 막히는 기술은
+      //   혼자서는 순위가 낮아도 조합으로 좋을 수 있어서 상위 밖이어도 본다
+      const cuts = (sl: DoublesSlot, p: DoublesPlan) =>
+        [...models].some(([oi, md]) =>
+          md.canon.some((_, k) => md.weights[k]! * stopChance(sl, p, oi, k) > 1e-6),
+        )
+      const guarded = (sl: DoublesSlot, p: DoublesPlan) =>
+        [...models].some(([oi, md]) => {
+          const c = pairWith(sl.mi, oi)?.c
+          return !!c && md.canon.some((o) => coverOf(c, 'opp', p.option, o))
+        })
+      const topOf = (sl: DoublesSlot, al: DoublesSlot) => {
+        const beyond = sl.mode === 'turn' && al.mode === 'turn' && al.plans.some((q) => cuts(al, q))
+        return sl.plans
+          .map((p, k) => ({ p, k }))
+          .filter(({ p, k }) => k < COMBO_TOP || cuts(sl, p) || (beyond && guarded(sl, p)))
+      }
+      const topA = topOf(A, B)
+      const topB = topOf(B, A)
+      topA.forEach(({ p: pa, k: ia }) =>
+        topB.forEach(({ p: pb, k: ib }) => {
           const ta = into(pa.option)
           if (ta != null && ta === into(pb.option)) return
           let focus = 0
@@ -3495,10 +3583,14 @@ export function useRecommend(b: Battle) {
             const hp = hpFrac('opp', f.i)
             const both = comboHit(ha, hb, hp)
             focus +=
-              stays(f.i, [
-                { mi: A.mi, option: pa.option },
-                { mi: B.mi, option: pb.option },
-              ]) *
+              stays(
+                f.i,
+                [
+                  { mi: A.mi, option: pa.option },
+                  { mi: B.mi, option: pb.option },
+                ],
+                (k) => 1 - (1 - stopChance(A, pa, f.i, k)) * (1 - stopChance(B, pb, f.i, k)),
+              ) *
               (both.dealt -
                 cappedDamage(ha, hp) -
                 cappedDamage(hb, hp) +
@@ -3509,14 +3601,24 @@ export function useRecommend(b: Battle) {
             (shields(A, pa, B, pb) ? pb.allyLoss : 0) + (shields(B, pb, A, pa) ? pa.allyLoss : 0)
           // 아군을 지키는 이득은 이 조합의 아군 행동으로 다시
           const save = saveOf(A, pa, B, pb) + saveOf(B, pb, A, pa)
+          const unguard = unguardOf(A, pa, B, pb) + unguardOf(B, pb, A, pa)
           combos.push({
             picks: [
               { slot: A.slot, plan: ia },
               { slot: B.slot, plan: ib },
             ],
-            expected: pa.expected - pa.allySave + pb.expected - pb.allySave + focus + guard + save,
+            expected:
+              pa.expected -
+              pa.allySave +
+              pb.expected -
+              pb.allySave +
+              focus +
+              guard +
+              save +
+              unguard,
             focus,
             save,
+            unguard,
           })
         }),
       )
