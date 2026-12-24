@@ -7,6 +7,7 @@ import {
   effectiveMoveType,
   hasSecondary,
   hitInfo,
+  hitsAllFoes,
   isSpreadMove,
   makesContact,
   RESIST_BERRIES,
@@ -619,6 +620,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
   }
 
   // 기술의 효과 자동 반영. targets: 맞은 상대 칸들 (광역기면 여럿), hit: 기술이 맞았는지 (빗나감·실패·데미지 0 이면 false)
+  //   allyIdx: 아군에게도 가는 기술(땅고르기·흔들흔들댄스 등)이면 맞은 아군
   //   랭크 변화·상태이상·혼란: 확정 효과와 확률 100% 부가효과만 (나머지 확률 효과는 "이번 턴 확률 효과"로 보여 주고 직접 입력)
   //   공격기의 효과는 맞혔을 때만, 상성상 무효인 상대에게는 없음. 부가효과는 우격다짐이면 없음, 맞는 쪽 인분이면 막음
   //   통하지 않는 변화기(utils/moveBlock)는 효과 없음. 반사 가능한 변화기는 매직미러가 쓴 쪽에게 되돌림 (틀깨기면 되돌리지 않음)
@@ -629,6 +631,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     targetIdx: number | null,
     targets: number[] = targetIdx == null ? [] : [targetIdx],
     hit = true,
+    allyIdx: number | null = null,
   ) {
     const move = gd.move(moveId)
     if (!move) return
@@ -639,19 +642,26 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     // 매직미러: 이 상대 칸이 되돌리는지
     const self: [BattleSide, number] = [side, userIdx]
     const bounces = (tIdx: number) => bouncesBack(moveId, self, [foe, tIdx])
-    // 맞은 상대 (무효 제외. 매직미러가 되돌린 변화기는 쓴 쪽에게 통하는지)
+    // 되돌아온 변화기를 받는 쪽: 쓴 포켓몬, 광역 변화기면 쓴 쪽 필드 모두 (통하지 않는 포켓몬 제외)
+    const returnedTo = (tIdx: number) =>
+      (hitsAllFoes(move) ? s.sides[side].active : [userIdx])
+        .filter((i) => i != null && !isFainted(side, i))
+        .map((i): Holder => [side, i!])
+        .filter((h) => !moveBlockedBy(moveId, [foe, tIdx], h))
+    const immuneTo = (tSide: BattleSide, tIdx: number) => {
+      const atkC = combatantOf(side, userIdx, undefined, true)
+      const defC = combatantOf(tSide, tIdx)
+      return !!atkC && !!defC && !!calc.cell(moveId, atkC, defC, fieldFor(tSide, tIdx))?.immune
+    }
+    // 맞은 상대 (무효 제외. 매직미러가 되돌린 변화기는 되돌아온 쪽에게 통하는지)
     const hitTargets = !hit
       ? []
       : targets.filter((tIdx) => {
-          const target: Holder = [foe, tIdx]
           if (!damaging)
-            return !(bounces(tIdx)
-              ? moveBlockedBy(moveId, target, self)
-              : moveBlockedBy(moveId, self, target))
-          const atkC = combatantOf(side, userIdx, undefined, true)
-          const defC = combatantOf(foe, tIdx)
-          const c = atkC && defC ? calc.cell(moveId, atkC, defC, fieldFor(foe, tIdx)) : null
-          return !c?.immune
+            return bounces(tIdx)
+              ? returnedTo(tIdx).length > 0
+              : !moveBlockedBy(moveId, self, [foe, tIdx])
+          return !immuneTo(foe, tIdx)
         })
     // 상대 필드에 거는 기술(스텔스록 등)을 되돌리는지
     const sideBounced = s.sides[foe].active.some(
@@ -659,6 +669,31 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     )
     // 대타: 상대에게 거는 효과(랭크 하락·상태이상·혼란·씨뿌리기·하품, 공격기 부가효과)를 막음 (매직미러로 되돌린 건 제외)
     const blocked = (tIdx: number) => !bounces(tIdx) && behindSub(side, userIdx, foe, tIdx, moveId)
+    // 효과를 받는 [받는 쪽, 건 쪽] — 매직미러면 되돌아온 쪽이 받고 건 쪽은 매직미러 포켓몬
+    const landed = hitTargets
+      .filter((tIdx) => !blocked(tIdx))
+      .flatMap((tIdx): [Holder, Holder][] =>
+        bounces(tIdx)
+          ? returnedTo(tIdx).map((h) => [h, [foe, tIdx]])
+          : [
+              [
+                [foe, tIdx],
+                [side, userIdx],
+              ],
+            ],
+      )
+    // 아군: 공격기는 무효·텔레파시가 아니면, 변화기는 통하면
+    const allyHit =
+      damaging &&
+      allyIdx != null &&
+      !immuneTo(side, allyIdx) &&
+      resolveAt(side, allyIdx)?.ability !== 'telepathy'
+    if (allyIdx != null && (allyHit || !damaging)) {
+      const ally: Holder = [side, allyIdx]
+      if (bouncesBack(moveId, self, ally)) landed.push([self, ally])
+      else if (!moveBlockedBy(moveId, self, ally) && !behindSub(...self, ...ally, moveId))
+        landed.push([ally, self])
+    }
     for (const e of move.effects as MoveEffect[]) {
       if (e.type === 'boost' || e.type === 'status' || e.type === 'volatile') {
         const chance = 'chance' in e ? e.chance : undefined
@@ -666,18 +701,11 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
         if (chance && user?.ability === 'sheerforce') continue
         const onSelf = e.target === 'self'
         // 공격기: 자기 효과(니트로차지 등)는 하나라도 맞혔을 때, 상대 효과는 맞은 상대에게
-        if (damaging && !hitTargets.length) continue
+        if (damaging && !hitTargets.length && !allyHit) continue
         if (!damaging && !hit) continue
-        // [받는 쪽, 칸, 건 쪽(상대가 내린 랭크면)] — 매직미러면 쓴 쪽이 받고 건 쪽은 매직미러 포켓몬
-        const list: [BattleSide, number, [BattleSide, number] | undefined][] = onSelf
-          ? [[side, userIdx, undefined]]
-          : hitTargets
-              .filter((tIdx) => !blocked(tIdx))
-              .map((tIdx) =>
-                bounces(tIdx) ? [side, userIdx, [foe, tIdx]] : [foe, tIdx, [side, userIdx]],
-              )
-        for (const [tSide, tIdx, src] of list) {
-          if (!onSelf && chance && resolveAt(foe, tIdx)?.ability === 'shielddust') continue
+        const list: [Holder, Holder | undefined][] = onSelf ? [[self, undefined]] : landed
+        for (const [[tSide, tIdx], src] of list) {
+          if (!onSelf && chance && resolveAt(tSide, tIdx)?.ability === 'shielddust') continue
           if (e.type === 'boost') {
             for (const [k, v] of Object.entries(e.stats)) {
               if (k in zeroBoosts()) statChange(tSide, tIdx, k as RankKey, v || 0, src, true)
@@ -736,9 +764,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if ((moveId === 'icespinner' || moveId === 'steelroller') && hitTargets.length) clearTerrain()
     if ((moveId === 'trick' || moveId === 'switcheroo') && hitTargets.length)
       swapItems(moveId, side, userIdx, hitTargets[0]!)
-    const receivers = hitTargets
-      .filter((tIdx) => !blocked(tIdx))
-      .map((tIdx): Holder => (bounces(tIdx) ? [side, userIdx] : [foe, tIdx]))
+    const receivers = landed.map(([to]) => to)
     typeMoves(moveId, side, userIdx, receivers, hitTargets)
     // 부식가스: 도구를 못 쓰게 됨 (상대는 확정한 도구만)
     if (moveId === 'corrosivegas')

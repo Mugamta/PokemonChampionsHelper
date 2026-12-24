@@ -12,7 +12,7 @@ import { useAutoSet } from '~/composables/useAutoSet'
 import { useUsageKind } from '~/composables/useUsageKind'
 import type { Cell, ResolvedSlot } from '~/composables/useTeamCalc'
 import { topUsage, type UsageSet } from '~/utils/autoSet'
-import { isSpreadMove, powerIndex } from '~/utils/damage'
+import { isSpreadMove, powerIndex, type Combatant, type FieldState } from '~/utils/damage'
 import { slotSpecies } from '~/utils/teamSuggest'
 import {
   bulkItemMod,
@@ -291,8 +291,10 @@ export function useTune() {
   const oppSpeed = (o: TuneOpp) => speedOf(o.r, 'opp', o.edited)
 
   // 더블이면 광역기 0.75배
-  const optsFor = (moveId: string) =>
-    kind.value === 'double' && isSpreadMove(gd.move(moveId)) ? { spread: true } : {}
+  const optsFor = (moveId: string, attacker: Combatant, field: FieldState) =>
+    kind.value === 'double' && isSpreadMove(gd.move(moveId), { attacker, field })
+      ? { spread: true }
+      : {}
 
   // 계산 공통: 필드(내가 때릴 때 / 맞을 때), 랭크·상태이상(상태이상은 걸릴 수 있는 포켓몬만,
   // 조정한 상대는 따로 정한 랭크·상태이상이 있으면 그것), 내 공격·방어 combatant
@@ -331,7 +333,7 @@ export function useTune() {
       const defense: TuneDefense[] = []
       const immune: MainMove[] = []
       for (const move of opp.main) {
-        const cell = calc.cell(move.id, oppAtk, myDef, defField, optsFor(move.id))
+        const cell = calc.cell(move.id, oppAtk, myDef, defField, optsFor(move.id, oppAtk, defField))
         if (cell?.immune) {
           immune.push(move)
           continue
@@ -341,13 +343,17 @@ export function useTune() {
           !!cell &&
           unavoidableOhko([cell]) &&
           unavoidableOhko(
-            maxed.map((d) => calc.cell(move.id, oppAtk, d, defField, optsFor(move.id))),
+            maxed.map((d) =>
+              calc.cell(move.id, oppAtk, d, defField, optsFor(move.id, oppAtk, defField)),
+            ),
           )
         defense.push({ move, cell, unavoidable })
       }
       return {
         opp,
-        attack: myMoves.value.map((m) => calc.cell(m, myAtk, oppDef, atkField, optsFor(m))),
+        attack: myMoves.value.map((m) =>
+          calc.cell(m, myAtk, oppDef, atkField, optsFor(m, myAtk, atkField)),
+        ),
         defense,
         immune,
       }
@@ -376,13 +382,25 @@ export function useTune() {
       const oppDef = calc.combatant(opp.r, mon)
       const oppAtk = calc.combatant(calc.attackForm(opp.r), mon)
       myMoves.value.forEach((move, i) => {
-        const before = calc.cell(move, oldAtk, oppDef, c.atkField, optsFor(move))
+        const before = calc.cell(
+          move,
+          oldAtk,
+          oppDef,
+          c.atkField,
+          optsFor(move, oldAtk, c.atkField),
+        )
         const after = attack[i] ?? null
         if (koChanged(before, after))
           out.attack.push({ opp, move, before, after, better: compareKo(after, before) < 0 })
       })
       for (const { move, cell: after } of defense) {
-        const before = calc.cell(move.id, oppAtk, oldDef, c.defField, optsFor(move.id))
+        const before = calc.cell(
+          move.id,
+          oppAtk,
+          oldDef,
+          c.defField,
+          optsFor(move.id, oppAtk, c.defField),
+        )
         if (koChanged(before, after))
           out.defense.push({
             opp,
@@ -506,7 +524,7 @@ export function useTune() {
         const now = rankPower(opp.r, 'opp', ov, id)
         if (now == null) continue
         const mv = gd.move(id)!
-        const cell = calc.cell(id, oppAtk, c.myDef, c.defField, optsFor(id))
+        const cell = calc.cell(id, oppAtk, c.myDef, c.defField, optsFor(id, oppAtk, c.defField))
         const eff = cell?.effectiveness ?? 1
         const v: TuneRankPower = {
           move: id,
@@ -533,7 +551,7 @@ export function useTune() {
         let best: { move: string; cell: Cell | null } | null = null
         for (const id of mine.raw.keys()) {
           if (hitsStat(gd.move(id)!) !== k) continue
-          const cell = calc.cell(id, c.myAtk, oppDef, c.atkField, optsFor(id))
+          const cell = calc.cell(id, c.myAtk, oppDef, c.atkField, optsFor(id, c.myAtk, c.atkField))
           if (cell && (!best || compareKo(cell, best.cell) < 0)) best = { move: id, cell }
         }
         return best

@@ -383,10 +383,9 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     const i = state.value!.sides[side].active[1 - slot]
     return i != null && !isFainted(side, i) ? i : null
   }
-  const hitsAlly = (moveId: string) => {
-    const mv = gd.move(moveId)
-    return !!mv && mv.category !== 'status' && mv.target === HITS_ALLY_TARGET
-  }
+  const hitsAlly = (moveId: string) => reachesAlly(moveId) && !isStatusMove(moveId)
+  // 변화기까지 포함해 아군에게도 가는 기술 (흔들흔들댄스·부식가스)
+  const reachesAlly = (moveId: string) => gd.move(moveId)?.target === HITS_ALLY_TARGET
   // 상대(쓰러진 것은 확인된 포켓몬만) 포함 같은 편에서 쓰러진 수 — 총대장
   const faintedCount = (side: BattleSide) =>
     state.value!.sides[side].mons.filter(
@@ -560,6 +559,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     fieldFor,
     allyOf,
     hitsAlly,
+    reachesAlly,
     faintedCount,
     attackOpts,
     helpingHandFor,

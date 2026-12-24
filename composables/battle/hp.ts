@@ -60,7 +60,7 @@ export function createHp(b: BattleCore & BattleQueries) {
     idx: number,
     key: RankKey,
     delta: number,
-    source?: [BattleSide, number],
+    source?: Holder,
     batch = false,
   ) {
     const r = resolveAt(side, idx)
@@ -75,8 +75,10 @@ export function createHp(b: BattleCore & BattleQueries) {
     m.boosts[key] = clampBoost(before + delta)
     if (m.boosts[key]! >= before) return
     m.turnLowered = true
-    if (source && ab === 'defiant') statChange(side, idx, 'atk', 2)
-    if (source && ab === 'competitive') statChange(side, idx, 'spa', 2)
+    // 오기·승기는 상대가 떨어뜨렸을 때만 (아군의 땅고르기 등은 아님)
+    const byFoe = !!source && source[0] !== side
+    if (byFoe && ab === 'defiant') statChange(side, idx, 'atk', 2)
+    if (byFoe && ab === 'competitive') statChange(side, idx, 'spa', 2)
     if (!batch) whiteHerb(side, idx)
   }
   function whiteHerb(side: BattleSide, idx: number) {

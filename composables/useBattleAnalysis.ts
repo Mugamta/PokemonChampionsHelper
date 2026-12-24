@@ -425,7 +425,7 @@ export function useBattleAnalysis(b: Battle) {
         if (a.missed || b.isStatusMove(a.move) || DELAYED_MOVES.has(a.move)) return
         if (b.sleepsThrough(side, idx, a.via || a.move)) return
         const hits: [number, number | null][] = [[a.target, a.amount]]
-        if (b.N > 1 && isSpreadMove(gd.move(a.move))) hits.push([1 - a.target, a.amount2])
+        if (b.hitsBoth(side, slot, order.value)) hits.push([1 - a.target, a.amount2])
         for (const [k, amount] of hits) {
           const t = b.hitTarget(side, slot, order.value, k).idx
           if (typeof amount === 'number' || t == null) continue

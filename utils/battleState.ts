@@ -177,6 +177,7 @@ export interface ActionState {
   // 이번 턴 확률로 생긴 효과 (체크, possibleInflicts 중에서): 맞은 상대(대상 / 광역기의 다른 칸)에게 상태이상·풀죽음·혼란
   inflicts?: string[]
   inflicts2?: string[]
+  inflictsAlly?: string[] // 아군도 맞히는 공격기로 아군에게 생긴 효과
   // 접촉해서 맞은 쪽 특성으로 공격한 쪽에게 생긴 효과 (정전기·불꽃몸·독가시·포자·헤롱헤롱바디, possibleContactInflicts 중에서)
   contactInflicts?: string[]
   // 내 흡수기: 흡수로 회복한 직후의 내 HP (실수치, 생명의구슬 등은 그 뒤). 입력하면 계산 대신 이 값 → 상대가 잃은 실수치 HP 를 알 수 있음
@@ -471,6 +472,7 @@ export const newAction = (): ActionState => ({
   foeSwitch: null,
   inflicts: [],
   inflicts2: [],
+  inflictsAlly: [],
   contactInflicts: [],
 })
 // 배턴터치로 넘어가는 특수 상태

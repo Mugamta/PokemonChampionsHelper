@@ -3,7 +3,7 @@
 // 이번 턴 앞선 행동의 확정 효과(turnStateBefore, 예상용), 상대 스피드 구간·선후공 판정(speedOrder). 상태를 바꾸지 않는다.
 
 import {
-  isSpreadMove,
+  hitsAllFoes,
   priorityBlock,
   priorityOf,
   type Combatant,
@@ -29,6 +29,7 @@ import {
   INTIMIDATE_IMMUNE,
   parseBoostKey,
   slowStartOn,
+  TERRAIN_ABILITY,
   wakeTable,
   zeroBoosts,
   type BattleSide,
@@ -39,6 +40,8 @@ import type { BattleCore } from '~/composables/battle/core'
 // 이번 턴 새로 순풍이 분 진영 (배틀 상태에는 아직 없는 것)
 type Winds = ReadonlySet<BattleSide>
 const NO_WINDS: Winds = new Set()
+// 맞히거나 쓰면 필드가 사라지는 기술
+const TERRAIN_CLEARERS = new Set(['icespinner', 'steelroller', 'defog'])
 
 // 이번 턴 공격을 막은 방어 기술 (guardOf)
 export interface Guard {
@@ -67,6 +70,7 @@ export function createOrder(b: BattleCore) {
     fieldFor,
     attackOpts,
     spreadActive,
+    allyOf,
     hitsAlly,
     statusBlocked,
     moveBlockedBy,
@@ -153,9 +157,9 @@ export function createOrder(b: BattleCore) {
       const mv = gd.move(d.move)
       if (d.side === e.side || !a || !mv || a.missed || mv.category === 'status') continue
       const main = a.target === e.slot
-      if (!main && !isSpreadMove(mv)) continue
+      if (!main && !reachesBoth(d.side, d.slot, d.move, done.slice(0, i))) continue
       const amount = main ? a.amount : a.amount2
-      if (amount === 0 || blocks(guardFrom(guardsUp(done.slice(0, i)), d, e.side, e.slot))) continue
+      if (amount === 0 || blocks(guardFrom(done.slice(0, i), d, e.side, e.slot))) continue
       const flinch =
         (main ? a.inflicts : a.inflicts2)?.includes('flinch') ||
         mv.effects.some((f) => f.type === 'volatile' && f.status === 'flinch' && f.chance === 100)
@@ -179,6 +183,63 @@ export function createOrder(b: BattleCore) {
   const raisesTailwind = (e: TurnEntry, done: TurnEntry[]) =>
     e.move === 'tailwind' && !state.value!.sides[e.side].screens.tailwind && succeeds(e, done)
 
+  // ── 상대 둘 다에게 가는 기술 ─────────────
+  // done 까지 행동한 뒤의 필드. 턴 적용 중이면 지금 필드, 아니면 입력으로 예상:
+  // 이번 턴 교체·메가진화로 나오는 특성 → 먼저 행동하는 것들의 필드 기술·필드 제거·교체기로 나오는 특성
+  const terrainAfter = (done: TurnEntry[]): Terrain => {
+    const s = state.value!
+    let key = s.terrain.key
+    if (running) return key
+    const enter = (side: BattleSide, idx: number | null | undefined, mega?: boolean) => {
+      const set =
+        idx == null ? undefined : TERRAIN_ABILITY[resolveAt(side, idx, mega)?.ability ?? '']
+      if (set) key = set
+    }
+    const both = ['mine', 'opp'] as const
+    for (const side of both)
+      for (const a of s.actions[side]) if (a.kind === 'switch') enter(side, a.switchTo)
+    for (const side of both)
+      s.sides[side].active.forEach((i, slot) => {
+        if (i != null && turnMega(side, slot, i)) enter(side, i, true)
+      })
+    done.forEach((e, i) => {
+      const set = (gd.move(e.move)?.effects as MoveEffect[] | undefined)?.find(
+        (x) => x.type === 'terrain',
+      )
+      const pivot = s.actions[e.side][e.slot]?.selfSwitch
+      if (!set && pivot == null && !TERRAIN_CLEARERS.has(e.move)) return
+      if (!succeeds(e, done.slice(0, i))) return
+      if (set?.type === 'terrain') key = set.key
+      else if (TERRAIN_CLEARERS.has(e.move)) key = ''
+      enter(e.side, pivot)
+    })
+    return key
+  }
+  // side 의 slot 이 moveId 를 쓰면 (데미지·변화기 모두) 상대 두 칸에 다 가는가. done: 이보다 먼저 행동하는 것들.
+  // 와이드포스는 나가는 시점에 사이코필드이고 쓰는 포켓몬이 땅에 있을 때만
+  const reachesBoth = (side: BattleSide, slot: number, moveId: string, done: TurnEntry[]) => {
+    const move = gd.move(moveId)
+    if (N < 2 || !move) return false
+    if (moveId !== 'expandingforce') return hitsAllFoes(move)
+    const ui = state.value!.sides[side].active[slot]
+    const attacker = ui == null ? null : combatantOf(side, ui, turnMega(side, slot, ui), true)
+    const field = { ...fieldFor(foeOf(side)), terrain: terrainAfter(done) }
+    return hitsAllFoes(move, { attacker, field })
+  }
+  const doneBefore = (side: BattleSide, slot: number, order: TurnEntry[]) =>
+    order.slice(
+      0,
+      Math.max(
+        0,
+        order.findIndex((e) => e.side === side && e.slot === slot),
+      ),
+    )
+  // 지금 고른 행동이 상대 두 칸에 다 가는가 (화면·턴 적용용)
+  const hitsBoth = (side: BattleSide, slot: number, order: TurnEntry[] = turnOrder()) => {
+    const a = state.value!.actions[side][slot]
+    return a?.kind === 'move' && reachesBoth(side, slot, a.move, doneBefore(side, slot, order))
+  }
+
   // ── 방어 기술 ─────────────
   // 턴 적용 중 실제로 성공한 방어 기술 (raiseGuard). 적용 중이 아니면 null → 입력으로 예상
   let raised: TurnEntry[] | null = null
@@ -194,14 +255,18 @@ export function createOrder(b: BattleCore) {
           ? raised.some((x) => x.side === e.side && x.slot === e.slot)
           : succeeds(e, done.slice(0, i), ignoreFailed)),
     )
-  // e 의 기술이 (tSide, k) 칸을 노릴 때 걸리는 방어 (없으면 null). 와이드가드·패스트가드가 먼저 막는다
+  // e 의 기술이 (tSide, k) 칸을 노릴 때 걸리는 방어 (없으면 null). done: e 보다 먼저 행동한 것들.
+  // 와이드가드·패스트가드가 먼저 막는다
   const guardFrom = (
-    ups: TurnEntry[],
+    done: TurnEntry[],
     e: Pick<TurnEntry, 'side' | 'slot'>,
     tSide: BattleSide,
     k: number,
+    ignoreFailed = false,
   ): Guard | null => {
-    const near = ups.filter((g) => g.side === tSide && (isSideGuard(g.move) || g.slot === k))
+    const near = guardsUp(done, ignoreFailed).filter(
+      (g) => g.side === tSide && (isSideGuard(g.move) || g.slot === k),
+    )
     if (!near.length) return null
     const s = state.value!
     const ui = s.sides[e.side].active[e.slot]
@@ -211,7 +276,7 @@ export function createOrder(b: BattleCore) {
     const ti = s.sides[tSide].active[k]
     const def = ti == null ? null : combatantOf(tSide, ti)
     if (!atk) return null
-    const field = ti == null ? fieldFor(tSide) : fieldFor(tSide, ti)
+    const field = { ...fieldFor(tSide, ti), terrain: terrainAfter(done) }
     for (const g of [...near].sort((x, y) => +isSideGuard(y.move) - +isSideGuard(x.move))) {
       const r = guardResult(g.move, move, atk, field)
       if (!r) continue
@@ -235,7 +300,7 @@ export function createOrder(b: BattleCore) {
     if (state.value!.actions[side][slot]?.kind !== 'move') return null
     const at = order.findIndex((e) => e.side === side && e.slot === slot)
     if (at <= 0) return null
-    return guardFrom(guardsUp(order.slice(0, at), ignoreFailed), { side, slot }, tSide, k)
+    return guardFrom(order.slice(0, at), { side, slot }, tSide, k, ignoreFailed)
   }
   const guarded = (
     side: BattleSide,
@@ -250,7 +315,7 @@ export function createOrder(b: BattleCore) {
     const a = s.actions[side][slot]
     const foe = foeOf(side)
     if (!a || !guarded(side, slot, foe, a.target, order)) return false
-    const other = N > 1 && isSpreadMove(gd.move(a.move)) ? s.sides[foe].active[1 - a.target] : null
+    const other = hitsBoth(side, slot, order) ? s.sides[foe].active[1 - a.target] : null
     return other == null || isFainted(foe, other) || guarded(side, slot, foe, 1 - a.target, order)
   }
   const planOrder = (): OrderItem[] => {
@@ -372,12 +437,10 @@ export function createOrder(b: BattleCore) {
     const damagedByTarget =
       !!tMove &&
       tMove.category !== 'status' &&
-      (ta!.target === userSlotOf || isSpreadMove(tMove)) &&
+      (ta!.target === userSlotOf || hitsBoth(foe, order[tPos]!.slot, order)) &&
       (ta!.amount == null || ta!.amount > 0) &&
       !guarded(foe, order[tPos]!.slot, side, userSlotOf, order)
     const move = gd.move(moveId)
-    const atkC = combatantOf(side, userIdx, turnMega(side, slot, userIdx), true)
-    const field = targetIdx == null ? fieldFor(foe) : fieldFor(foe, targetIdx)
     // 이 행동보다 먼저 행동하는 것들 (순서대로)
     const earlier = pos >= 0 ? order.slice(0, pos) : []
     const actOf = (e: TurnEntry) => s.actions[e.side][e.slot]
@@ -390,7 +453,7 @@ export function createOrder(b: BattleCore) {
       const aimed =
         e.side === defSide
           ? hitsAlly(ea.move) && e.slot !== defSlot
-          : ea.target === defSlot || isSpreadMove(mv)
+          : ea.target === defSlot || hitsBoth(e.side, e.slot, order)
       return aimed && !guarded(e.side, e.slot, defSide, defSlot, order)
     }
     const user = mon(side, userIdx)
@@ -405,7 +468,7 @@ export function createOrder(b: BattleCore) {
       const mv = gd.move(ea.move)
       return (
         !!mv &&
-        (ea.target === userSlotOf || isSpreadMove(mv)) &&
+        (ea.target === userSlotOf || hitsAllFoes(mv)) &&
         !guarded(e.side, e.slot, side, userSlotOf, order) &&
         mv.effects.some(
           (ef) =>
@@ -442,7 +505,10 @@ export function createOrder(b: BattleCore) {
     }
     return {
       ...attackOpts(side, userIdx, moveId),
-      spread: spreadActive(foe) && isSpreadMove(move, { attacker: atkC, field }),
+      spread:
+        spreadActive(foe) &&
+        move?.category !== 'status' &&
+        reachesBoth(side, slot, moveId, earlier),
       movesLast: targetSwitchedIn || targetFirst,
       targetSwitchedIn,
       damagedByTarget,
@@ -570,7 +636,7 @@ export function createOrder(b: BattleCore) {
       }
       if (move.target !== 'self') {
         tryHit(a.target, a.amount)
-        if (N > 1 && isSpreadMove(move)) tryHit(1 - a.target, a.amount2)
+        if (hitsBoth(e.side, e.slot, order)) tryHit(1 - a.target, a.amount2)
       }
       for (const g of reactions) {
         if (g.reaction === 'atk') change(e.side, e.idx, 'atk', -1, true)
@@ -598,7 +664,6 @@ export function createOrder(b: BattleCore) {
         } else if (ef.type === 'side' && ['reflect', 'lightscreen', 'auroraveil'].includes(ef.key))
           snap.screens[ef.side === 'self' ? e.side : foe].add(ef.key)
         else if (ef.type === 'weather' && !s.weather.permanent) snap.weather = ef.key
-        else if (ef.type === 'terrain') snap.terrain = ef.key
       }
       if (e.move === 'haze')
         for (const sd of ['mine', 'opp'] as const)
@@ -621,7 +686,18 @@ export function createOrder(b: BattleCore) {
             setStatus(foe, t, k as Exclude<Status, ''>, by)
         }
       }
+      // 아군도 맞히는 공격기로 아군에게 생긴 상태이상
+      const ally = allyOf(e.side, e.slot)
+      if (ally == null || !hitsAlly(e.move) || a.allyAmount === 0) continue
+      if (guarded(e.side, e.slot, e.side, 1 - e.slot, order)) continue
+      for (const k of a.inflictsAlly ?? [])
+        if (['brn', 'par', 'psn', 'tox', 'slp', 'frz'].includes(k))
+          setStatus(e.side, ally, k as Exclude<Status, ''>, by)
     }
+    // 필드: 이번 턴 교체로 나온 특성까지 (사라졌으면 '')
+    const at = order.findIndex((e) => e.side === atkSide && e.idx === atkIdx)
+    const terrain = terrainAfter(at < 0 ? order : order.slice(0, at))
+    if (terrain !== s.terrain.key) snap.terrain = terrain
     return snap
   }
   // turnStateBefore 결과를 계산용 포켓몬에 덮어씀 (랭크는 필드에 나와 있는 포켓몬만)
@@ -644,7 +720,7 @@ export function createOrder(b: BattleCore) {
   ): FieldState => ({
     ...f,
     ...(snap.weather ? { weather: snap.weather } : {}),
-    ...(snap.terrain ? { terrain: snap.terrain } : {}),
+    ...(snap.terrain != null ? { terrain: snap.terrain } : {}),
     reflect: f.reflect || snap.screens[defSide].has('reflect'),
     lightScreen: f.lightScreen || snap.screens[defSide].has('lightscreen'),
     auroraVeil: f.auroraVeil || snap.screens[defSide].has('auroraveil'),
@@ -803,7 +879,7 @@ export function createOrder(b: BattleCore) {
       if (a.kind !== 'move' || a.missed || guarded(side, e.slot, foe, k, order)) continue
       if (behindSub(side, e.idx, foe, ti, a.move)) continue
       if (a.target === k) sum += a.amount || 0
-      else if (isSpreadMove(gd.move(a.move))) sum += a.amount2 || 0
+      else if (hitsBoth(side, e.slot, order)) sum += a.amount2 || 0
     }
     return sum
   }
@@ -824,6 +900,7 @@ export function createOrder(b: BattleCore) {
     runInOrder,
     stoppedBefore,
     raiseGuard,
+    hitsBoth,
     guardOf,
     guarded,
     allGuarded,

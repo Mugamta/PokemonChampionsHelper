@@ -1243,6 +1243,29 @@ describe('useRecommend: 더블', () => {
     expect(chomp.safe).toBeGreaterThanOrEqual(0)
   })
 
+  it('와이드포스: 사이코필드면 광역기처럼 한 줄, 아니면 상대 칸마다', () => {
+    const targets = (psychic: boolean) => {
+      const b = setup2(
+        [
+          slot('hatterene', { moves: moves('expandingforce') }),
+          slot('incineroar', { moves: moves('flareblitz') }),
+        ],
+        [
+          slot('garchomp', { moves: moves('dragonclaw') }),
+          slot('scizor', { moves: moves('bulletpunch') }),
+        ],
+      )
+      if (psychic) Object.assign(b.state.value!.terrain, { key: 'psychic', cur: 0, total: 5 })
+      const r = useRecommend(b).runDoubles()!
+      return r.slots[0]!.plans.filter((p) => isMove(p.option, 'expandingforce'))
+        .map((p) => p.target)
+        .sort()
+    }
+    expect(targets(true)).toEqual([null])
+    resetNuxtState()
+    expect(targets(false)).toEqual([0, 1])
+  })
+
   it('두 칸 조합: 같은 포켓몬으로 교체하는 조합은 없음, 상대 비중은 상대 포켓몬마다 합 1', () => {
     const b = setup2(
       [

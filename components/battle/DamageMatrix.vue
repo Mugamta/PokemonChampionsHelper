@@ -82,7 +82,7 @@ const rows = computed(() => {
     const mv = gd.move(m)
     if (!mv || mv.category === 'status') continue
     const name = gd.name('moves', m)
-    if (props.doubles && isSpreadMove(mv)) {
+    if (props.doubles && isSpreadMove(mv, { attacker: attackerC.value, field: props.field })) {
       out.push({
         move: m,
         label: t('entry.spreadRow', { move: name }),

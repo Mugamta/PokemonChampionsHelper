@@ -500,12 +500,18 @@ export function useRecommend(b: Battle) {
 
   // 공격 보정: 배틀 상태의 보정 + 더블에서 맞는 포켓몬이 둘 이상이면 광역기 0.75배
   //   (상대 필드에 둘 이상, 또는 자신 외 전체 광역기인데 아군이 필드에 있음 — 아군 + 상대 하나)
+  // 상대 둘 다 맞히는 공격기인가 (와이드포스는 지금 사이코필드이고 땅에 있을 때)
+  const spreadBy = (side: BattleSide, idx: number, move: Move | null | undefined) =>
+    isSpreadMove(move, {
+      attacker: combatantOf(side, idx, undefined, true),
+      field: fieldFor(side === 'mine' ? 'opp' : 'mine'),
+    })
   const optsFor = (side: BattleSide, idx: number, moveId: string): DamageOptions => {
     const o = attackOpts(side, idx, moveId)
     const move = gd.move(moveId)
     const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
     const many = spreadActive(foe) || (move?.target === 'allAdjacent' && spreadActive(side))
-    return b.N > 1 && move && isSpreadMove(move) && many ? { ...o, spread: true } : o
+    return b.N > 1 && move && many && spreadBy(side, idx, move) ? { ...o, spread: true } : o
   }
 
   // ── 기술 효과 ─────────────
@@ -2866,10 +2872,10 @@ export function useRecommend(b: Battle) {
   const COMBO_SHOWN = 3
   const optKey = (o: MineOption) =>
     o.kind === 'switch' ? `s${o.to}` : `m${o.move}|${o.mega ? 1 : 0}|${o.pivotTo ?? ''}`
-  // 한 대상 기술 (광역기 아님)
-  const singleTarget = (moveId: string) => {
+  // 상대 oi 가 쓰면 한 대상 기술인가 (광역기 아님)
+  const singleTarget = (moveId: string, oi: number) => {
     const m = gd.move(moveId)
-    return !!m && SINGLE_TARGET.has(m.target ?? '') && !isSpreadMove(m)
+    return !!m && SINGLE_TARGET.has(m.target ?? '') && !spreadBy('opp', oi, m)
   }
 
   // 내 mi(칸 ms) × 상대 oi(칸 os) 한 짝의 1턴 결과표 (상대 비중은 나중에 두 짝을 합쳐 정함)
@@ -2922,7 +2928,7 @@ export function useRecommend(b: Battle) {
     const value = canon.map((o) => {
       const key = oppOptionKey(o)
       const js = index.map((m) => m.get(key))
-      if (o.kind === 'move' && o.move && singleTarget(o.move) && ps.length > 1) {
+      if (o.kind === 'move' && o.move && singleTarget(o.move, ps[0]!.foe.i) && ps.length > 1) {
         const a = ps.map((p, m) =>
           js[m] == null ? -Infinity : harm(p, js[m]!) + idleAll - idleHarm[m]!,
         )
@@ -3103,6 +3109,7 @@ export function useRecommend(b: Battle) {
         if (got.some((g) => !g)) continue
         const move = option.kind === 'move' ? gd.move(option.move) : null
         const tgt = move?.target ?? ''
+        const wide = !!move && spreadBy('mine', me.i, move)
         if (ALLY_TARGET.has(tgt)) continue
         const pFirst = option.kind === 'switch' ? null : got[0]!.summary.pFirst
         // k 번째 상대에게 쓰고 나머지와는 아무것도 안 함
@@ -3123,7 +3130,7 @@ export function useRecommend(b: Battle) {
             allyLoss: loss,
             summary: x.summary,
           })
-        if (move && SINGLE_TARGET.has(tgt) && !isSpreadMove(move) && per.length > 1)
+        if (move && SINGLE_TARGET.has(tgt) && !wide && per.length > 1)
           // 한 대상 기술 (공격기·도발·전기자석파 등): 대상마다
           per.forEach((x, k) => plan(x.p.foe.slot, onOne(k)))
         else if (move && FIELD_TARGET.has(tgt))
@@ -3131,7 +3138,7 @@ export function useRecommend(b: Battle) {
         else {
           const loss = tgt === 'allAdjacent' && move ? allyLoss(me.i, ally, move.id) : 0
           plan(
-            SINGLE_TARGET.has(tgt) ? per[0]!.p.foe.slot : null,
+            SINGLE_TARGET.has(tgt) && (!wide || per.length < 2) ? per[0]!.p.foe.slot : null,
             {
               expected: got.reduce((a, g) => a + g!.expected, 0),
               worst: got.reduce((a, g) => a + g!.worst, 0),
@@ -3163,7 +3170,7 @@ export function useRecommend(b: Battle) {
         if (sl.mode !== 'turn' || p.option.kind !== 'move') return []
         const m = gd.move(p.option.move)
         if (!m || m.category === 'status') return []
-        if (isSpreadMove(m)) return foesAll.map((f) => f.slot)
+        if (spreadBy('mine', sl.mi, m)) return foesAll.map((f) => f.slot)
         return p.target != null ? [p.target] : []
       }
       // 짝 맥락에서 이 공격 한 번 (메가 안 함이면 메가 전 폼)

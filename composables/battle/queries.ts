@@ -220,8 +220,14 @@ export function createQueries(b: BattleCore & BattleOrder) {
   })
 
   // side 의 slot 기술이 상대 tIdx 에게는 방어로 막히는가 (tIdx = hitTarget 으로 구한 맞는 포켓몬)
-  const guardedIdx = (side: BattleSide, slot: number, tIdx: number) => {
+  const guardedIdx = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number,
+    tSide: BattleSide = foeOf(side),
+  ) => {
     const order = turnOrder()
+    if (tSide === side) return guarded(side, slot, side, 1 - slot, order)
     const a = state.value!.actions[side][slot]!
     const k = [a.target, 1 - a.target].find((x) => hitTarget(side, slot, order, x).idx === tIdx)
     return k != null && guarded(side, slot, foeOf(side), k, order)
@@ -231,17 +237,22 @@ export function createQueries(b: BattleCore & BattleOrder) {
   //   기술 부가효과(확률 < 100) / 트라이어택·비몽사몽 / 왕의징표석·악취(풀죽음 10%, 풀죽음 확률이 있는 기술과는 중첩 안 됨)
   //   / 독수(접촉 30% 독) / 사슬독(30% 맹독). 인분·대타면 없음, 우격다짐이면 기술 부가효과 없음
   //   / 이미 걸렸거나 면역인 상태이상·혼란은 제외, 풀죽음은 상대가 이번 턴 아직 행동하지 않았을 때만 (정신력 제외)
-  const possibleInflicts = (side: BattleSide, slot: number, tIdx: number | null): string[] => {
+  // tSide: 맞는 쪽 (아군도 맞히는 광역기의 아군이면 side)
+  const possibleInflicts = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number | null,
+    foe: BattleSide = foeOf(side),
+  ): string[] => {
     const s = state.value!
     const a = s.actions[side][slot]
     const ui = s.sides[side].active[slot]
-    const foe = foeOf(side)
     if (!a || a.kind !== 'move' || !a.move || ui == null || tIdx == null) return []
     const move = gd.move(a.move)
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || !user || !target || isFainted(foe, tIdx)) return []
-    if (guardedIdx(side, slot, tIdx)) return []
+    if (guardedIdx(side, slot, tIdx, foe)) return []
     // 헤롱헤롱(기술): 성별을 몰라 자동으로 걸지 못할 때만 체크로 (같은 성별·무성·막는 특성·이미 걸림이면 없음)
     const by = [side, ui] as const
     if (move.category === 'status')
@@ -261,7 +272,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
           (e): e is Extract<MoveEffect, { type: 'boost' }> =>
             e.type === 'boost' && !!e.chance && e.chance < 100,
         )
-    const main = hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
+    const main = foe !== side && hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
     const selfKeys = main
       ? chanceBoosts.filter((e) => e.target === 'self').map((e) => boostKey('self', e.stats))
       : []
@@ -307,19 +318,23 @@ export function createQueries(b: BattleCore & BattleOrder) {
   }
   // side 의 slot 공격기가 맞으면 반드시 생기는 효과 (확정 효과·확률 100% 부가효과 — 턴 적용 때 자동 반영, 화면은 체크 고정으로 표시).
   // 랭크 변화(자기 쪽은 주 대상 칸에만)와 상태이상. 인분·대타면 상대 쪽은 없음, 걸 수 없는 상태이상은 제외
-  const sureInflicts = (side: BattleSide, slot: number, tIdx: number | null): string[] => {
+  const sureInflicts = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number | null,
+    foe: BattleSide = foeOf(side),
+  ): string[] => {
     const s = state.value!
     const a = s.actions[side][slot]
     const ui = s.sides[side].active[slot]
-    const foe = foeOf(side)
     if (!a || a.kind !== 'move' || !a.move || ui == null || tIdx == null) return []
     const move = gd.move(a.move)
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || move.category === 'status' || !user || !target || isFainted(foe, tIdx)) return []
-    if (guardedIdx(side, slot, tIdx)) return []
+    if (guardedIdx(side, slot, tIdx, foe)) return []
     const sheer = user.ability === 'sheerforce'
-    const main = hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
+    const main = foe !== side && hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
     const covered = target.ability === 'shielddust' || behindSub(side, ui, foe, tIdx, a.move)
     const out: string[] = []
     for (const e of move.effects as MoveEffect[]) {

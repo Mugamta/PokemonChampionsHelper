@@ -1,7 +1,7 @@
 // composables/battle/turn.ts
 // 턴 적용(executeTurn)과 되돌리기. 순서: 교체 → 행동 불가 → 메가진화 → 기술(행동 순서대로) → 원시 날씨 → 턴 끝 → 경과 → 입력 초기화
 
-import { isSpreadMove, SCREEN_BREAKERS } from '~/utils/damage'
+import { SCREEN_BREAKERS } from '~/utils/damage'
 import type { HpCheck, HpStep } from '~/utils/hpDisplay'
 import { hpCorrection } from '~/utils/hpDisplay'
 import { statusDamage } from '~/utils/ko'
@@ -51,6 +51,7 @@ export function createTurn(
     fieldFor,
     allyOf,
     hitsAlly,
+    reachesAlly,
     pushHistory,
     turnOrder,
     runInOrder,
@@ -58,6 +59,7 @@ export function createTurn(
     actsBefore,
     raiseGuard,
     guardOf,
+    hitsBoth,
     pendingSpeedObservation,
     canMegaEvolve,
     validationError,
@@ -287,12 +289,19 @@ export function createTurn(
         const guard = targetIdx == null ? null : guardOf(side, slot, foe, a.target, order)
         const blockedMain = !!guard && !guard.pierce
         const secondIdx = N > 1 ? (s.sides[foe].active[1 - a.target] ?? null) : null
-        const hitsSecond =
-          secondIdx != null && isSpreadMove(gd.move(a.move)) && !isFainted(foe, secondIdx)
+        const both = hitsBoth(side, slot, order)
+        const hitsSecond = both && secondIdx != null && !isFainted(foe, secondIdx)
         const guard2 = hitsSecond ? guardOf(side, slot, foe, 1 - a.target, order) : null
         const blockedOther = !!guard2 && !guard2.pierce
         const allBlocked = blockedMain && (!hitsSecond || blockedOther)
         const missed = a.missed && !allBlocked
+        // 아군에게도 가는 기술 (지진·흔들흔들댄스 등): 아군의 방어에도 막힘
+        const allyIdx = reachesAlly(a.move) ? allyOf(side, slot) : null
+        const allyGuard = allyIdx == null ? null : guardOf(side, slot, side, 1 - slot, order)
+        const blockedAlly = !!allyGuard && !allyGuard.pierce
+        // 데미지 0 이면 맞지 않음. 빗나감을 체크해도 아군 데미지를 입력했으면 아군은 맞은 것
+        const allyHit =
+          allyIdx != null && !blockedAlly && a.allyAmount !== 0 && (!missed || !!a.allyAmount)
         if (
           a.move &&
           targetIdx != null &&
@@ -336,7 +345,7 @@ export function createTurn(
           const foeTargets =
             !mv || !FOE_TARGETS.has(mv.target)
               ? []
-              : mv.target === 'foeSide' || isSpreadMove(mv)
+              : mv.target === 'foeSide' || both
                 ? s.sides[foe].active
                 : [targetIdx]
           const pressure = foeTargets.filter(
@@ -350,12 +359,22 @@ export function createTurn(
           // 충전은 전기 공격기를 쓰면 풀린다
           if (user.volatiles.charge && mv?.type === 'electric' && mv.category !== 'status')
             delete user.volatiles.charge
-          // 맞은 상대: 대상 + (더블 광역기) 다른 상대 칸. 빗나감·데미지 0 이면 맞지 않음
+          // 맞은 상대: 대상 + (더블 광역기, 변화기 포함) 다른 상대 칸. 빗나감·데미지 0 이면 맞지 않음.
+          // 다른 칸도 맞히는 기술이면 이미 쓰러진 대상은 뺌
           const targets: number[] = []
-          if (targetIdx != null && a.amount !== 0 && !blockedMain) targets.push(targetIdx)
+          const gone = hitsSecond && targetIdx != null && isFainted(foe, targetIdx)
+          if (targetIdx != null && a.amount !== 0 && !blockedMain && !gone) targets.push(targetIdx)
           if (hitsSecond && a.amount2 !== 0 && !blockedOther) targets.push(secondIdx)
           if (!missed) raiseGuard({ side, slot, idx: userIdx, move: a.move })
-          applyMoveEffects(a.move, side, userIdx, targetIdx, targets, !missed)
+          applyMoveEffects(
+            a.move,
+            side,
+            userIdx,
+            targetIdx,
+            targets,
+            !missed,
+            allyHit ? allyIdx : null,
+          )
           // 원한: 대상이 마지막으로 쓴 기술 PP −4 / 으스스주문: 맞히면 −3
           const ppCut = a.move === 'spite' ? 4 : a.move === 'eeriespell' ? 3 : 0
           if (
@@ -454,7 +473,6 @@ export function createTurn(
         // 이번 턴 확률 효과 (체크한 것 중 지금 가능한 것만, 맞기 전 기준 — 대타가 맞으면 없음).
         // 속이다처럼 확정 풀죽음(100%)은 체크 없이 (우격다짐·인분·대타·정신력·이미 행동한 상대면 없음)
         const otherIdx = secondIdx
-        const spread = isSpreadMove(gd.move(a.move))
         const sureFlinch = (tIdx: number) => {
           const mv = gd.move(a.move)
           const ur = resolveAt(side, userIdx)
@@ -480,13 +498,15 @@ export function createTurn(
         const inflictMain =
           targetIdx != null && a.amount !== 0 ? chosen(targetIdx, a.inflicts, blockedMain) : []
         const inflictOther =
-          otherIdx != null && spread && a.amount2 !== 0
+          otherIdx != null && both && a.amount2 !== 0
             ? chosen(otherIdx, a.inflicts2, blockedOther)
             : []
+        const allyOk = allyHit ? possibleInflicts(side, slot, allyIdx, side) : []
+        const inflictAlly = (a.inflictsAlly ?? []).filter((k) => allyOk.includes(k))
         const contactOk = possibleContactInflicts(side, slot, targetIdx)
         const contactFx = (a.contactInflicts ?? []).filter((k) => contactOk.includes(k))
         if (targetIdx != null && a.amount && !missed && !blockedMain) hitTarget(targetIdx, a.amount)
-        if (otherIdx != null && a.amount2 && !missed && !blockedOther && spread) {
+        if (otherIdx != null && a.amount2 && !missed && !blockedOther && both) {
           if (!behindSub(side, userIdx, foe, otherIdx, a.move))
             recordObservation(side, { ...a, amount: a.amount2 }, userIdx, foe, otherIdx, {
               ...opts,
@@ -507,7 +527,7 @@ export function createTurn(
             for (const tIdx of struck) steal('magician', a.move, side, userIdx, tIdx, !!a.stolen)
           for (const tIdx of [
             blockedMain ? null : targetIdx,
-            spread && !blockedOther ? otherIdx : null,
+            both && !blockedOther ? otherIdx : null,
           ])
             if (tIdx != null) absorbAbility(a.move, side, userIdx, foe, tIdx)
         }
@@ -520,13 +540,18 @@ export function createTurn(
           mentalHerb(sd, i)
         }
         // 확률 효과 적용 (빗나가면 없음, 쓰러진 상대는 제외). 풀죽음은 그 상대의 이번 턴 행동을 "행동 불가(풀죽음)"로
-        const applyInflicts = (tSlot: number, tIdx: number | null, list: string[]) => {
-          if (tIdx == null || missed) return
+        const applyInflicts = (
+          tSlot: number,
+          tIdx: number | null,
+          list: string[],
+          tSide: BattleSide = foe, // 아군이면 side (맞았는지는 allyHit 로 이미 확인)
+        ) => {
+          if (tIdx == null || (missed && tSide === foe)) return
           // 랭크 변화: 자기 쪽은 상대가 쓰러져도, 상대 쪽은 살아 있으면 (하양허브는 한 번에)
           for (const k of list) {
             const bk = parseBoostKey(k)
             if (!bk) continue
-            const [tSd, tI] = bk.target === 'self' ? [side, userIdx] : [foe, tIdx]
+            const [tSd, tI] = bk.target === 'self' ? [side, userIdx] : [tSide, tIdx]
             if (isFainted(tSd, tI)) continue
             const src: [BattleSide, number] | undefined =
               bk.target === 'self' ? undefined : [side, userIdx]
@@ -534,20 +559,20 @@ export function createTurn(
             whiteHerb(tSd, tI)
           }
           for (const k of list) {
-            if (isFainted(foe, tIdx)) return
+            if (isFainted(tSide, tIdx)) return
             if (k.startsWith('boost:')) continue
-            const tm = mon(foe, tIdx)
+            const tm = mon(tSide, tIdx)
             if (k === 'flinch') {
-              const ta = s.actions[foe][tSlot]
-              if (ta?.kind === 'move' && s.sides[foe].active[tSlot] === tIdx) {
+              const ta = s.actions[tSide][tSlot]
+              if (ta?.kind === 'move' && s.sides[tSide].active[tSlot] === tIdx) {
                 Object.assign(ta, { kind: 'cant', cantReason: 'flinch' })
-                steadfast(foe, tIdx)
+                steadfast(tSide, tIdx)
               }
             } else if (k === 'confusion') {
               tm.volatiles[k] ??= 1
-              cureBerry(foe, tIdx)
-            } else if (k === 'attract') charm(foe, tIdx, userIdx)
-            else inflictStatus(foe, tIdx, k as Exclude<Status, ''>, false, [side, userIdx])
+              cureBerry(tSide, tIdx)
+            } else if (k === 'attract') charm(tSide, tIdx, userIdx)
+            else inflictStatus(tSide, tIdx, k as Exclude<Status, ''>, false, [side, userIdx])
           }
         }
         applyInflicts(a.target, targetIdx, inflictMain)
@@ -566,17 +591,8 @@ export function createTurn(
               )
           }
         // 아군 피해 (mine: 내 아군 실수치, opp: 상대 아군 %)
-        const allyIdx = allyOf(side, slot)
-        const allyGuard =
-          allyIdx != null && hitsAlly(a.move) ? guardOf(side, slot, side, 1 - slot, order) : null
         guardReact(allyGuard, side, userIdx)
-        if (
-          allyIdx != null &&
-          a.allyAmount &&
-          a.move &&
-          hitsAlly(a.move) &&
-          !(allyGuard && !allyGuard.pierce)
-        ) {
+        if (allyIdx != null && a.allyAmount && hitsAlly(a.move) && !blockedAlly) {
           const ally = mon(side, allyIdx)
           const hpBefore = ally.hp
           ally.hp = Math.max(0, ally.hp - Math.max(0, a.allyAmount))
@@ -585,6 +601,7 @@ export function createTurn(
           onHit(a.move, side, userIdx, side, allyIdx, hpBefore)
           checkBerry(side, allyIdx)
         }
+        if (allyHit) applyInflicts(1 - slot, allyIdx, inflictAlly, side)
         // 공격 후 교체: 상대(드래곤테일·울부짖기 / 탈출버튼·위기회피) → 자기(유턴 등 / 상대 레드카드)
         if (
           targetIdx != null &&
@@ -789,6 +806,7 @@ export function createTurn(
         a.foeSwitch = null
         a.inflicts = []
         a.inflicts2 = []
+        a.inflictsAlly = []
         a.contactInflicts = []
         a.useMega = false
         // 잠듦·얼음이면 다음 턴 기본값은 행동 불가 (깨어나서 기술을 쓰면 직접 "기술 사용"으로), 반동·게으름이면 행동 불가(기타)

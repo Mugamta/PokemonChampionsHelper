@@ -163,7 +163,7 @@
           </label>
         </div>
         <!-- 변화기: 데미지 입력 없이 빗나감·실패만 -->
-        <div v-if="b.isStatusMove(a.move) && !blockedMain" class="amount-head">
+        <div v-if="b.isStatusMove(a.move) && !blockedAll" class="amount-head">
           <label class="crit" :title="t('battle.missedHint')">
             <input v-model="a.missed" type="checkbox" />
             {{ t('battle.missed') }}
@@ -409,6 +409,27 @@
           />
           <UiDamageCell :cell="an.allyCell(side, slot)" compact />
         </div>
+        <!-- 아군에게 생긴 효과 (땅고르기 스피드 −1, 방전 마비 등) -->
+        <div v-if="allyFx.sure.length || allyFx.maybe.length" class="fx-row">
+          <span class="section-label">{{ fxHead(side, allyName(side, slot)) }}</span>
+          <label
+            v-for="k in allyFx.sure"
+            :key="'s' + k"
+            class="crit sure"
+            :title="t('battle.fxSure')"
+          >
+            <input type="checkbox" checked disabled />
+            {{ fxLabel(k) }}
+          </label>
+          <label v-for="k in allyFx.maybe" :key="k" class="crit">
+            <input
+              type="checkbox"
+              :checked="(a.inflictsAlly ?? []).includes(k)"
+              @change="toggleFx(a, 'inflictsAlly', k)"
+            />
+            {{ fxLabel(k) }}
+          </label>
+        </div>
         <div
           v-if="
             side === 'mine' && slot === s.focus.mine && an.mineActionPreview.value && !blockedMain
@@ -445,7 +466,6 @@ import {
   type BattleSide,
 } from '~/utils/battleState'
 import type { UsageTable } from '~/utils/autoSet'
-import { isSpreadMove } from '~/utils/damage'
 
 const props = defineProps<{
   b: ReturnType<typeof useBattle>
@@ -472,16 +492,17 @@ const benchOf = (side: BattleSide) =>
         (side === 'mine' || props.b.oppSlots.value[i]?.species),
     )
 const foeOf = (side: BattleSide): BattleSide => (side === 'mine' ? 'opp' : 'mine')
-// 더블: 광역기가 맞히는 다른 상대 칸 (없으면 null)
-const spreadOther = (side: BattleSide, slot: number) => {
-  if (props.b.N < 2) return null
+// 더블: 광역기(변화기 포함)가 맞히는 다른 상대 칸 (없으면 null)
+const otherFoe = (side: BattleSide, slot: number) => {
   const a = s.value.actions[side][slot]
-  if (!a || a.kind !== 'move' || !a.move || props.b.isStatusMove(a.move)) return null
-  if (!isSpreadMove(gd.move(a.move))) return null
+  if (!a || !props.b.hitsBoth(side, slot)) return null
   const foe = foeOf(side)
   const i = s.value.sides[foe].active[1 - a.target]
   return i != null && !props.b.isFainted(foe, i) ? i : null
 }
+// 그중 데미지를 입력할 칸 (변화기는 없음)
+const spreadOther = (side: BattleSide, slot: number) =>
+  props.b.isStatusMove(s.value.actions[side][slot]?.move ?? '') ? null : otherFoe(side, slot)
 const allyName = (side: BattleSide, slot: number) =>
   gd.name('pokemon', props.b.resolveAt(side, props.b.allyOf(side, slot))?.species.id)
 // slot 을 주면 그 행동이 실제로 맞히는 포켓몬 (교체·교체기로 들어오는 포켓몬), 아니면 지금 그 칸의 포켓몬
@@ -526,8 +547,8 @@ const canBeRobbed = computed(() => {
 // 고른 변화기가 상대에게 통하지 않으면 안내 (더블 광역기는 상대마다 한 줄). 이유: 특성·타입·도구·필드 이름
 const failNotes = computed(() => {
   const { side, slot } = props
-  const spread = props.b.N > 1 && isSpreadMove(gd.move(a.value.move))
-  return [a.value.target, ...(spread ? [1 - a.value.target] : [])].flatMap((k) => {
+  const both = otherFoe(side, slot) != null
+  return [a.value.target, ...(both ? [1 - a.value.target] : [])].flatMap((k) => {
     const why = props.b.statusMoveFails(side, slot, hitIdx(side, slot, k))
     if (!why) return []
     const name = targetName(side, k, slot)
@@ -552,9 +573,9 @@ const guardRows = computed(() => {
   if (kind !== 'move' || !move) return []
   const foe = foeOf(side)
   const spots: [BattleSide, number][] = [[foe, target]]
-  if (b.N > 1 && isSpreadMove(gd.move(move))) spots.push([foe, 1 - target])
-  if (b.N > 1 && b.hitsAlly(move)) spots.push([side, 1 - slot])
   const order = b.turnOrder()
+  if (b.hitsBoth(side, slot, order)) spots.push([foe, 1 - target])
+  if (b.N > 1 && b.reachesAlly(move)) spots.push([side, 1 - slot])
   return spots.flatMap(([tSide, k]) => {
     const i = s.value.sides[tSide].active[k]
     if (i == null || b.isFainted(tSide, i)) return []
@@ -584,6 +605,10 @@ const isBlocked = (key: string) =>
   guardRows.value.some((g) => g.key === key && g.on && !g.guard.pierce)
 const blockedMain = computed(() => isBlocked(`${foeOf(props.side)}${a.value.target}`))
 const blockedOther = computed(() => isBlocked(`${foeOf(props.side)}${1 - a.value.target}`))
+// 노린 상대가 모두 막았는가 (빗나감 체크가 필요 없음)
+const blockedAll = computed(
+  () => blockedMain.value && (otherFoe(props.side, props.slot) == null || blockedOther.value),
+)
 const blockedAlly = computed(() => isBlocked(`${props.side}${1 - props.slot}`))
 
 // 행동 종류를 바꾸면 입력한 HP 값은 비움 (기술 데미지 ↔ 행동 불가로 잃은 HP 는 단위가 다름)
@@ -695,6 +720,7 @@ const onMove = (side: BattleSide, slot: number, moveId: string, writeTeam = true
     Object.assign(a, { amount: null, amount2: null, allyAmount: null, crit: false })
   a.inflicts = []
   a.inflicts2 = []
+  a.inflictsAlly = []
   a.contactInflicts = []
   if (side !== 'opp' || !moveId || !writeTeam) return
   const i = userIdx(side, slot)
@@ -749,6 +775,16 @@ const inflictOpts = (side: BattleSide, slot: number, k: number) =>
 // 맞으면 반드시 생기는 효과 (매지컬플레임 특공 −1 등) — 체크 고정으로 표시만
 const sureOpts = (side: BattleSide, slot: number, k: number) =>
   props.b.sureInflicts(side, slot, hitIdx(side, slot, k))
+// 아군도 맞히는 공격기면 아군에게 생기는 효과: 반드시(sure) / 확률(maybe). 막히거나 무효면 없음
+const allyFx = computed(() => {
+  const { b, side, slot } = props
+  const i = b.allyOf(side, slot)
+  const hit = i != null && b.hitsAlly(a.value.move) && !props.an.allyCell(side, slot)?.immune
+  return {
+    sure: hit ? foeOfFx(b.sureInflicts(side, slot, i, side)) : [],
+    maybe: hit ? foeOfFx(b.possibleInflicts(side, slot, i, side)) : [],
+  }
+})
 const contactOpts = (side: BattleSide, slot: number) => {
   const a = s.value.actions[side][slot]
   return a ? props.b.possibleContactInflicts(side, slot, hitIdx(side, slot, a.target)) : []
@@ -784,7 +820,7 @@ const fxStatusLabel = (k: string) =>
     : k === 'confusion' || k === 'attract'
       ? t('volatile.' + k)
       : t('status.' + k)
-type FxKey = 'inflicts' | 'inflicts2' | 'contactInflicts'
+type FxKey = 'inflicts' | 'inflicts2' | 'inflictsAlly' | 'contactInflicts'
 const toggleFx = (a: ActionState, key: FxKey, k: string) => {
   const list = a[key] ?? []
   a[key] = list.includes(k) ? list.filter((x) => x !== k) : [...list, k]

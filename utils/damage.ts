@@ -913,6 +913,7 @@ function finishDamage(x: FinishArgs): DamageResult {
 }
 
 // 더블에서 여러 대상을 맞히는 광역기 (상대 전체 / 자신 외 전체). '무작위 상대'(역린 등)는 아님
+//   isSpreadMove = 데미지를 주는 광역기 (위력 0.75배·두 번째 데미지 입력), hitsAllFoes = 변화기까지 포함해 상대 둘 다에게 가는 기술
 export const SPREAD_TARGETS = ['allAdjacentFoes', 'allAdjacent']
 // ctx: 와이드포스는 사이코필드에서 사용자가 땅에 있으면 상대 전체를 맞힌다
 export const isSpreadMove = (
@@ -926,6 +927,10 @@ export const isSpreadMove = (
       ctx?.field?.terrain === 'psychic' &&
       !!ctx.attacker &&
       isGrounded(ctx.attacker, ctx.field)))
+export const hitsAllFoes = (
+  move: Move | null | undefined,
+  ctx?: { attacker?: Combatant | null; field?: FieldState },
+) => !!move && (SPREAD_TARGETS.includes(move.target) || isSpreadMove(move, ctx))
 
 // ── 결정력 (공격 실능치 × 위력 × 자속 × 날씨 × 화상) ─────────────
 // 방어 측과 무관한 화력 지표. 위력/공격 보정은 calcDamage 와 같은 offense() 를 그대로 쓴다.

@@ -2,7 +2,7 @@
 // 방어 기술 (방어·판별·킹실드·니들가드·토치카 / 와이드가드·패스트가드) 이 공격을 막는지, 막았을 때 접촉 반응 (순수 계산).
 // 버티기는 공격을 그대로 맞으므로 여기에 없다. 근거: Showdown onTryHit (checkMoveBypassesProtect) + champions 모드.
 
-import { isSpreadMove, makesContact, priorityOf, SPREAD_TARGETS } from './damage'
+import { hitsAllFoes, makesContact, priorityOf } from './damage'
 import type { Combatant, FieldState } from './damage'
 import type { Move } from './types'
 
@@ -34,8 +34,7 @@ export function guardResult(
 ): 'block' | 'pierce' | null {
   // 페인트·고스트다이브·울부짖기 등은 막히지 않는다
   if (!isGuardMove(guardMove) || !move.flags.includes('protect')) return null
-  const spread = SPREAD_TARGETS.includes(move.target) || isSpreadMove(move, { attacker, field })
-  if (guardMove === 'wideguard' && !spread) return null
+  if (guardMove === 'wideguard' && !hitsAllFoes(move, { attacker, field })) return null
   if (guardMove === 'quickguard' && priorityOf(move, attacker, field) <= 0) return null
   if (guardMove === 'kingsshield' && move.category === 'status') return null
   return PIERCERS.has(attacker.ability) && makesContact(move, attacker.ability) ? 'pierce' : 'block'
