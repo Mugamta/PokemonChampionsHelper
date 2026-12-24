@@ -20,7 +20,7 @@ const NO_ACC_TARGETS = new Set([
 export const hasAccuracyCol = (m: Move) => m.accuracy != null || !NO_ACC_TARGETS.has(m.target)
 
 // 표시하지 않는 내부 플래그
-const HIDDEN_FLAGS = new Set(['noparentalbond'])
+const HIDDEN_FLAGS = new Set(['noparentalbond', 'protect'])
 export const shownFlags = (m: Move) => m.flags.filter((f) => !HIDDEN_FLAGS.has(f))
 
 // 성질마다 반응하는 특성·도구 (툴팁에 이름을 붙임 — 현재 데이터에 있는 것만 표시)

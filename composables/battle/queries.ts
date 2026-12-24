@@ -6,6 +6,8 @@ import { confusionDamage, makesContact } from '~/utils/damage'
 import { targetsFoe } from '~/utils/moveBlock'
 import type { MoveEffect, Status } from '~/utils/types'
 import {
+  BLOCK_FOE_DROPS,
+  BLOCK_STAT_DROP,
   boostKey,
   CANT_DAMAGE_REASONS,
   CONTACT_STATUS_ABILITY,
@@ -22,7 +24,7 @@ import {
   type BattleSide,
 } from '~/utils/battleState'
 import type { BattleCore } from '~/composables/battle/core'
-import type { BattleOrder } from '~/composables/battle/order'
+import type { BattleOrder, Guard } from '~/composables/battle/order'
 
 export function createQueries(b: BattleCore & BattleOrder) {
   const {
@@ -49,6 +51,8 @@ export function createQueries(b: BattleCore & BattleOrder) {
     turnOrder,
     hitTarget,
     actsBefore,
+    guarded,
+    allGuarded,
   } = b
 
   // 교체로 나올 수 있는 포켓몬 (필드에 없고 쓰러지지 않은). 상대는 아직 안 나온 파티 포함
@@ -121,7 +125,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const s = state.value!
     const a = s.actions.mine[slot]
     const ui = s.sides.mine.active[slot]
-    if (a?.kind !== 'move' || ui == null || a.missed) return false
+    if (a?.kind !== 'move' || ui == null || a.missed || guarded('mine', slot)) return false
     const ti = hitTarget('mine', slot, turnOrder()).idx
     return ti != null && drainSeen(ui, ti, a.move)
   }
@@ -175,15 +179,18 @@ export function createQueries(b: BattleCore & BattleOrder) {
       const act = s.actions[side][slot]!
       return ui != null && sleepsThrough(side, ui, act.via || act.move)
     }
+    const order = turnOrder()
+    // 방어로 막힌 칸은 데미지 입력을 숨기고 쓰지 않으므로 검사하지 않음
     for (const [slot, a] of s.actions.mine.entries()) {
       if (a.kind !== 'move' || isStatusMove(a.move) || skipped('mine', slot)) continue
-      for (const v of [a.amount, a.amount2]) if (v != null && (v < 0 || v > 100)) return 'errDealt'
+      const bad = (v: number | null, k: number) =>
+        v != null && (v < 0 || v > 100) && !guarded('mine', slot, 'opp', k, order)
+      if (bad(a.amount, a.target) || bad(a.amount2, 1 - a.target)) return 'errDealt'
     }
-    const order = turnOrder()
     for (const [slot, a] of s.actions.opp.entries()) {
       if (a.kind !== 'move' || isStatusMove(a.move) || skipped('opp', slot)) continue
       const check = (v: number | null, k: number) => {
-        if (v == null) return false
+        if (v == null || guarded('opp', slot, 'mine', k, order)) return false
         // 맞는 포켓몬 (먼저 교체기로 물러난 칸이면 들어오는 포켓몬)
         const target = hitTarget('opp', slot, order, k).idx
         const max = target != null ? maxHp('mine', target) : 0
@@ -205,13 +212,22 @@ export function createQueries(b: BattleCore & BattleOrder) {
         if (a.kind !== 'move' || a.allyAmount == null) return
         const ally = allyOf(side, slot)
         const max = side === 'mine' && ally != null ? maxHp('mine', ally) : 100
+        if (ally != null && guarded(side, slot, side, 1 - slot, order)) return
         if (a.allyAmount < 0 || a.allyAmount > max) err ||= 'errAlly'
       })
     }
     return err
   })
 
-  // side 의 slot 기술로 상대 tIdx 에게 확률로 생길 수 있는 효과 (걸릴 수 있는 것만):
+  // side 의 slot 기술이 상대 tIdx 에게는 방어로 막히는가 (tIdx = hitTarget 으로 구한 맞는 포켓몬)
+  const guardedIdx = (side: BattleSide, slot: number, tIdx: number) => {
+    const order = turnOrder()
+    const a = state.value!.actions[side][slot]!
+    const k = [a.target, 1 - a.target].find((x) => hitTarget(side, slot, order, x).idx === tIdx)
+    return k != null && guarded(side, slot, foeOf(side), k, order)
+  }
+
+  // side 의 slot 기술로 상대 tIdx 에게 확률로 생길 수 있는 효과 (걸릴 수 있는 것만, 방어로 막히면 없음):
   //   기술 부가효과(확률 < 100) / 트라이어택·비몽사몽 / 왕의징표석·악취(풀죽음 10%, 풀죽음 확률이 있는 기술과는 중첩 안 됨)
   //   / 독수(접촉 30% 독) / 사슬독(30% 맹독). 인분·대타면 없음, 우격다짐이면 기술 부가효과 없음
   //   / 이미 걸렸거나 면역인 상태이상·혼란은 제외, 풀죽음은 상대가 이번 턴 아직 행동하지 않았을 때만 (정신력 제외)
@@ -225,6 +241,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || !user || !target || isFainted(foe, tIdx)) return []
+    if (guardedIdx(side, slot, tIdx)) return []
     // 헤롱헤롱(기술): 성별을 몰라 자동으로 걸지 못할 때만 체크로 (같은 성별·무성·막는 특성·이미 걸림이면 없음)
     const by = [side, ui] as const
     if (move.category === 'status')
@@ -300,6 +317,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || move.category === 'status' || !user || !target || isFainted(foe, tIdx)) return []
+    if (guardedIdx(side, slot, tIdx)) return []
     const sheer = user.ability === 'sheerforce'
     const main = hitTarget(side, slot, turnOrder(), a.target).idx === tIdx
     const covered = target.ability === 'shielddust' || behindSub(side, ui, foe, tIdx, a.move)
@@ -330,7 +348,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     const user = resolveAt(side, ui)
     const target = resolveAt(foe, tIdx)
     if (!move || !user || !target || !makesContact(move, user.ability)) return []
-    if (behindSub(side, ui, foe, tIdx, a.move)) return []
+    if (behindSub(side, ui, foe, tIdx, a.move) || guardedIdx(side, slot, tIdx)) return []
     const list = CONTACT_STATUS_ABILITY[target.ability] ?? []
     const um = mon(side, ui)
     if (
@@ -360,6 +378,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     if (a?.kind !== 'move' || ui == null || tIdx == null || isFainted(foe, tIdx)) return null
     const move = gd.move(a.move)
     if (!move || move.category !== 'status' || !targetsFoe(move)) return null
+    if (guardedIdx(side, slot, tIdx)) return null // "막힘" 체크로 따로 보여 줌
     const by = [side, ui] as const
     if (bouncesBack(a.move, by, [foe, tIdx])) return 'bounce'
     const reason = moveBlockedBy(a.move, by, [foe, tIdx])
@@ -411,11 +430,24 @@ export function createQueries(b: BattleCore & BattleOrder) {
     )
   }
 
-  // 행동 패널: 공격 후 교체 입력이 필요한 경우
+  // 방어에 막힌 접촉 기술이 쓴 쪽에게 생기는 효과 (화면 안내용, 막는 특성·면역이면 null). 랭크는 boostKey 형식
+  const guardEffect = (side: BattleSide, slot: number, g: Guard): string | null => {
+    const ui = state.value!.sides[side].active[slot]
+    const ab = ui == null ? '' : (resolveAt(side, ui)?.ability ?? '')
+    if (ui == null || !g.reaction) return null
+    if (g.reaction === 'damage') return ab === 'magicguard' ? null : 'damage'
+    if (g.reaction === 'psn')
+      return statusBlocked(side, ui, 'psn', false, [g.side, g.idx]) ? null : 'psn'
+    if (BLOCK_FOE_DROPS.has(ab) || BLOCK_STAT_DROP[ab] === 'atk' || ab === 'mirrorarmor')
+      return null
+    return boostKey('self', { atk: ab === 'contrary' ? 1 : -1 })
+  }
+
+  // 행동 패널: 공격 후 교체 입력이 필요한 경우 (방어로 막히면 없음)
   const canSelfSwitch = (side: BattleSide, slot: number) => {
     const s = state.value!
     const a = s.actions[side][slot]
-    if (!a || a.kind !== 'move' || !a.move) return false
+    if (!a || a.kind !== 'move' || !a.move || allGuarded(side, slot)) return false
     if (PIVOT_MOVES.has(a.move)) return true
     const foe = foeOf(side)
     const t = s.sides[foe].active[a.target]
@@ -431,7 +463,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
   const canForceSwitch = (side: BattleSide, slot: number) => {
     const s = state.value!
     const a = s.actions[side][slot]
-    if (!a || a.kind !== 'move' || !a.move) return false
+    if (!a || a.kind !== 'move' || !a.move || guarded(side, slot)) return false
     if (FORCE_MOVES.has(a.move)) return true
     const foe = foeOf(side)
     const t = s.sides[foe].active[a.target]
@@ -464,6 +496,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     sureInflicts,
     possibleContactInflicts,
     statusMoveFails,
+    guardEffect,
     confusionRange,
     switchBlocked,
     canSelfSwitch,

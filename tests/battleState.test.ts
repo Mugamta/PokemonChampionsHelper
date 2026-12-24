@@ -351,7 +351,9 @@ describe('빠진 입력 안내', () => {
     put(b, 'mine', 0, 'protect')
     put(b, 'mine', 1, 'rockslide', { amount: 30 })
     put(b, 'opp', 0, 'dragonclaw', { amount: 10 })
-    put(b, 'opp', 1, 'protect')
+    put(b, 'opp', 1, 'protect') // 방어로 막힌 칸은 묻지 않음
+    expect(list(b)).toEqual([])
+    put(b, 'opp', 1, 'swordsdance')
     expect(list(b)).toEqual(['mine1:amount'])
     S(b).actions.mine[1]!.amount2 = 40
     expect(list(b)).toEqual([])

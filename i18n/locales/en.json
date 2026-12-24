@@ -464,6 +464,7 @@
       "first": "{name} moves first.",
       "attack": "{name}'s {move}: {min}–{max} ({pmin}–{pmax}%)",
       "attackNoDmg": "{name}'s {move}",
+      "guarded": "{name}'s {move}: blocked by {guard}",
       "koSure": "→ {name} is guaranteed to faint and can't act.",
       "koMaybe": "→ Not a guaranteed OHKO; assuming {name} survives. (see ②)",
       "koSureIf": "→ If it hits first, {name} is guaranteed to faint.",
@@ -591,6 +592,11 @@
     "fickle": "30%: 2× power",
     "missed": "Missed/failed",
     "missedHint": "Check if the move missed or failed: no damage, crash damage (1/2 max HP) for High Jump Kick etc., and Stomping Tantrum / Temper Flare double next turn",
+    "guarded": "Blocked by {move}",
+    "guardPierced": "Breaks through {move} (1/4 damage)",
+    "guardedHint": "Blocked by the target's protection: no damage or effects (set automatically). Uncheck if the protection failed",
+    "guardDamage": "HP −1/8",
+    "guardFxHint": "Contact → effect of the protecting move (applied automatically)",
     "dealtPctTo": "Damage to {name} (%)",
     "takenDmgTo": "Damage taken by {name}",
     "selfSwitch": "Switched in after attacking",
@@ -2026,6 +2032,15 @@
             "p": [
               "Success drops 100% → 33% → 11%",
               "[m:protect], [m:detect], [m:endure], [m:kingsshield], [m:spikyshield] and [m:banefulbunker] share the count"
+            ]
+          },
+          {
+            "h": "Contact with a protecting move",
+            "p": [
+              "[m:kingsshield]: Attack −1",
+              "[m:spikyshield]: lose 1/8 max HP",
+              "[m:banefulbunker]: poisoned",
+              "Contact moves from [a:piercingdrill] and [a:unseenfist] still deal 1/4 damage"
             ]
           },
           {

@@ -56,6 +56,8 @@ export function createTurn(
     runInOrder,
     actionOpts,
     actsBefore,
+    raiseGuard,
+    guardOf,
     pendingSpeedObservation,
     canMegaEvolve,
     validationError,
@@ -89,6 +91,7 @@ export function createTurn(
     onHit,
     afterAttack,
     hitPunish,
+    guardReact,
     knockOff,
     absorbAbility,
     THAWS_TARGET,
@@ -280,12 +283,23 @@ export function createTurn(
         // 광역기의 두 번째 상대도 같은 보정이라 효과·데미지를 적용하기 전에 구해 둔다
         const opts = actionOpts(side, slot, userIdx, a.move, order)
         const hits = hitsOf(side, userIdx, a) ?? 1
+        // 방어로 막힘: 막힌 상대에게는 데미지·효과가 없고 접촉 반응만. 모두 막혔으면 빗나감 체크·공격 후 교체는 무시
+        const guard = targetIdx == null ? null : guardOf(side, slot, foe, a.target, order)
+        const blockedMain = !!guard && !guard.pierce
+        const secondIdx = N > 1 ? (s.sides[foe].active[1 - a.target] ?? null) : null
+        const hitsSecond =
+          secondIdx != null && isSpreadMove(gd.move(a.move)) && !isFainted(foe, secondIdx)
+        const guard2 = hitsSecond ? guardOf(side, slot, foe, 1 - a.target, order) : null
+        const blockedOther = !!guard2 && !guard2.pierce
+        const allBlocked = blockedMain && (!hitsSecond || blockedOther)
+        const missed = a.missed && !allBlocked
         if (
           a.move &&
           targetIdx != null &&
           a.amount &&
           a.amount > 0 &&
-          !a.missed &&
+          !missed &&
+          !blockedMain &&
           !behindSub(side, userIdx, foe, targetIdx, a.move)
         )
           recordObservation(side, a, userIdx, foe, targetIdx, opts)
@@ -293,7 +307,7 @@ export function createTurn(
         if (a.move) changeType(a.move, side, userIdx)
         const thrown = a.move === 'fling' ? throwItem(side, userIdx) : ''
         // 벽 깨기 (깨뜨리다·사이코팽·레이징불): 맞기 전에 대상 쪽 벽이 사라진다 (무효인 상대면 그대로)
-        if (a.move && targetIdx != null && SCREEN_BREAKERS.has(a.move)) {
+        if (a.move && targetIdx != null && !blockedMain && SCREEN_BREAKERS.has(a.move)) {
           const atkC = combatantOf(side, userIdx, undefined, true)
           const defC = combatantOf(foe, targetIdx)
           const c = atkC && defC ? calc.cell(a.move, atkC, defC, fieldFor(foe, targetIdx)) : null
@@ -309,7 +323,7 @@ export function createTurn(
           user.status = ''
         // 길동무: 다음에 기술을 쓰면 풀림 (이번에 또 쓰면 다시 붙음)
         if (a.move) delete user.volatiles.destinybond
-        if (a.move === 'destinybond' && !a.missed) user.volatiles.destinybond = 1
+        if (a.move === 'destinybond' && !missed) user.volatiles.destinybond = 1
         // 게으름: 기술을 쓰면(빗나가도) 다음 턴은 게으름을 피워 행동 불가
         if (a.move && resolveAt(side, userIdx)?.ability === 'truant') user.volatiles.truant = 1
         if (a.move) {
@@ -337,18 +351,18 @@ export function createTurn(
           if (user.volatiles.charge && mv?.type === 'electric' && mv.category !== 'status')
             delete user.volatiles.charge
           // 맞은 상대: 대상 + (더블 광역기) 다른 상대 칸. 빗나감·데미지 0 이면 맞지 않음
-          const other = N > 1 ? (s.sides[foe].active[1 - a.target] ?? null) : null
           const targets: number[] = []
-          if (targetIdx != null && a.amount !== 0) targets.push(targetIdx)
-          if (other != null && isSpreadMove(mv) && a.amount2 !== 0 && !isFainted(foe, other))
-            targets.push(other)
-          applyMoveEffects(a.move, side, userIdx, targetIdx, targets, !a.missed)
+          if (targetIdx != null && a.amount !== 0 && !blockedMain) targets.push(targetIdx)
+          if (hitsSecond && a.amount2 !== 0 && !blockedOther) targets.push(secondIdx)
+          if (!missed) raiseGuard({ side, slot, idx: userIdx, move: a.move })
+          applyMoveEffects(a.move, side, userIdx, targetIdx, targets, !missed)
           // 원한: 대상이 마지막으로 쓴 기술 PP −4 / 으스스주문: 맞히면 −3
           const ppCut = a.move === 'spite' ? 4 : a.move === 'eeriespell' ? 3 : 0
           if (
             ppCut &&
             targetIdx != null &&
-            !a.missed &&
+            !missed &&
+            !blockedMain &&
             (a.move === 'spite' || targets.includes(targetIdx))
           ) {
             const tm = mon(foe, targetIdx)
@@ -361,10 +375,10 @@ export function createTurn(
         if (a.move === 'stockpile')
           user.volatiles.stockpile = Math.min(3, (user.volatiles.stockpile || 0) + 1)
         if (a.move === 'focusenergy') user.volatiles.focusenergy = 1
-        // 빗나감·실패: 다음 턴 분함의발구르기·열불내기 2배, 무릎차기류는 최대 HP 1/2 반동
-        user.lastFailed = !!a.missed
+        // 빗나감·실패: 다음 턴 분함의발구르기·열불내기 2배 (방어로 막힌 것은 아님), 무릎차기류는 최대 HP 1/2 반동 (막혀도)
+        user.lastFailed = !!missed
         if (
-          a.missed &&
+          (missed || blockedMain) &&
           CRASH_MOVES.has(a.move) &&
           resolveAt(side, userIdx)?.ability !== 'magicguard'
         ) {
@@ -439,7 +453,7 @@ export function createTurn(
         }
         // 이번 턴 확률 효과 (체크한 것 중 지금 가능한 것만, 맞기 전 기준 — 대타가 맞으면 없음).
         // 속이다처럼 확정 풀죽음(100%)은 체크 없이 (우격다짐·인분·대타·정신력·이미 행동한 상대면 없음)
-        const otherIdx = N > 1 ? (s.sides[foe].active[1 - a.target] ?? null) : null
+        const otherIdx = secondIdx
         const spread = isSpreadMove(gd.move(a.move))
         const sureFlinch = (tIdx: number) => {
           const mv = gd.move(a.move)
@@ -456,25 +470,32 @@ export function createTurn(
             actsBefore(side, slot, foe, tIdx)
           )
         }
-        const chosen = (tIdx: number | null, list: string[] | undefined) => {
-          if (tIdx == null) return []
+        const chosen = (tIdx: number | null, list: string[] | undefined, blocked: boolean) => {
+          if (tIdx == null || blocked) return []
           const ok = possibleInflicts(side, slot, tIdx)
           const out = (list ?? []).filter((k) => ok.includes(k))
           if (sureFlinch(tIdx) && !out.includes('flinch')) out.push('flinch')
           return out
         }
-        const inflictMain = targetIdx != null && a.amount !== 0 ? chosen(targetIdx, a.inflicts) : []
+        const inflictMain =
+          targetIdx != null && a.amount !== 0 ? chosen(targetIdx, a.inflicts, blockedMain) : []
         const inflictOther =
-          otherIdx != null && spread && a.amount2 !== 0 ? chosen(otherIdx, a.inflicts2) : []
+          otherIdx != null && spread && a.amount2 !== 0
+            ? chosen(otherIdx, a.inflicts2, blockedOther)
+            : []
         const contactOk = possibleContactInflicts(side, slot, targetIdx)
         const contactFx = (a.contactInflicts ?? []).filter((k) => contactOk.includes(k))
-        if (targetIdx != null && a.amount && !a.missed) hitTarget(targetIdx, a.amount)
-        if (otherIdx != null && a.amount2 && !a.missed && isSpreadMove(gd.move(a.move))) {
+        if (targetIdx != null && a.amount && !missed && !blockedMain) hitTarget(targetIdx, a.amount)
+        if (otherIdx != null && a.amount2 && !missed && !blockedOther && spread) {
           if (!behindSub(side, userIdx, foe, otherIdx, a.move))
-            recordObservation(side, { ...a, amount: a.amount2 }, userIdx, foe, otherIdx, opts)
+            recordObservation(side, { ...a, amount: a.amount2 }, userIdx, foe, otherIdx, {
+              ...opts,
+              throughGuard: !!guard2?.pierce,
+            })
           hitTarget(otherIdx, a.amount2)
         }
-        if (a.move && !a.missed) {
+        for (const g of [guard, guard2]) guardReact(g, side, userIdx)
+        if (a.move && !missed) {
           // 나쁜손버릇 → 반동·생명의구슬 → 매지션 (공격 후 교체하면 빼앗지 않음)
           const stays = a.selfSwitch == null
           for (const tIdx of struck) {
@@ -484,7 +505,10 @@ export function createTurn(
           afterAttack(a.move, side, userIdx, dealt)
           if (stays)
             for (const tIdx of struck) steal('magician', a.move, side, userIdx, tIdx, !!a.stolen)
-          for (const tIdx of [targetIdx, spread ? otherIdx : null])
+          for (const tIdx of [
+            blockedMain ? null : targetIdx,
+            spread && !blockedOther ? otherIdx : null,
+          ])
             if (tIdx != null) absorbAbility(a.move, side, userIdx, foe, tIdx)
         }
         // 체크로 걸린 헤롱헤롱. from: 건 쪽 (물러나면 풀림)
@@ -497,7 +521,7 @@ export function createTurn(
         }
         // 확률 효과 적용 (빗나가면 없음, 쓰러진 상대는 제외). 풀죽음은 그 상대의 이번 턴 행동을 "행동 불가(풀죽음)"로
         const applyInflicts = (tSlot: number, tIdx: number | null, list: string[]) => {
-          if (tIdx == null || a.missed) return
+          if (tIdx == null || missed) return
           // 랭크 변화: 자기 쪽은 상대가 쓰러져도, 상대 쪽은 살아 있으면 (하양허브는 한 번에)
           for (const k of list) {
             const bk = parseBoostKey(k)
@@ -529,7 +553,7 @@ export function createTurn(
         applyInflicts(a.target, targetIdx, inflictMain)
         applyInflicts(1 - a.target, otherIdx, inflictOther)
         // 접촉 특성으로 공격한 쪽에게 (빗나가면 없음)
-        if (!a.missed && a.amount !== 0 && !isFainted(side, userIdx))
+        if (!missed && a.amount !== 0 && !isFainted(side, userIdx))
           for (const k of contactFx) {
             if (k === 'attract') charm(side, userIdx, targetIdx)
             else
@@ -543,7 +567,16 @@ export function createTurn(
           }
         // 아군 피해 (mine: 내 아군 실수치, opp: 상대 아군 %)
         const allyIdx = allyOf(side, slot)
-        if (allyIdx != null && a.allyAmount && a.move && hitsAlly(a.move)) {
+        const allyGuard =
+          allyIdx != null && hitsAlly(a.move) ? guardOf(side, slot, side, 1 - slot, order) : null
+        guardReact(allyGuard, side, userIdx)
+        if (
+          allyIdx != null &&
+          a.allyAmount &&
+          a.move &&
+          hitsAlly(a.move) &&
+          !(allyGuard && !allyGuard.pierce)
+        ) {
           const ally = mon(side, allyIdx)
           const hpBefore = ally.hp
           ally.hp = Math.max(0, ally.hp - Math.max(0, a.allyAmount))
@@ -553,13 +586,19 @@ export function createTurn(
           checkBerry(side, allyIdx)
         }
         // 공격 후 교체: 상대(드래곤테일·울부짖기 / 탈출버튼·위기회피) → 자기(유턴 등 / 상대 레드카드)
-        if (targetIdx != null && a.foeSwitch != null && !a.missed && !isFainted(foe, targetIdx)) {
+        if (
+          targetIdx != null &&
+          a.foeSwitch != null &&
+          !missed &&
+          !blockedMain &&
+          !isFainted(foe, targetIdx)
+        ) {
           const t = mon(foe, targetIdx)
           if (resolveAt(foe, targetIdx)?.slot.item === 'ejectbutton' && !t.itemGone)
             t.itemGone = true
           sendOut(foe, a.target, a.foeSwitch)
         }
-        if (a.selfSwitch != null && !isFainted(side, userIdx)) {
+        if (a.selfSwitch != null && !allBlocked && !isFainted(side, userIdx)) {
           if (targetIdx != null) {
             const t = mon(foe, targetIdx)
             if (resolveAt(foe, targetIdx)?.slot.item === 'redcard' && !t.itemGone) t.itemGone = true

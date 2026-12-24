@@ -464,6 +464,7 @@
       "first": "{name}が先に行動します。",
       "attack": "{name}の{move}：{min}～{max}（{pmin}～{pmax}%）",
       "attackNoDmg": "{name}の{move}",
+      "guarded": "{name}の{move}：{guard}で防がれる",
       "koSure": "→ {name}は確実に倒れ、行動できません。",
       "koMaybe": "→ 確定1発ではないため、{name}は耐えるものとして進めます。（②参照）",
       "koSureIf": "→ 先に当てれば{name}は確実に倒れます。",
@@ -591,6 +592,11 @@
     "fickle": "30%で威力2倍",
     "missed": "外れ・失敗",
     "missedHint": "外れたり失敗したらチェック: ダメージなし、とびひざげり系は最大HPの1/2の反動、次のターンじだんだ・やけっぱちの威力2倍",
+    "guarded": "{move}で防がれた",
+    "guardPierced": "{move}を貫通 (ダメージ1/4)",
+    "guardedHint": "相手の防御技で防がれ、ダメージ・効果なし (自動判定)。防御が失敗したらチェックを外してください",
+    "guardDamage": "HP −1/8",
+    "guardFxHint": "接触 → 防いだ技の効果 (ターン適用時に自動反映)",
     "dealtPctTo": "{name}に与えたダメージ (%)",
     "takenDmgTo": "{name}が受けたダメージ",
     "selfSwitch": "攻撃後に交代で出たポケモン",
@@ -2001,6 +2007,15 @@
             "p": [
               "成功率が100% → 33% → 11%に下がる",
               "[m:protect]・[m:detect]・[m:endure]・[m:kingsshield]・[m:spikyshield]・[m:banefulbunker]は回数を共有"
+            ]
+          },
+          {
+            "h": "防御技に接触すると",
+            "p": [
+              "[m:kingsshield]: こうげき −1",
+              "[m:spikyshield]: 最大HPの1/8ダメージ",
+              "[m:banefulbunker]: どく",
+              "[a:piercingdrill]・[a:unseenfist]の接触技は防がれても1/4ダメージ"
             ]
           },
           {

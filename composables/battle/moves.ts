@@ -35,7 +35,7 @@ import {
   type StatObservation,
 } from '~/utils/battleState'
 import type { BattleCore, Holder } from '~/composables/battle/core'
-import type { BattleOrder } from '~/composables/battle/order'
+import type { BattleOrder, Guard } from '~/composables/battle/order'
 import type { BattleQueries } from '~/composables/battle/queries'
 import type { BattleField } from '~/composables/battle/field'
 import type { BattleHp } from '~/composables/battle/hp'
@@ -58,6 +58,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     volatileBlocked,
     moveBlockedBy,
     bouncesBack,
+    guarded,
     combatantOf,
     fieldFor,
     allyOf,
@@ -262,6 +263,17 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if (tr.ability === 'innardsout' && fainted) lose += realHp(foe, tIdx, hpBefore)
     loseHp(side, userIdx, lose)
   }
+  // 방어에 막힌 접촉 기술 (utils/guard): 킹실드 공격 −1 / 니들가드 최대 HP 1/8 (매직가드 제외) / 토치카 독
+  function guardReact(g: Guard | null, side: BattleSide, userIdx: number) {
+    if (!g?.reaction || isFainted(side, userIdx)) return
+    const by: Holder = [g.side, g.idx]
+    if (g.reaction === 'atk') {
+      statChange(side, userIdx, 'atk', -1, [g.side, g.idx], true)
+      whiteHerb(side, userIdx)
+    } else if (g.reaction === 'psn') inflictStatus(side, userIdx, 'psn', false, by)
+    else if (resolveAt(side, userIdx)?.ability !== 'magicguard')
+      loseHp(side, userIdx, Math.max(1, Math.floor(maxHp(side, userIdx) / 8)))
+  }
   // 탁쳐서떨구기: 맞은 쪽 도구를 없앰 (열매를 먹기 전). 메가스톤·끈적끈적이면 그대로, 공격한 쪽이 쓰러졌으면 없음.
   // 상대는 도구를 확정했을 때만 (모르면 필드 패널에서 직접)
   function knockOff(
@@ -340,7 +352,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     if (a?.kind !== 'move' || !a.move || a.missed || ui == null || tIdx == null) return []
     if (a.amount === 0 || a.selfSwitch != null) return []
     const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
-    if (behindSub(side, ui, foe, tIdx, a.move)) return []
+    if (behindSub(side, ui, foe, tIdx, a.move) || guarded(side, slot)) return []
     const list = thefts(a.move, side, ui, tIdx)
     if (!list.length) return list
     const atk = combatantOf(side, ui, undefined, true)
@@ -1039,6 +1051,7 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     hpMoveEffects,
     afterAttack,
     hitPunish,
+    guardReact,
     knockOff,
     hitsOf,
     hitChoices,

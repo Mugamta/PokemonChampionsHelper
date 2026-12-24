@@ -143,15 +143,34 @@
       </p>
       <!-- 깨어나지 못하는 시도: 기술이 나가지 않으므로 데미지·효과 입력 없음 (메가진화는 기술보다 먼저라 그대로) -->
       <template v-else-if="!mustSleep(side, slot)">
+        <!-- 상대(광역기면 아군도)의 방어 기술에 막힘: 자동으로 체크, 방어가 실패했으면 풀기. 막힌 접촉 기술은 쓴 쪽에 생기는 효과도 -->
+        <div v-if="guardRows.length" class="fx-row">
+          <label
+            v-for="g in guardRows"
+            :key="g.key"
+            class="crit guard"
+            :title="t('battle.guardedHint')"
+          >
+            <input type="checkbox" :checked="g.on" @change="toggleGuard(g)" />
+            {{ g.text }}
+          </label>
+        </div>
+        <div v-if="guardFx.length" class="fx-row">
+          <span class="section-label">{{ fxHead(side, userName(side, slot)) }}</span>
+          <label v-for="k in guardFx" :key="k" class="crit sure" :title="t('battle.guardFxHint')">
+            <input type="checkbox" checked disabled />
+            {{ k === 'damage' ? t('battle.guardDamage') : fxLabel(k) }}
+          </label>
+        </div>
         <!-- 변화기: 데미지 입력 없이 빗나감·실패만 -->
-        <div v-if="b.isStatusMove(a.move)" class="amount-head">
+        <div v-if="b.isStatusMove(a.move) && !blockedMain" class="amount-head">
           <label class="crit" :title="t('battle.missedHint')">
             <input v-model="a.missed" type="checkbox" />
             {{ t('battle.missed') }}
           </label>
           <span v-for="note in failNotes" :key="note" class="warn-text small">{{ note }}</span>
         </div>
-        <div v-else class="amount">
+        <div v-else-if="!blockedMain" class="amount">
           <span class="section-label amount-head"
             >{{ amountLabel(side, a.target, slot) }}
             <!-- 급소였으면 체크 (상대 추정에 반영) / 빗나감·실패 -->
@@ -307,7 +326,7 @@
           </label>
         </div>
         <!-- 더블 광역기: 다른 상대 칸이 받은 피해 -->
-        <div v-if="spreadOther(side, slot) != null" class="amount">
+        <div v-if="spreadOther(side, slot) != null && !blockedOther" class="amount">
           <span class="section-label">{{ amountLabel(side, 1 - a.target, slot) }}</span>
           <BattleDamageInput
             v-model="a.amount2"
@@ -371,7 +390,7 @@
           </select>
         </label>
         <div
-          v-if="b.N > 1 && b.allyOf(side, slot) != null && b.hitsAlly(a.move)"
+          v-if="b.N > 1 && b.allyOf(side, slot) != null && b.hitsAlly(a.move) && !blockedAlly"
           class="amount ally"
         >
           <span class="section-label">{{
@@ -391,13 +410,15 @@
           <UiDamageCell :cell="an.allyCell(side, slot)" compact />
         </div>
         <div
-          v-if="side === 'mine' && slot === s.focus.mine && an.mineActionPreview.value"
+          v-if="
+            side === 'mine' && slot === s.focus.mine && an.mineActionPreview.value && !blockedMain
+          "
           class="preview"
         >
           <UiDamageCell :cell="an.mineActionPreview.value" compact />
         </div>
         <div
-          v-if="side === 'opp' && slot === s.focus.opp && an.oppActionPreview.value"
+          v-if="side === 'opp' && slot === s.focus.opp && an.oppActionPreview.value && !blockedMain"
           class="preview"
         >
           <UiDamageCell :cell="an.oppActionPreview.value" compact />
@@ -522,6 +543,48 @@ const failNotes = computed(() => {
     return [t('battle.moveFailsBy', { name, reason })]
   })
 })
+
+// ── 방어로 막힘 ─────────────
+// 이 행동이 걸리는 방어 기술 (노린 상대 / 광역기의 다른 상대 / 아군). on = 막힘 (체크를 풀면 방어 기술을 쓴 칸이 "실패"가 됨)
+const guardRows = computed(() => {
+  const { b, side, slot } = props
+  const { kind, move, target } = a.value
+  if (kind !== 'move' || !move) return []
+  const foe = foeOf(side)
+  const spots: [BattleSide, number][] = [[foe, target]]
+  if (b.N > 1 && isSpreadMove(gd.move(move))) spots.push([foe, 1 - target])
+  if (b.N > 1 && b.hitsAlly(move)) spots.push([side, 1 - slot])
+  const order = b.turnOrder()
+  return spots.flatMap(([tSide, k]) => {
+    const i = s.value.sides[tSide].active[k]
+    if (i == null || b.isFainted(tSide, i)) return []
+    const up = b.guardOf(side, slot, tSide, k, order)
+    const guard = up ?? b.guardOf(side, slot, tSide, k, order, true)
+    if (!guard) return []
+    const text = t(guard.pierce ? 'battle.guardPierced' : 'battle.guarded', {
+      move: gd.name('moves', guard.move),
+    })
+    const who = spots.length > 1 ? `${gd.name('pokemon', b.resolveAt(tSide, i)?.species.id)}: ` : ''
+    return [{ key: `${tSide}${k}`, guard, on: !!up, text: who + text }]
+  })
+})
+const toggleGuard = (g: { guard: { side: BattleSide; slot: number }; on: boolean }) => {
+  s.value.actions[g.guard.side][g.guard.slot]!.missed = g.on
+}
+// 막힌 접촉 기술 때문에 기술을 쓴 쪽에 생기는 효과
+const guardFx = computed(() => [
+  ...new Set(
+    guardRows.value.flatMap((g) => {
+      const k = g.on ? props.b.guardEffect(props.side, props.slot, g.guard) : null
+      return k ? [k] : []
+    }),
+  ),
+])
+const isBlocked = (key: string) =>
+  guardRows.value.some((g) => g.key === key && g.on && !g.guard.pierce)
+const blockedMain = computed(() => isBlocked(`${foeOf(props.side)}${a.value.target}`))
+const blockedOther = computed(() => isBlocked(`${foeOf(props.side)}${1 - a.value.target}`))
+const blockedAlly = computed(() => isBlocked(`${props.side}${1 - props.slot}`))
 
 // 행동 종류를 바꾸면 입력한 HP 값은 비움 (기술 데미지 ↔ 행동 불가로 잃은 HP 는 단위가 다름)
 const setKind = (a: ActionState, kind: ActionState['kind']) => {
@@ -884,6 +947,9 @@ const subText = (side: BattleSide, slot: number, k: number) => {
 }
 .fx-row .crit {
   margin-left: 0;
+}
+.crit.guard {
+  color: var(--warn);
 }
 .drain-pair {
   display: grid;

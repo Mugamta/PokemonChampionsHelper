@@ -445,6 +445,7 @@ const FLAGS = [
   'noparentalbond',
   'reflectable',
   'bypasssub',
+  'protect', // 방어류로 막히는 기술 (페인트·고스트다이브·울부짖기 등은 없음)
 ]
 // 기술이 상대에게 거는 특수 상태 중 배틀 화면에서 다루는 것 (확률·확정 모두)
 const VOLATILES = new Set([

@@ -77,6 +77,7 @@ export interface DamageOptions {
   beatUp?: number[] // 집단구타: 때리는 같은 편(기절·상태이상 제외)의 공격 종족값 → 타마다 위력 5 + 종족값/10
   damageTaken?: { physical: number; special: number; last: number } // 카운터·미러코트·메탈버스트·앙갚음: 이번 턴 받은 데미지
   focusEnergy?: boolean // 기충전 (급소 단계 +2)
+  throughGuard?: boolean // 관통드릴·보이지않는주먹으로 방어를 뚫음 (데미지 1/4 — utils/guard)
 }
 
 export interface DamageResult {
@@ -905,6 +906,7 @@ function finishDamage(x: FinishArgs): DamageResult {
     d = tr(d * eff.mult)
     if (burned) d = applyMod(d, M.x0_5)
     d = applyMod(d, finalMod)
+    if (opts.throughGuard) d = applyMod(d, 1024)
     rolls.push(Math.max(1, d))
   }
   return { rolls, min: rolls[0]!, max: rolls[15]!, effectiveness: eff.mult, type, power }

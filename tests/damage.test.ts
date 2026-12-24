@@ -1059,6 +1059,44 @@ it('독폭주: 독·맹독이면 물리 위력 2배 (챔피언스)', () => {
   expect(at('par')).toBe(at(''))
 })
 
+// 이 두 특성은 9세대가 아니라 챔피언스 세대(0) 계산으로 대조한다
+describe('방어를 뚫는 특성 (관통드릴 / 보이지않는주먹) vs @smogon/calc 챔피언스', () => {
+  const champs = Generations.get(0 as never)
+  const cases: [string, string, string][] = [
+    ['excadrillmega', 'piercingdrill', 'ironhead'],
+    ['golurkmega', 'unseenfist', 'icepunch'],
+  ]
+  const rolls = (species: string, ability: string, id: string, isProtected: boolean) => {
+    const mk = (name: string, ab: string, evs: Partial<StatTable>) =>
+      new SPokemon(champs, champs.species.get(name as never)!.name, {
+        level: 50,
+        nature: 'Serious',
+        ability: champs.abilities.get(ab as never)!.name,
+        evs,
+      })
+    return calculate(
+      champs,
+      mk(species, ability, { atk: MAX }),
+      mk('garchomp', 'roughskin', { hp: MAX }),
+      new SMove(champs, champs.moves.get(id as never)!.name),
+      new Field({ defenderSide: { isProtected } }),
+    ).damage
+  }
+  it.each(cases)('%s: 막히면 1/4', (species, ability, id) => {
+    const own = (throughGuard: boolean) =>
+      calcDamage(
+        data.moves[id]!,
+        mkOurs({ species, ability, sp: { atk: MAX } }),
+        mkOurs({ species: 'garchomp', ability: 'roughskin', sp: { hp: MAX } }),
+        data.types.chart,
+        {},
+        { throughGuard },
+      ).rolls
+    expect(own(false)).toEqual(rolls(species, ability, id, false))
+    expect(own(true)).toEqual(rolls(species, ability, id, true))
+  })
+})
+
 describe('선공기 무효', () => {
   const base = { atk: { species: 'kingambit', sp: { atk: MAX } }, move: 'suckerpunch' }
   const hit = (c: Partial<Case>) => ours({ name: '', def: { species: 'garchomp' }, ...base, ...c })

@@ -464,6 +464,7 @@
       "first": "{name}이(가) 먼저 행동합니다.",
       "attack": "{name}의 {move}: {min}~{max} ({pmin}~{pmax}%)",
       "attackNoDmg": "{name}의 {move}",
+      "guarded": "{name}의 {move}: {guard}에 막힘",
       "koSure": "→ {name}은(는) 반드시 쓰러져 행동하지 못합니다.",
       "koMaybe": "→ 확정 1타가 아니므로 {name}이(가) 버틴다고 보고 계속합니다. (② 참고)",
       "koSureIf": "→ 먼저 맞히면 {name}은(는) 반드시 쓰러집니다.",
@@ -591,6 +592,11 @@
     "fickle": "30% 위력 2배",
     "missed": "빗나감·실패",
     "missedHint": "빗나갔거나 실패했으면 체크: 데미지 없음, 무릎차기류는 최대 HP 1/2 반동, 다음 턴 분함의발구르기·열불내기 위력 2배",
+    "guarded": "{move}에 막힘",
+    "guardPierced": "{move} 뚫음 (데미지 1/4)",
+    "guardedHint": "상대의 방어 기술에 막혀 데미지·효과 없음 (자동 판정). 방어가 실패했으면 체크를 푸세요",
+    "guardDamage": "HP −1/8",
+    "guardFxHint": "접촉 → 막은 방어 기술의 효과 (턴 적용 때 자동 반영)",
     "dealtPctTo": "{name}에게 입힌 데미지 (%)",
     "takenDmgTo": "{name}이(가) 받은 데미지",
     "selfSwitch": "공격 후 교체해서 나온 포켓몬",
@@ -1996,6 +2002,15 @@
             "p": [
               "성공률이 100% → 33% → 11%로 떨어짐",
               "[m:protect]·[m:detect]·[m:endure]·[m:kingsshield]·[m:spikyshield]·[m:banefulbunker]가 횟수를 함께 셈"
+            ]
+          },
+          {
+            "h": "방어 기술에 접촉하면",
+            "p": [
+              "[m:kingsshield]: 공격 −1",
+              "[m:spikyshield]: 최대 HP 1/8 데미지",
+              "[m:banefulbunker]: 독",
+              "[a:piercingdrill]·[a:unseenfist]의 접촉 기술은 막아도 데미지 1/4"
             ]
           },
           {

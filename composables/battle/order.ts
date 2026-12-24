@@ -4,11 +4,14 @@
 
 import {
   isSpreadMove,
+  priorityBlock,
   priorityOf,
   type Combatant,
   type DamageOptions,
   type FieldState,
 } from '~/utils/damage'
+import { guardReaction, guardResult, isGuardMove, isSideGuard } from '~/utils/guard'
+import type { GuardReaction } from '~/utils/guard'
 import { clampBoost, effectiveSpeed } from '~/utils/stats'
 import {
   compareSpeed,
@@ -36,6 +39,16 @@ import type { BattleCore } from '~/composables/battle/core'
 // 이번 턴 새로 순풍이 분 진영 (배틀 상태에는 아직 없는 것)
 type Winds = ReadonlySet<BattleSide>
 const NO_WINDS: Winds = new Set()
+
+// 이번 턴 공격을 막은 방어 기술 (guardOf)
+export interface Guard {
+  move: string // 방어 기술
+  side: BattleSide // 방어 기술을 쓴 쪽
+  slot: number
+  idx: number
+  pierce: boolean // 뚫고 1/4 데미지 (관통드릴·보이지않는주먹). false = 막힘
+  reaction: GuardReaction | null // 접촉한 쪽에 생기는 것 (막혔을 때만)
+}
 
 export function createOrder(b: BattleCore) {
   const {
@@ -135,14 +148,14 @@ export function createOrder(b: BattleCore) {
   const stoppedBefore = (e: TurnEntry, done: TurnEntry[]) => {
     const s = state.value!
     let left = mon(e.side, e.idx).hp
-    for (const d of done) {
+    for (const [i, d] of done.entries()) {
       const a = s.actions[d.side][d.slot]
       const mv = gd.move(d.move)
       if (d.side === e.side || !a || !mv || a.missed || mv.category === 'status') continue
       const main = a.target === e.slot
       if (!main && !isSpreadMove(mv)) continue
       const amount = main ? a.amount : a.amount2
-      if (amount === 0) continue
+      if (amount === 0 || blocks(guardFrom(guardsUp(done.slice(0, i)), d, e.side, e.slot))) continue
       const flinch =
         (main ? a.inflicts : a.inflicts2)?.includes('flinch') ||
         mv.effects.some((f) => f.type === 'volatile' && f.status === 'flinch' && f.chance === 100)
@@ -153,15 +166,92 @@ export function createOrder(b: BattleCore) {
     }
     return false
   }
-  // e 가 이번 턴 새로 순풍을 일으키는지
-  const raisesTailwind = (e: TurnEntry, done: TurnEntry[]) => {
-    const s = state.value!
-    if (e.move !== 'tailwind' || s.sides[e.side].screens.tailwind) return false
+  // e 의 기술이 나가서 성공하는지: 빗나감·실패 체크, 깨어나지 못하는 잠듦, 먼저 쓰러짐·풀죽음이면 아님 (예상용)
+  const succeeds = (e: TurnEntry, done: TurnEntry[], ignoreFailed = false) => {
     const m = mon(e.side, e.idx)
+    const a = state.value!.actions[e.side][e.slot]!
     const asleep =
       m.status === 'slp' &&
       wakeTable('slp', !!m.restSleep, resolveAt(e.side, e.idx)?.ability)[m.toxicTurn] === 0
-    return !s.actions[e.side][e.slot]!.missed && !asleep && !stoppedBefore(e, done)
+    return a.kind === 'move' && (ignoreFailed || !a.missed) && !asleep && !stoppedBefore(e, done)
+  }
+  // e 가 이번 턴 새로 순풍을 일으키는지
+  const raisesTailwind = (e: TurnEntry, done: TurnEntry[]) =>
+    e.move === 'tailwind' && !state.value!.sides[e.side].screens.tailwind && succeeds(e, done)
+
+  // ── 방어 기술 ─────────────
+  // 턴 적용 중 실제로 성공한 방어 기술 (raiseGuard). 적용 중이 아니면 null → 입력으로 예상
+  let raised: TurnEntry[] | null = null
+  const raiseGuard = (e: TurnEntry) => {
+    if (isGuardMove(e.move)) raised?.push(e)
+  }
+  // 먼저 행동한 것(done) 중 지금 서 있는 방어 기술
+  const guardsUp = (done: TurnEntry[], ignoreFailed = false) =>
+    done.filter(
+      (e, i) =>
+        isGuardMove(e.move) &&
+        (raised
+          ? raised.some((x) => x.side === e.side && x.slot === e.slot)
+          : succeeds(e, done.slice(0, i), ignoreFailed)),
+    )
+  // e 의 기술이 (tSide, k) 칸을 노릴 때 걸리는 방어 (없으면 null). 와이드가드·패스트가드가 먼저 막는다
+  const guardFrom = (
+    ups: TurnEntry[],
+    e: Pick<TurnEntry, 'side' | 'slot'>,
+    tSide: BattleSide,
+    k: number,
+  ): Guard | null => {
+    const near = ups.filter((g) => g.side === tSide && (isSideGuard(g.move) || g.slot === k))
+    if (!near.length) return null
+    const s = state.value!
+    const ui = s.sides[e.side].active[e.slot]
+    const move = gd.move(s.actions[e.side][e.slot]?.move ?? '')
+    if (ui == null || !move) return null
+    const atk = combatantOf(e.side, ui, turnMega(e.side, e.slot, ui), true)
+    const ti = s.sides[tSide].active[k]
+    const def = ti == null ? null : combatantOf(tSide, ti)
+    if (!atk) return null
+    const field = ti == null ? fieldFor(tSide) : fieldFor(tSide, ti)
+    for (const g of [...near].sort((x, y) => +isSideGuard(y.move) - +isSideGuard(x.move))) {
+      const r = guardResult(g.move, move, atk, field)
+      if (!r) continue
+      // 사이코필드·테일아머 등에 먼저 막힌 선공기는 방어에 닿지 않는다
+      const reaches = !def || !priorityBlock(move, atk, def, field)
+      const reaction = r === 'block' && reaches ? guardReaction(g.move, move, atk.ability) : null
+      return { ...g, pierce: r === 'pierce', reaction }
+    }
+    return null
+  }
+  const blocks = (g: Guard | null) => !!g && !g.pierce
+  // side 의 slot 행동이 (tSide, k) 칸을 노릴 때 걸리는 방어. ignoreFailed: 실패로 체크한 방어도 (화면의 체크 칸용)
+  const guardOf = (
+    side: BattleSide,
+    slot: number,
+    tSide: BattleSide = foeOf(side),
+    k: number = state.value!.actions[side][slot]?.target ?? 0,
+    order: TurnEntry[] = turnOrder(),
+    ignoreFailed = false,
+  ): Guard | null => {
+    if (state.value!.actions[side][slot]?.kind !== 'move') return null
+    const at = order.findIndex((e) => e.side === side && e.slot === slot)
+    if (at <= 0) return null
+    return guardFrom(guardsUp(order.slice(0, at), ignoreFailed), { side, slot }, tSide, k)
+  }
+  const guarded = (
+    side: BattleSide,
+    slot: number,
+    tSide?: BattleSide,
+    k?: number,
+    order?: TurnEntry[],
+  ) => blocks(guardOf(side, slot, tSide, k, order))
+  // 노린 상대가 모두 방어로 막아서 아무도 맞지 않는가 (광역기는 두 칸 다)
+  const allGuarded = (side: BattleSide, slot: number, order: TurnEntry[] = turnOrder()) => {
+    const s = state.value!
+    const a = s.actions[side][slot]
+    const foe = foeOf(side)
+    if (!a || !guarded(side, slot, foe, a.target, order)) return false
+    const other = N > 1 && isSpreadMove(gd.move(a.move)) ? s.sides[foe].active[1 - a.target] : null
+    return other == null || isFainted(foe, other) || guarded(side, slot, foe, 1 - a.target, order)
   }
   const planOrder = (): OrderItem[] => {
     const s = state.value!
@@ -195,6 +285,7 @@ export function createOrder(b: BattleCore) {
   // 순서대로 실행. 순풍을 쓴 뒤에는 실제 결과(기절·풀죽음이면 안 붐)에 맞춰 남은 순서를 다시 정한다
   const runInOrder = (run: (e: TurnEntry) => void) => {
     running = planOrder()
+    raised = []
     try {
       for (let i = 0; i < running.length; i++) {
         const e = running[i]!
@@ -204,6 +295,7 @@ export function createOrder(b: BattleCore) {
       }
     } finally {
       running = null
+      raised = null
     }
   }
   // 분석 대상 짝이 스피드를 겨루기 전에 이번 턴 새로 부는 순풍 (둘 중 하나가 쓰는 순풍은 겨룬 뒤라 제외).
@@ -250,7 +342,7 @@ export function createOrder(b: BattleCore) {
     const fa = s.actions[foe][k]
     if (fa?.kind === 'switch' && fa.switchTo != null) return { idx: fa.switchTo, switchedIn: true }
     const cur = s.sides[foe].active[k] ?? null
-    if (cur != null && fa?.kind === 'move' && fa.selfSwitch != null) {
+    if (cur != null && fa?.kind === 'move' && fa.selfSwitch != null && !allGuarded(foe, k, order)) {
       const me = order.findIndex((e) => e.side === side && e.slot === slot)
       const them = order.findIndex((e) => e.side === foe && e.slot === k)
       if (me >= 0 && them >= 0 && them < me) return { idx: fa.selfSwitch, switchedIn: true }
@@ -281,7 +373,8 @@ export function createOrder(b: BattleCore) {
       !!tMove &&
       tMove.category !== 'status' &&
       (ta!.target === userSlotOf || isSpreadMove(tMove)) &&
-      (ta!.amount == null || ta!.amount > 0)
+      (ta!.amount == null || ta!.amount > 0) &&
+      !guarded(foe, order[tPos]!.slot, side, userSlotOf, order)
     const move = gd.move(moveId)
     const atkC = combatantOf(side, userIdx, turnMega(side, slot, userIdx), true)
     const field = targetIdx == null ? fieldFor(foe) : fieldFor(foe, targetIdx)
@@ -294,8 +387,11 @@ export function createOrder(b: BattleCore) {
       if (!ea || ea.kind !== 'move' || ea.missed) return false
       const mv = gd.move(ea.move)
       if (!mv || mv.category === 'status') return false
-      if (e.side === defSide) return hitsAlly(ea.move) && e.slot !== defSlot
-      return ea.target === defSlot || isSpreadMove(mv)
+      const aimed =
+        e.side === defSide
+          ? hitsAlly(ea.move) && e.slot !== defSlot
+          : ea.target === defSlot || isSpreadMove(mv)
+      return aimed && !guarded(e.side, e.slot, defSide, defSlot, order)
     }
     const user = mon(side, userIdx)
     // 승부굳히기: 대상이 이번 턴 이미 맞음
@@ -310,6 +406,7 @@ export function createOrder(b: BattleCore) {
       return (
         !!mv &&
         (ea.target === userSlotOf || isSpreadMove(mv)) &&
+        !guarded(e.side, e.slot, side, userSlotOf, order) &&
         mv.effects.some(
           (ef) =>
             ef.type === 'boost' &&
@@ -353,6 +450,7 @@ export function createOrder(b: BattleCore) {
       statsLoweredThisTurn,
       roundBoost,
       damageTaken: taken,
+      throughGuard: !!guardOf(side, slot, foe, a.target, order)?.pierce,
     }
   }
   // 맞는 시점의 배틀 폼 (킬가르도): 같은 턴에 먼저 공격기를 쓰면 블레이드폼, 킹실드면 실드폼. 해당 없으면 undefined
@@ -377,7 +475,7 @@ export function createOrder(b: BattleCore) {
   // 이번 턴 (atkSide, atkIdx) 가 행동하기 직전의 랭크·상태이상·벽·날씨·필드. 실제 턴 적용(executeTurn)은 순서대로 상태를 바꾸므로
   // 이건 예상(이번 턴 예상 흐름·행동 칸 예상 데미지·입력 경고)용이다. 반영하는 것:
   //   - 교체로 나오는 포켓몬의 위협 (기술보다 먼저)
-  //   - 먼저 행동하는 기술의 확정 효과·확률 100% 부가효과 (applyMoveEffects 와 같은 조건: 빗나감·데미지 0·상성 무효·대타·
+  //   - 먼저 행동하는 기술의 확정 효과·확률 100% 부가효과 (applyMoveEffects 와 같은 조건: 빗나감·방어에 막힘·데미지 0·상성 무효·대타·
   //     인분·우격다짐·통하지 않는 변화기(utils/moveBlock)·매직미러면 없음): 랭크(심술꾸러기·클리어바디류·오기·승기), 상태이상, 벽(리플렉터·빛의장막·오로라베일), 날씨, 필드, 흑안개
   //   - 행동 칸에서 체크한 "이번 턴 확률 효과"의 상태이상
   interface TurnSnapshot {
@@ -453,9 +551,15 @@ export function createOrder(b: BattleCore) {
       const damaging = move.category !== 'status'
       // 맞은 상대 칸 (입력한 데미지가 0 이면 안 맞음, 공격기는 상성 무효 제외)
       const hits: number[] = []
+      const reactions: Guard[] = [] // 방어에 막힌 접촉 (킹실드 공격 −1·토치카 독)
       const tryHit = (k: number, amount: number | null | undefined) => {
         const t = hitTarget(e.side, e.slot, order, k).idx
         if (t == null || isFainted(foe, t) || hits.includes(t)) return
+        const g = guardOf(e.side, e.slot, foe, k, order)
+        if (blocks(g)) {
+          if (g?.reaction) reactions.push(g)
+          return
+        }
         if (damaging && amount === 0) return
         if (damaging) {
           const atkC = combatantOf(e.side, e.idx, undefined, true)
@@ -467,6 +571,10 @@ export function createOrder(b: BattleCore) {
       if (move.target !== 'self') {
         tryHit(a.target, a.amount)
         if (N > 1 && isSpreadMove(move)) tryHit(1 - a.target, a.amount2)
+      }
+      for (const g of reactions) {
+        if (g.reaction === 'atk') change(e.side, e.idx, 'atk', -1, true)
+        if (g.reaction === 'psn') setStatus(e.side, e.idx, 'psn', [g.side, g.idx])
       }
       const blocked = (t: number) => behindSub(e.side, e.idx, foe, t, e.move)
       for (const ef of move.effects as MoveEffect[]) {
@@ -692,7 +800,7 @@ export function createOrder(b: BattleCore) {
     for (const e of order.slice(0, me)) {
       if (e.side !== side) continue
       const a = state.value!.actions[side][e.slot]!
-      if (a.kind !== 'move' || a.missed) continue
+      if (a.kind !== 'move' || a.missed || guarded(side, e.slot, foe, k, order)) continue
       if (behindSub(side, e.idx, foe, ti, a.move)) continue
       if (a.target === k) sum += a.amount || 0
       else if (isSpreadMove(gd.move(a.move))) sum += a.amount2 || 0
@@ -715,6 +823,10 @@ export function createOrder(b: BattleCore) {
     turnOrder,
     runInOrder,
     stoppedBefore,
+    raiseGuard,
+    guardOf,
+    guarded,
+    allGuarded,
     pairOrder,
     hitTarget,
     actionOpts,

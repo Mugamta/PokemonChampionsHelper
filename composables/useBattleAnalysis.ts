@@ -67,6 +67,13 @@ export function useBattleAnalysis(b: Battle) {
   // 분석 대상 칸의 공격이 맞히는 포켓몬. 대상이 이번 턴 교체하거나, 먼저 교체기(유턴·배턴터치 등)로 물러나면
   // 들어오는 포켓몬 (useBattle hitTarget)
   const targetOf = (side: BattleSide) => b.hitTarget(side, S().focus[side], order.value)
+  // 분석 대상 칸의 기술이 상대의 방어 기술에 막히는지
+  const guardNow = (side: BattleSide) =>
+    b.guardOf(side, S().focus[side], undefined, undefined, order.value)
+  const guardedNow = (side: BattleSide) => {
+    const g = guardNow(side)
+    return !!g && !g.pierce
+  }
   // 공격 보정: 배틀 상태(도우미/총대장/메트로놈/충전/맞은 횟수)
   //   turn 이면 이번 턴 입력까지 (행동 순서 → 애널라이즈·보복·눈사태, 교체 등장 → 잠복, 광역 여부)
   const optsFor = (side: BattleSide, idx: number, moveId: string, turn = false): DamageOptions => {
@@ -345,7 +352,7 @@ export function useBattleAnalysis(b: Battle) {
     const { first } = orderOf(mi, oi, ma.via || ma.move, oa.via || oa.move)
     if (typeof first !== 'boolean') return null
     const fa = first ? ma : oa
-    if (!fa.move || fa.missed) return null
+    if (!fa.move || fa.missed || guardedNow(first ? 'mine' : 'opp')) return null
     const cell = first
       ? mineVsActual(mi, ma.move, oi, ma.useMega)
       : oppVsMine(oi, oa.move, mi, false, undefined, true)
@@ -360,7 +367,7 @@ export function useBattleAnalysis(b: Battle) {
     if (b.N > 1 || faintsFirst.value === side) return null
     const a = action(side)
     const ui = activeIdx(side)
-    if (a?.kind !== 'move' || !a.move || a.missed || ui == null) return null
+    if (a?.kind !== 'move' || !a.move || a.missed || ui == null || guardedNow(side)) return null
     if (b.sleepsThrough(side, ui, a.via || a.move)) return null
     const cell = side === 'mine' ? mineActionPreview.value : oppActionPreview.value
     const t = targetOf(side)
@@ -379,7 +386,7 @@ export function useBattleAnalysis(b: Battle) {
   }
 
   // 적용 전에 알려 줄 빠진 입력 (막지는 않음): 기술을 안 고름 / 공격기의 데미지가 비어 있음.
-  // 빗나감·무효·이미 쓰러진 대상처럼 데미지가 없는 게 맞는 경우, 먼저 쓰러지거나 풀죽어 못 움직인 경우는 제외.
+  // 빗나감·방어로 막힘·무효·이미 쓰러진 대상처럼 데미지가 없는 게 맞는 경우, 먼저 쓰러지거나 풀죽어 못 움직인 경우는 제외.
   // 아무 기술도 안 골랐으면(턴 입력 시작 전) 없음
   // item = 트릭·도둑질 등인데 상대 도구를 확정하지 않아 도구 이동을 반영할 수 없음 (idx = 그 상대)
   const missingInputs = computed(() => {
@@ -407,7 +414,8 @@ export function useBattleAnalysis(b: Battle) {
         if (!a.move) return void out.push({ side, idx, what: 'move' })
         if (a.move === 'trick' || a.move === 'switcheroo') {
           const t = b.hitTarget(side, slot, order.value).idx
-          if (!a.missed && t != null && b.swapCheck(a.move, side, idx, t) === 'unknown')
+          const failed = a.missed || b.guarded(side, slot, foe, a.target, order.value)
+          if (!failed && t != null && b.swapCheck(a.move, side, idx, t) === 'unknown')
             out.push({ side: 'opp', idx: side === 'opp' ? idx : t, what: 'item' })
           return
         }
@@ -421,6 +429,7 @@ export function useBattleAnalysis(b: Battle) {
         for (const [k, amount] of hits) {
           const t = b.hitTarget(side, slot, order.value, k).idx
           if (typeof amount === 'number' || t == null) continue
+          if (b.guarded(side, slot, foe, k, order.value)) continue
           if (s.sides[foe].mons[t]!.hp - b.earlierDamage(side, slot, k) <= 0) continue
           const atk = b.combatantOf(side, idx, b.turnMega(side, slot, idx), true)
           const def = b.combatantOf(foe, t)
@@ -442,8 +451,9 @@ export function useBattleAnalysis(b: Battle) {
     if (ma.kind === 'switch' || oa.kind === 'switch') return [{ key: 'battle.flow.switchTurn' }]
     const mineLabel = { key: 'battle.flow.mineLabel', name: nameOf('mine', mi) }
     const oppLabel = { key: 'battle.flow.oppLabel', name: nameOf('opp', oi) }
-    const mineCell = ma.move ? mineVsActual(mi, ma.move, oi, ma.useMega) : null
-    const oppCell = oa.move ? oppVsMine(oi, oa.move, mi, false, undefined, true) : null
+    const [stopM, stopO] = [guardedNow('mine'), guardedNow('opp')] // 방어로 막힘
+    const mineCell = ma.move && !stopM ? mineVsActual(mi, ma.move, oi, ma.useMega) : null
+    const oppCell = oa.move && !stopO ? oppVsMine(oi, oa.move, mi, false, undefined, true) : null
     const { observed, samePri, so, sure, first } = orderOf(
       mi,
       oi,
@@ -469,8 +479,18 @@ export function useBattleAnalysis(b: Battle) {
               ...(so.random && sure ? [{ key: 'battle.flow.orderRandom' }] : []),
             ]
     const L = (l: { key: string; name: string }) => `@${l.key}|${l.name}`
-    const attackLine = (label: typeof mineLabel, move: string, c: Cell | null): Line =>
-      c
+    const attackLine = (label: typeof mineLabel, move: string, c: Cell | null): Line => {
+      const g = move ? guardNow(label === mineLabel ? 'mine' : 'opp') : null
+      if (g && !g.pierce)
+        return {
+          key: 'battle.flow.guarded',
+          params: {
+            name: L(label),
+            move: gd.name('moves', move),
+            guard: gd.name('moves', g.move),
+          },
+        }
+      return c
         ? {
             key: 'battle.flow.attack',
             params: {
@@ -486,6 +506,7 @@ export function useBattleAnalysis(b: Battle) {
             key: 'battle.flow.attackNoDmg',
             params: { name: L(label), move: move ? gd.name('moves', move) : '—' },
           }
+    }
     // 대타 뒤면 대타가 받는 결과 (사라짐 / 난수(깨질 확률) / 남음). 연속기는 깨진 뒤 남은 타수를 본체가 받음
     const subLine = (target: typeof mineLabel, c: Cell | null): Line[] => {
       if (!c?.sub) return []
@@ -556,7 +577,8 @@ export function useBattleAnalysis(b: Battle) {
         })
       // 먼저 행동한 쪽이 교체기(유턴·배턴터치 등)로 물러나면 나중 공격은 들어오는 포켓몬이 맞는다
       const fa = first ? ma : oa
-      const pivotIn = fMove && fa.kind === 'move' && fa.selfSwitch != null ? fa.selfSwitch : null
+      const stays = first ? stopM : stopO
+      const pivotIn = fMove && fa.kind === 'move' && !stays ? (fa.selfSwitch ?? null) : null
       if (pivotIn != null) {
         const inL = first
           ? { key: mineLabel.key, name: nameOf('mine', pivotIn) }
@@ -639,6 +661,7 @@ export function useBattleAnalysis(b: Battle) {
     const ui = S().sides[side].active[slot]
     if (amount == null || !a || a.kind !== 'move' || !a.move || a.missed || ui == null) return null
     if (slot === S().focus[side] && fixedAmount(side) != null) return null
+    if (b.guarded(side, slot, undefined, k, order.value)) return null
     const t = b.hitTarget(side, slot, order.value, k)
     if (t.idx == null) return null
     const c =
@@ -776,7 +799,7 @@ export function useBattleAnalysis(b: Battle) {
     const defSide: BattleSide = attackerSide === 'mine' ? 'opp' : 'mine'
     const ai = activeIdx(attackerSide)
     const a = action(attackerSide)
-    if (ai == null || !a || a.kind !== 'move' || !a.move) return null
+    if (ai == null || !a || a.kind !== 'move' || !a.move || guardedNow(attackerSide)) return null
     const t = targetOf(attackerSide)
     const di = t.idx
     const move = gd.move(a.move)
@@ -920,6 +943,7 @@ export function useBattleAnalysis(b: Battle) {
         const ui = S().sides[side].active[slot]
         const ti = S().sides[foe].active[a.target] ?? null
         if (a.kind !== 'move' || a.move !== 'yawn' || ui == null || ti == null) return
+        if (b.guarded(side, slot, foe, a.target, order.value)) return
         const tm = S().sides[foe].mons[ti]!
         if (tm.status || tm.volatiles.yawn) return
         out.push({
@@ -962,6 +986,7 @@ export function useBattleAnalysis(b: Battle) {
         if (a.kind !== 'move' || !a.move || ui == null) return
         const mv = gd.move(a.move)
         if (!mv || mv.category === 'status') return
+        if (b.guarded(side, slot, foe, a.target, order.value)) return
         const user = b.resolveAt(side, ui)
         const ti = S().sides[foe].active[a.target] ?? null
         const target = b.resolveAt(foe, ti)

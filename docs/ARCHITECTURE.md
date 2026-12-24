@@ -30,7 +30,7 @@ components/
 composables/           상태 + 계산 연결 (아래 표)
   battle/              useBattle 의 층별 구현 (index.ts 가 없어 자동 import 대상 아님, 아래 "배틀 상태")
 utils/                 순수 계산 (tests/ 에서 테스트): types.ts, stats.ts, damage.ts, ko.ts, typeCheck.ts(타입 상성 도우미),
-                       moveBlock.ts(변화기·상태이상이 통하지 않는 이유, 흡수 특성 반응), guideText.ts(도움말 문구 토큰 해석, 랭크 배율·우선도 표),
+                       moveBlock.ts(변화기·상태이상이 통하지 않는 이유, 흡수 특성 반응), guard.ts(방어 기술에 막힘·접촉 반응), guideText.ts(도움말 문구 토큰 해석, 랭크 배율·우선도 표),
                        speedInference.ts(선후공 → 상대 스피드 구간), statInference.ts(데미지 → 상대 배분 격자),
                        perfTable.ts(성능표 내구·결정력·스피드), autoSet.ts(상대 포켓몬 자동 배치), accuracy.ts(명중·급소),
                        recommend.ts(추천 플레이 이득표·점수), pickRecommend.ts(선출 조합 순위), vs.ts(VS 화면 상태·필드·행동 순서), tune.ts(세부조정 주력기·KO 분류·집계),
