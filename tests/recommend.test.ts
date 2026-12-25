@@ -10,6 +10,7 @@ import {
   useRecWeights,
   useRecommend,
   type MineOption,
+  type OppOption,
 } from '../composables/useRecommend'
 import {
   DEFAULT_WEIGHTS,
@@ -18,6 +19,7 @@ import {
   duelValue,
   evaluate,
   firstChance,
+  heldSkip,
   hitsToKo,
   normalizeWeights,
   outlook,
@@ -96,6 +98,27 @@ describe('utils/recommend', () => {
     expect(fresh[0]!.p).toBeCloseTo(0.33)
     expect(fresh[1]!.p).toBeCloseTo(0.67)
     expect(skipDist([0, 33, 100], 2)).toEqual([{ turns: 0, p: 1 }])
+  })
+
+  it('잠든 채 교체로 물러남: 이번 턴 시도하지 않은 분포로 되돌림', () => {
+    // skip = 이번 턴 시도했을 때의 뒤 분포 (table[tried] 로 풀리지 않으면 tried + 1 번부터)
+    const table = [0, 33, 100]
+    for (const tried of [0, 1, 2]) {
+      const now = table[tried]! / 100
+      const after = [
+        { turns: 0, p: now },
+        ...skipDist(table, tried + 1).map((s) => ({ ...s, p: s.p * (1 - now) })),
+      ]
+      const held = heldSkip(after, now)
+      const want = skipDist(table, tried)
+      expect(held.map((s) => s.turns)).toEqual(want.map((s) => s.turns))
+      held.forEach((s, i) => expect(s.p).toBeCloseTo(want[i]!.p))
+    }
+    // 이번 턴에 못 풀리면 다음 턴에는 반드시 풀림 (남은 분포가 없음)
+    expect(heldSkip(undefined, 0.25)).toEqual([
+      { turns: 0, p: 0.25 },
+      { turns: 1, p: 0.75 },
+    ])
   })
 
   it('선공 확정 1타: 상대 공격을 받지 않음', () => {
@@ -1179,6 +1202,171 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       return pick(open(b), 'roar').summary.duel
     }
     expect(duel(true)).toBeGreaterThan(duel(false))
+  })
+
+  // 이번 턴 물러난 포켓몬이 같은 턴에 다시 끌려 나옴 = 처음부터 대기하던 그 포켓몬이 끌려 나온 것과 같음
+  describe('강제 교체: 방금 물러난 포켓몬도 다시 나올 수 있음', () => {
+    type Battle = ReturnType<typeof setup>
+    type Mon = Battle['state']['value'] & object
+    const chomp = (...m: string[]) => slot('garchomp', { ...jolly, moves: moves(...m) })
+    const lax = (x: Partial<TeamSlot> = {}) =>
+      slot('snorlax', { moves: moves('bodyslam', 'batonpass', 'recover'), ...x })
+    const cat = slot('incineroar', { moves: moves('flareblitz', 'recover') })
+    const zard = slot('charizard', { moves: moves('flamethrower') })
+    // 상대는 모두 공개, 대기 포켓몬과의 맞대결은 빼고 필드 포켓몬끼리만
+    const start = (mine: TeamSlot[], opp: TeamSlot[], edit?: (s: Mon) => void) => {
+      resetNuxtState()
+      const b = setup(mine, opp)
+      for (let i = opp.length - 1; i >= 0; i--) b.sendOut('opp', 0, i)
+      edit?.(b.state.value!)
+      useRecWeights().set('bench', 0)
+      return b
+    }
+    // 선택지: 기술 id 또는 교체할 포켓몬 번호 (교체기는 'batonpass>1')
+    const is = (key: string | number) => (o: MineOption | OppOption) => {
+      if (typeof key === 'number') return o.kind === 'switch' && o.to === key
+      const [m, to] = key.split('>')
+      return o.kind === 'move' && o.move === m && (to == null || o.pivotTo === Number(to))
+    }
+    const duel = (b: Battle, my: string | number, foe: string | number) => {
+      const r = open(b)
+      return r.ranked.find((x) => is(my)(r.options[x.index]!))!.outcomes[r.opp.findIndex(is(foe))]!
+        .duel
+    }
+
+    it('상대가 교체·배턴터치로 물러남 (랭크는 사라짐)', () => {
+      const me = [chomp('roar', 'earthquake')]
+      const want = duel(start(me, [cat, lax()]), 'roar', 'recover')
+      const b = start(me, [lax(), cat], (s) => (s.sides.opp.mons[0]!.boosts.atk = 4))
+      expect(duel(b, 'roar', 1)).toBeCloseTo(want, 9)
+      expect(duel(b, 'roar', 'batonpass')).toBeCloseTo(want, 9)
+      // 끌려 나오지 않으면 들어온 포켓몬과의 맞대결
+      expect(duel(b, 'earthquake', 'batonpass')).not.toBeCloseTo(want, 2)
+    })
+
+    it('내가 교체·배턴터치로 물러난 뒤 상대가 울부짖기', () => {
+      const foe = [chomp('roar', 'earthquake')]
+      const want = duel(start([cat, lax()], foe), 'recover', 'roar')
+      const b = start([lax(), cat], foe, (s) => (s.sides.mine.mons[0]!.boosts.atk = 4))
+      expect(duel(b, 1, 'roar')).toBeCloseTo(want, 9)
+      expect(duel(b, 'batonpass', 'roar')).toBeCloseTo(want, 9)
+    })
+
+    it('다른 대기 포켓몬이 있으면 고르게 나눔 (들어온 포켓몬은 빠짐)', () => {
+      const only = (x: TeamSlot) => duel(start([chomp('roar')], [cat, x]), 'roar', 'recover')
+      const want = (only(lax()) + only(zard)) / 2
+      const b = start([chomp('roar')], [lax(), cat, zard])
+      expect(duel(b, 'roar', 1)).toBeCloseTo(want, 9)
+      expect(duel(b, 'roar', 'batonpass>1')).toBeCloseTo(want, 9)
+      const mine = (x: TeamSlot) => duel(start([cat, x], [chomp('roar')]), 'recover', 'roar')
+      const c = start([lax(), cat, zard], [chomp('roar')])
+      const both = (mine(lax()) + mine(zard)) / 2
+      expect(duel(c, 1, 'roar')).toBeCloseTo(both, 9)
+      expect(duel(c, 'batonpass>1', 'roar')).toBeCloseTo(both, 9)
+    })
+
+    it('드래곤테일은 명중률만큼, 빗나가면 들어온 포켓몬 그대로', () => {
+      // 들어온 포켓몬이 받은 데미지는 끌려 나온 포켓몬에게 없음
+      const me = [chomp('dragontail', 'dragonclaw', 'roar')]
+      const back = duel(start(me, [cat, lax()]), 'roar', 'recover')
+      const b = start(me, [lax(), cat])
+      const r = open(b)
+      const at = (m: string) =>
+        r.ranked.find((x) => is(m)(r.options[x.index]!))!.outcomes[r.opp.findIndex(is(1))]!
+      expect(at('dragontail').oppLoss).toBeGreaterThan(0.1)
+      // 0.9 × 끌려 나온 잠만보 + 0.1 × (−1 ~ 1)
+      expect(Math.abs(at('dragontail').duel - 0.9 * back)).toBeLessThanOrEqual(0.1)
+      expect(at('dragonclaw').duel).not.toBeCloseTo(at('dragontail').duel, 1)
+    })
+
+    it('설치기를 다시 밟고, 재생력은 회복한 HP 로', () => {
+      const rock = (s: Mon) => {
+        for (const side of ['mine', 'opp'] as const) s.sides[side].hazards.stealthrock = 1
+      }
+      const at = (species: string, hp: number, ability: string) => {
+        const x = slot(species, { ability, moves: moves('bodyslam', 'batonpass') })
+        const set = (i: number) => (s: Mon) => {
+          rock(s)
+          s.sides.opp.mons[i]!.hp = hp
+        }
+        const b = start([chomp('roar')], [x, cat], set(0))
+        const heal = ability === 'regenerator' ? 100 / 3 : 0
+        const want = start([chomp('roar')], [cat, x], (s) => {
+          rock(s)
+          s.sides.opp.mons[1]!.hp = Math.min(100, hp + heal)
+        })
+        return [
+          duel(b, 'roar', 1),
+          duel(b, 'roar', 'batonpass'),
+          duel(want, 'roar', 'recover'),
+        ] as const
+      }
+      for (const [species, hp, ability] of [
+        ['charizard', 70, 'blaze'],
+        ['slowbro', 40, 'regenerator'],
+        ['slowbro', 40, 'oblivious'],
+      ] as const) {
+        const [swap, pass, want] = at(species, hp, ability)
+        expect(swap).toBeCloseTo(want, 6)
+        expect(pass).toBeCloseTo(want, 6)
+      }
+      expect(at('slowbro', 40, 'regenerator')[0]).toBeLessThan(at('slowbro', 40, 'oblivious')[0])
+    })
+
+    it('잠든 채 교체한 포켓몬이 다시 나오면 아직 잠들어 있음', () => {
+      const at = (status: '' | 'slp', tried = 0) =>
+        duel(
+          start([chomp('roar', 'earthquake')], [lax(), cat], (s) =>
+            Object.assign(s.sides.opp.mons[0]!, { status, toxicTurn: tried }),
+          ),
+          'roar',
+          1,
+        )
+      // 다음 턴에 반드시 깨면(2번 시도) 깨어 있는 것과 같음
+      expect(at('slp')).toBeGreaterThan(at('slp', 1))
+      expect(at('slp', 1)).toBeGreaterThan(at(''))
+      expect(at('slp', 2)).toBeCloseTo(at(''), 9)
+    })
+
+    it('이번 턴 메가진화하고 물러난 포켓몬은 메가진화한 채로 다시 나옴', () => {
+      const y = slot('charizard', {
+        item: 'charizarditey',
+        moves: moves('flamethrower', 'batonpass'),
+      })
+      const foe = [chomp('roar', 'dragonclaw')]
+      const want = duel(start([cat, y], foe), 'recover', 'roar')
+      const r = open(start([y, cat], foe))
+      const at = (mega: boolean) =>
+        r.ranked.find((x) => {
+          const o = r.options[x.index]!
+          return isMove(o, 'batonpass') && o.kind === 'move' && o.mega === mega
+        })!.outcomes[r.opp.findIndex(is('roar'))]!.duel
+      expect(at(true)).toBeCloseTo(want, 9)
+      expect(at(false)).not.toBeCloseTo(want, 3)
+    })
+
+    it('들어온 포켓몬에게 통하지 않으면 끌려 나오지 않음', () => {
+      const same = (move: string, plain: string, into: TeamSlot, how: string | number) => {
+        const b = start([chomp(move, plain, 'earthquake')], [lax(), into])
+        expect(duel(b, move, how)).toBeCloseTo(duel(b, plain, how), 9)
+        const c = start([lax(), into], [chomp(move, plain, 'earthquake')])
+        expect(duel(c, how, move)).toBeCloseTo(duel(c, how, plain), 9)
+      }
+      const kommo = slot('kommoo', { ability: 'soundproof', moves: moves('dragonclaw') })
+      const fairy = slot('clefable', { ability: 'unaware', moves: moves('moonblast') })
+      for (const how of [1, 'batonpass']) {
+        same('roar', 'recover', kommo, how)
+        same('dragontail', 'dragonclaw', fairy, how)
+      }
+    })
+
+    it('두 턴 앞: 다시 끌려 나온 포켓몬으로 다음 턴을 계산', () => {
+      const b = start([lax(), cat], [chomp('roar')])
+      useRecWeights().setDepth(2)
+      const r = open(b)
+      expect(r.ranked.find((x) => is(1)(r.options[x.index]!))!.summary.next!.mi).toBe(0)
+      expect(r.ranked.find((x) => is('batonpass')(r.options[x.index]!))!.summary.next!.mi).toBe(0)
+    })
   })
 
   it('흑안개: 먼저 쓰면 이번 턴 상대 공격도 랭크 없이 → 점수가 더 높음', () => {

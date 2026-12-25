@@ -246,6 +246,18 @@ export function advanceSkip(skip: Skip | undefined): { acts: number; rest: Skip 
   return { acts, rest: rest.some((s) => s.turns > 0) ? rest : undefined }
 }
 
+// 이번 턴 행동하려 하지 않은 경우 (잠든 채 교체로 물러남): 풀릴 기회를 쓰지 않아서 한 번 덜 시도한 분포로 되돌린다
+//   skip = 시도했을 때의 이번 턴 뒤 분포, acts = 이번 턴에 풀렸을 확률
+export function heldSkip(skip: Skip | undefined, acts: number): Skip {
+  const now = (skip ?? [{ turns: 0, p: 1 }]).filter((s) => s.turns <= 0)
+  const rest = (skip ?? []).filter((s) => s.turns > 0)
+  return [
+    { turns: 0, p: acts },
+    { turns: 1, p: now.reduce((a, s) => a + s.p, 0) - acts },
+    ...rest.map((s) => ({ turns: s.turns + 1, p: s.p })),
+  ].filter((s) => s.p > 1e-9)
+}
+
 // ── 턴 뒤 맞대결 ─────────────
 // 서로 가장 센 공격을 계속 주고받을 때 누가 먼저 쓰러뜨리는가. 이기면 0.5 + 0.5 × 남은 HP, 지면 그 반대 (−1 ~ 1)
 // 처음 skip 턴은 행동하지 못함 (그동안 맞기만 한다)

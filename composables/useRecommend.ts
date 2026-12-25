@@ -57,6 +57,7 @@ import {
   comboHit,
   evaluate,
   firstChance,
+  heldSkip,
   normalizeWeights,
   outlook,
   winFromOutlook,
@@ -1770,13 +1771,7 @@ export function useRecommend(b: Battle) {
     } else if (moveId === 'haze') sp.resetBoosts = true
     else if (moveId === 'destinybond') sp.destinyBond = last !== 'destinybond'
     else if (PHAZE_MOVES.has(moveId)) {
-      const move = gd.move(moveId)
-      const atk = oneC(side, uv, true)
-      const def = oneC(foe, tv)
-      sp.phaze =
-        benchIn(c, foe).filter((k) => k !== tv.idx).length && move && atk && def
-          ? hitChance(move, atk, def, fieldFor(foe))
-          : 0
+      sp.phaze = phazeChance(side, moveId, uv, tv)
     } else if (HAZARD_CLEAR.has(moveId))
       sp.utility = burden(c, side) - (moveId === 'defog' ? burden(c, foe) : 0)
     else if (moveId === 'trick' || moveId === 'switcheroo') {
@@ -1803,16 +1798,56 @@ export function useRecommend(b: Battle) {
     }
     return sp
   }
-  // 강제 교체: 맞는 쪽이 공개된 대기 포켓몬 중 하나로 (설치기 데미지 포함). foe = 맞는 쪽
-  const phazeCases = (c: Ctx, cases: NextCase[], foe: BattleSide, current: number, p: number) => {
+  // side 의 uv 가 쓴 강제 교체 기술이 tv 를 바꿀 확률 (강제 교체 기술이 아니거나 통하지 않으면 0)
+  const phazeChance = (side: BattleSide, moveId: string, uv: View, tv: View) => {
+    if (!PHAZE_MOVES.has(moveId)) return 0
+    const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
+    const move = gd.move(moveId)
+    const atk = oneC(side, uv, true)
+    const def = oneC(foe, tv)
+    if (!move || !atk || !def || blockOf(moveId, atk, def, foe)) return 0
+    return hitChance(move, atk, def, fieldFor(foe))
+  }
+  // 이번 턴 물러난 포켓몬(c.mi / c.oi)이 같은 턴에 다시 끌려 나올 때: 랭크 등은 사라지고 상태이상·도구 잃음·탈·메가는 남음.
+  //   moved: 교체기로 물러남 (행동했으므로 잠듦·얼음은 풀린 것). 교체면 이번 턴 깨려고 하지 않아서 남은 턴이 그대로
+  const returnView = (c: Ctx, side: BattleSide, moved: boolean): View => {
+    const v = side === 'mine' ? c.mv : c.ov
+    const out: View = { ...viewOf(side, v.idx, v.mega, false), status: v.status }
+    if (v.itemGone) out.itemGone = true
+    if (v.busted) out.busted = true
+    if (v.status !== 'slp' && v.status !== 'frz') return out
+    if (moved) return { ...out, status: '' }
+    const acts = c.root
+      ? (b.wakeChance(side, v.idx) ?? 100) / 100
+      : side === 'mine'
+        ? c.myActs
+        : c.oppActs
+    return { ...out, skip: heldSkip(v.skip, acts) }
+  }
+  // 강제 교체: 맞는 쪽이 공개된 대기 포켓몬 중 하나로 (설치기 데미지 포함). foe = 맞는 쪽, current = 맞는 포켓몬.
+  //   맞는 쪽이 이번 턴 이미 바뀌었으면 방금 물러난 포켓몬도 후보 (moved: 교체기로 물러남, 아니면 교체)
+  const phazeCases = (
+    c: Ctx,
+    cases: NextCase[],
+    foe: BattleSide,
+    current: number,
+    p: number,
+    moved = false,
+  ) => {
     if (p <= 0) return cases
-    const bench = benchIn(c, foe).filter((k) => k !== current)
+    const left = foe === 'opp' ? c.oi : c.mi
+    const bench = benchIn(c, foe)
+      .filter((k) => k !== current)
+      .map((k) => benchView(c, foe, k))
+    if (left !== current) bench.push(returnView(c, foe, moved))
     if (!bench.length) return cases
     const out: NextCase[] = cases.map((k) => ({ ...k, p: k.p * (1 - p) }))
     for (const k of cases)
-      for (const j of bench) {
-        const v = benchView(c, foe, j)
-        const hp = Math.max(0.01, hpIn(c, foe, j) - hazardChip(foe, j, S().sides[foe].hazards))
+      for (const v of bench) {
+        const j = v.idx
+        const regen = j === left && abilityOf(foe, j) === 'regenerator' ? REGEN : 0
+        const own = Math.min(1, hpIn(c, foe, j) + regen)
+        const hp = Math.max(0.01, own - hazardChip(foe, j, S().sides[foe].hazards))
         out.push(
           foe === 'opp'
             ? { ...k, p: (k.p * p) / bench.length, ov: v, oi: j, oppHp: hp }
@@ -2242,7 +2277,8 @@ export function useRecommend(b: Battle) {
 
     // 상대 교체기: 상대가 행동한 뒤 들어오는 포켓몬 (이번 턴 메가진화했으면 메가진화 못 함). 등장 특성(위협·날씨) 반영
     //   my / myPivot: 턴 뒤 내 쪽 (내 교체기로 바뀌지 않은 경우 / 바뀐 경우)
-    //   hitIn: 상대가 먼저 물러났을 때 내 기술이 들어온 포켓몬에게 주는 데미지, onIn: 그때 생기는 효과
+    //   hitIn: 상대가 먼저 물러났을 때 내 기술이 들어온 포켓몬에게 주는 데미지, onIn: 그때 생기는 효과,
+    //   phazeIn: 그때 내 기술이 들어온 포켓몬을 강제로 교체시킬 확률
     interface MySide {
       mi: number
       mv: View
@@ -2258,6 +2294,7 @@ export function useRecommend(b: Battle) {
       myPivot: MySide | null,
       hitIn: (v: View) => Hit | null,
       onIn: (v: View) => Effect | Effect[],
+      phazeIn: (v: View) => number,
       myMove: string,
       oppEnd: View, // 턴 뒤 원래 상대 (배턴터치로 넘기는 상태)
     ): Cell2 => {
@@ -2283,7 +2320,7 @@ export function useRecommend(b: Battle) {
               }
             : m.mv
         const env = envWith(m.env, kAb)
-        const cases = casesOf(mv, vkNext, onK, m.onMine)
+        const cases = phazeCases(c, casesOf(mv, vkNext, onK, m.onMine), 'opp', k, phazeIn(vk), true)
         return { cases, after: afterOf(cases, m.mi, expire(c, env), c), env }
       }
       cell.ex.oppPivot = {
@@ -2340,7 +2377,13 @@ export function useRecommend(b: Battle) {
             ...hitFx(om, oppAtk, defIn, mvIn, oppHitIn),
           ]
         : NO_EFFECT
-      const cases = casesOf(mvNext, ovNext, NO_EFFECT, onMineIn)
+      const cases = phazeCases(
+        c,
+        casesOf(mvNext, ovNext, NO_EFFECT, onMineIn),
+        'mine',
+        opt.to,
+        so.phaze,
+      )
       const cell: Cell2 = {
         ex: {
           ...oppCommon,
@@ -2383,6 +2426,7 @@ export function useRecommend(b: Battle) {
         null,
         () => null,
         () => NO_EFFECT,
+        () => 0,
         '',
         ovNext,
       )
@@ -2682,7 +2726,15 @@ export function useRecommend(b: Battle) {
             ...hitFx(om, oppAtk, defJ, vj, pivotHit),
           ]
         : NO_EFFECT
-      const casesPivot = casesOf(vjNext, ovPivot, onOpp, onVj)
+      // 강제 교체(우선도 −6)는 늘 교체기보다 나중 → 들어온 포켓몬이 맞음
+      const casesPivot = phazeCases(
+        c,
+        casesOf(vjNext, ovPivot, onOpp, onVj),
+        'mine',
+        j,
+        phazeChance('opp', pivotHit?.immune ? '' : om, c.ov, vj),
+        true,
+      )
       ex.pivot = {
         myHp: hpIn(c, 'mine', j),
         entryChip: hazardChip('mine', j, hzChip.mine),
@@ -2729,6 +2781,11 @@ export function useRecommend(b: Battle) {
           effectOn(h?.immune ? '' : move, myAtk, def, 'opp', vk, false, ''),
           ...hitFx(move, myAtk, def, vk, h),
         ].map((e) => ({ ...e, p: e.p * (1 - pFirst) }))
+      },
+      (vk) => {
+        if (failsAll) return 0
+        const h = mineHit(move, mvT, vk, envIn, dh(hpIn(c, 'opp', vk.idx)))
+        return phazeChance('mine', h?.immune ? '' : move, mvT, vk)
       },
       failsAll ? '' : moveFx,
       ovAfter,
