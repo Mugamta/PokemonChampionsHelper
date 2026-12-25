@@ -2276,6 +2276,79 @@ describe('교체기로 물러난 뒤의 공격', () => {
     expect(run(chomp, 'dragonclaw', [zard, clef])).toEqual([false, 0])
   })
 
+  it('공격 후 교체 칸의 선택지: 그 차례에 필드에 없는 포켓몬 (먼저 물러난 포켓몬은 다시 나올 수 있음)', () => {
+    const chomp = slot('garchomp')
+    const three = [slot('charizard'), slot('kingambit'), slot('dragonite')]
+    const open = (move: string) => {
+      resetNuxtState()
+      const b = setup('single', [chomp], three)
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, move)
+      return b
+    }
+    const opts = (b: Battle) => b.switchInOptions('mine', 0, 'opp')
+    const end = (b: Battle, to: number) => {
+      S(b).actions.mine[0]!.foeSwitch = to
+      b.executeTurn()
+      return S(b).sides.opp.active[0]
+    }
+    // 교체 없음
+    let b = open('dragontail')
+    expect(opts(b)).toEqual([1, 2])
+    // 상대가 교체(0 → 1): 들어온 1 대신 물러난 0 이 끌려 나올 수 있음. 설치기는 두 번 다 밟음
+    switchAction(b, 'opp', 0, 1)
+    b.toggleSideCondition('opp', 'stealthrock')
+    expect(opts(b)).toEqual([0, 2])
+    expect(end(b, 0)).toBe(0)
+    expect(mon(b, 'opp', 0).hp).toBeCloseTo(50, 0) // 리자몽: 바위 4배
+    expect(mon(b, 'opp', 1).hp).toBeLessThan(100)
+    // 상대가 먼저 유턴으로 물러남 (드래곤테일은 우선도 −6)
+    b = open('dragontail')
+    moveAction(b, 'opp', 0, 'uturn')
+    S(b).actions.opp[0]!.selfSwitch = 2
+    expect(opts(b)).toEqual([0, 1])
+    expect(end(b, 0)).toBe(0)
+    // 유턴이 빗나갔으면 그대로
+    b = open('dragontail')
+    moveAction(b, 'opp', 0, 'uturn')
+    Object.assign(S(b).actions.opp[0]!, { selfSwitch: 2, missed: true })
+    expect(opts(b)).toEqual([1, 2])
+    // 교체해 들어온 상대의 탈출버튼. 이미 필드에 있는 포켓몬이 골라져 있으면 바뀌지 않고 도구도 그대로
+    const eject = () => {
+      const x = open('dragonclaw')
+      x.confirmItem('opp', 1, 'ejectbutton')
+      switchAction(x, 'opp', 0, 1)
+      return x
+    }
+    b = eject()
+    expect(opts(b)).toEqual([0, 2])
+    expect([end(b, 0), mon(b, 'opp', 1).itemGone]).toEqual([0, true])
+    b = eject()
+    expect([end(b, 1), mon(b, 'opp', 1).itemGone]).toEqual([1, false])
+  })
+
+  it('더블: 공격 후 교체 칸은 옆 칸의 교체까지 본다 (내 유턴 → 이번 턴 물러난 아군)', () => {
+    const b = setup(
+      'double',
+      [slot('garchomp'), slot('scizor'), slot('gholdengo'), slot('dragonite')],
+      [slot('charizard'), slot('kingambit'), slot('clefable'), slot('gyarados')],
+    )
+    b.sendOut('opp', 0, 0)
+    b.sendOut('opp', 1, 1)
+    // 내 한카리아스(0) → 타부자고(2), 핫삼(1)의 유턴
+    switchAction(b, 'mine', 0, 2)
+    moveAction(b, 'mine', 1, 'uturn')
+    moveAction(b, 'opp', 0, 'protect')
+    moveAction(b, 'opp', 1, 'dragontail')
+    S(b).actions.mine[1]!.target = 1
+    expect(b.switchInOptions('mine', 1, 'mine')).toEqual([0, 3])
+    // 상대 드래곤테일(→ 0번 칸)로 끌려 나올 포켓몬: 유턴으로 나온 포켓몬도 필드에 있음
+    S(b).actions.mine[1]!.selfSwitch = 0
+    expect(b.switchInOptions('opp', 1, 'mine')).toEqual([1, 3])
+    b.executeTurn()
+    expect(S(b).sides.mine.active).toEqual([2, 0])
+  })
+
   it('상대의 드래곤테일도 내 페어리에게는 무효', () => {
     const run = (first: TeamSlot) => {
       resetNuxtState()

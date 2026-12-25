@@ -172,7 +172,7 @@ export function useBattle(mode: BattleMode) {
     N,
     canSelfSwitch: queries.canSelfSwitch,
     canForceSwitch: queries.canForceSwitch,
-    benchOf: queries.benchOf,
+    switchInOptions: queries.switchInOptions,
     editMode,
     staleReason,
     state,

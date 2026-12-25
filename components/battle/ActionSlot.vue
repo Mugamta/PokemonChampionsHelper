@@ -375,7 +375,7 @@
           <span class="section-label">{{ t('battle.foeSwitch') }}</span>
           <select v-model="a.foeSwitch" class="field-input">
             <option :value="null">{{ t('battle.noSwitch') }}</option>
-            <option v-for="i in b.benchOf(foeOf(side))" :key="i" :value="i">
+            <option v-for="i in b.switchInOptions(side, slot, foeOf(side))" :key="i" :value="i">
               {{ gd.name('pokemon', b.resolveAt(foeOf(side), i)?.species.id) }}
             </option>
           </select>
@@ -384,7 +384,7 @@
           <span class="section-label">{{ t('battle.selfSwitch') }}</span>
           <select v-model="a.selfSwitch" class="field-input">
             <option :value="null">{{ t('battle.noSwitch') }}</option>
-            <option v-for="i in b.benchOf(side)" :key="i" :value="i">
+            <option v-for="i in b.switchInOptions(side, slot, side)" :key="i" :value="i">
               {{ gd.name('pokemon', b.resolveAt(side, i)?.species.id) }}
             </option>
           </select>

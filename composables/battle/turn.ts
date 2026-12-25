@@ -611,13 +611,21 @@ export function createTurn(
         }
         if (allyHit) applyInflicts(1 - slot, allyIdx, inflictAlly, side)
         // 공격 후 교체: 상대(드래곤테일·울부짖기 / 탈출버튼·위기회피) → 자기(유턴 등 / 상대 레드카드)
-        if (targetIdx != null && a.foeSwitch != null && forces && !isFainted(foe, targetIdx)) {
+        // (고른 포켓몬이 이미 필드에 있으면 없음 — 다른 칸의 행동을 바꿔 남은 값)
+        const comesIn = (sd: BattleSide, i: number | null): i is number =>
+          i != null && !s.sides[sd].active.includes(i)
+        if (
+          targetIdx != null &&
+          comesIn(foe, a.foeSwitch) &&
+          forces &&
+          !isFainted(foe, targetIdx)
+        ) {
           const t = mon(foe, targetIdx)
           if (resolveAt(foe, targetIdx)?.slot.item === 'ejectbutton' && !t.itemGone)
             t.itemGone = true
           sendOut(foe, a.target, a.foeSwitch)
         }
-        if (a.selfSwitch != null && !pivotFailed && !isFainted(side, userIdx)) {
+        if (comesIn(side, a.selfSwitch) && !pivotFailed && !isFainted(side, userIdx)) {
           if (targetIdx != null) {
             const t = mon(foe, targetIdx)
             if (resolveAt(foe, targetIdx)?.slot.item === 'redcard' && !t.itemGone) t.itemGone = true

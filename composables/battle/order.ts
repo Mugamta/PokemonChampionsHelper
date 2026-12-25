@@ -417,29 +417,36 @@ export function createOrder(b: BattleCore) {
     return t != null && !a.amount && immuneIdx(side, slot, t)
   }
   // 순서에서 이 기술의 그때 보정: 대상이 먼저 행동 / 이번 턴 교체로 등장 / 대상에게 먼저 맞음
-  // side 의 slot 행동이 맞히는 포켓몬: 대상 칸이 이번 턴 교체하면 들어오는 포켓몬 (교체는 기술보다 먼저),
-  // 대상이 이 행동보다 먼저 교체기(유턴·볼트체인지·배턴터치 등)를 쓰고 물러나면 그때 나오는 포켓몬.
+  // side 의 slot 이 행동할 때 (tSide, k) 칸에 있는 포켓몬: 그 칸이 이번 턴 교체하면 들어오는 포켓몬 (교체는 기술보다 먼저),
+  // 이 행동보다 먼저 교체기(유턴·볼트체인지·배턴터치 등)를 쓰고 물러나면 그때 나오는 포켓몬
+  const standingAt = (
+    side: BattleSide,
+    slot: number,
+    tSide: BattleSide,
+    k: number,
+    order: TurnEntry[] = turnOrder(),
+  ): { idx: number | null; switchedIn: boolean } => {
+    const s = state.value!
+    const ta = s.actions[tSide][k]
+    if (ta?.kind === 'switch' && ta.switchTo != null) return { idx: ta.switchTo, switchedIn: true }
+    const cur = s.sides[tSide].active[k] ?? null
+    if (cur != null && ta?.kind === 'move' && ta.selfSwitch != null) {
+      const me = order.findIndex((e) => e.side === side && e.slot === slot)
+      const them = order.findIndex((e) => e.side === tSide && e.slot === k)
+      // pivotFails 는 더 먼저 행동한 것만 거슬러 봐서 서로 끝없이 부르지 않는다
+      if (me >= 0 && them >= 0 && them < me && !pivotFails(tSide, k, order))
+        return { idx: ta.selfSwitch, switchedIn: true }
+    }
+    return { idx: cur, switchedIn: false }
+  }
+  // side 의 slot 행동이 맞히는 포켓몬.
   // k: 맞는 상대 칸 (생략하면 행동의 대상 칸, 더블 광역기의 다른 칸은 직접 지정)
   const hitTarget = (
     side: BattleSide,
     slot: number,
     order: TurnEntry[] = turnOrder(),
     k = state.value!.actions[side][slot]?.target ?? 0,
-  ): { idx: number | null; switchedIn: boolean } => {
-    const s = state.value!
-    const foe = foeOf(side)
-    const fa = s.actions[foe][k]
-    if (fa?.kind === 'switch' && fa.switchTo != null) return { idx: fa.switchTo, switchedIn: true }
-    const cur = s.sides[foe].active[k] ?? null
-    if (cur != null && fa?.kind === 'move' && fa.selfSwitch != null) {
-      const me = order.findIndex((e) => e.side === side && e.slot === slot)
-      const them = order.findIndex((e) => e.side === foe && e.slot === k)
-      // pivotFails 는 더 먼저 행동한 것만 거슬러 봐서 서로 끝없이 부르지 않는다
-      if (me >= 0 && them >= 0 && them < me && !pivotFails(foe, k, order))
-        return { idx: fa.selfSwitch, switchedIn: true }
-    }
-    return { idx: cur, switchedIn: false }
-  }
+  ) => standingAt(side, slot, foeOf(side), k, order)
   const actionOpts = (
     side: BattleSide,
     slot: number,
@@ -931,6 +938,7 @@ export function createOrder(b: BattleCore) {
     guarded,
     allGuarded,
     pairOrder,
+    standingAt,
     hitTarget,
     immuneIdx,
     pivotFails,

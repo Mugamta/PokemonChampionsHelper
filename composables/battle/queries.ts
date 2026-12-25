@@ -49,6 +49,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     fieldFor,
     attractable,
     turnOrder,
+    standingAt,
     hitTarget,
     hitsBoth,
     immuneIdx,
@@ -58,13 +59,17 @@ export function createQueries(b: BattleCore & BattleOrder) {
   } = b
 
   // 교체로 나올 수 있는 포켓몬 (필드에 없고 쓰러지지 않은). 상대는 아직 안 나온 파티 포함
-  const benchOf = (side: BattleSide) => {
+  // field: 필드에 있는 포켓몬 (생략하면 지금)
+  const benchOf = (
+    side: BattleSide,
+    field: (number | null)[] = state.value!.sides[side].active,
+  ) => {
     const s = state.value!
     return s.sides[side].mons
       .map((_, i) => i)
       .filter(
         (i) =>
-          !s.sides[side].active.includes(i) &&
+          !field.includes(i) &&
           !isFainted(side, i) &&
           (side === 'mine' || !!oppSlots.value[i]?.species),
       )
@@ -478,6 +483,16 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return boostKey('self', { atk: ab === 'contrary' ? 1 : -1 })
   }
 
+  // side 의 slot 행동 뒤 tSide 쪽에서 나올 수 있는 포켓몬 (공격 후 교체 칸의 선택지): 그 차례에 필드에 없는 포켓몬.
+  // 이번 턴 먼저 물러난 포켓몬은 다시 나올 수 있고, 교체로 들어온 포켓몬은 빠진다
+  const switchInOptions = (side: BattleSide, slot: number, tSide: BattleSide) => {
+    const order = turnOrder()
+    const field = state.value!.sides[tSide].active
+    return benchOf(
+      tSide,
+      field.map((_, k) => standingAt(side, slot, tSide, k, order).idx),
+    )
+  }
   // 행동 패널: 공격 후 교체 입력이 필요한 경우 (방어로 막히거나 무효·빗나감이면 없음)
   const canSelfSwitch = (side: BattleSide, slot: number) => {
     const s = state.value!
@@ -521,7 +536,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
   }
 
   return {
-    benchOf,
+    switchInOptions,
     replaceOptions,
     pendingReplace,
     battleResult,
