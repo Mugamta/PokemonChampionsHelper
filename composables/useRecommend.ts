@@ -724,11 +724,13 @@ export function useRecommend(b: Battle) {
     if (!best || !worst) return null
     // 대타가 받는 단타는 본체 데미지 없음
     const body = (c: Cell) => (c.sub && !c.hits ? 0 : 1)
+    const immune = best.immune && worst.immune
     return {
       min: Math.min(best.pctMin * body(best), worst.pctMin * body(worst)) / 100,
       max: Math.max(best.pctMax * body(best), worst.pctMax * body(worst)) / 100,
-      acc: best.hitChance,
+      acc: immune ? 0 : best.hitChance, // 무효면 반동·생명의구슬·접촉 데미지도 없음
       ko: (koP(best) + koP(worst)) / 2,
+      ...(immune ? { immune: true } : {}),
     }
   }
 
@@ -1126,7 +1128,7 @@ export function useRecommend(b: Battle) {
       out.acc += f * (h?.acc ?? 1)
       out.ko += f * (h?.ko ?? 0)
     }
-    return out
+    return hs.every((x) => x.h?.immune) ? { ...out, immune: true } : out
   }
 
   // 상대에게 쓰는 변화기가 막히는가: 매직미러(반사 — 설치기는 쓴 쪽에 깔림) / 통하지 않음 (utils/moveBlock)
@@ -2108,14 +2110,35 @@ export function useRecommend(b: Battle) {
     const om = oo.kind === 'move' ? oo.move : ''
     // 이번 턴 고른 기술 (막혔어도 마지막 기술·구애 고정은 이 기술)
     const omUsed = blocked?.side === 'opp' ? blocked.move : om
-    const fo = fxOf(om)
+    const move = opt.kind === 'move' ? opt.move : ''
+    // 상대 공격을 받는 내 포켓몬 (교체면 들어오는 포켓몬)
+    const mvT = mvBase(
+      myIn != null ? viewOf('mine', myIn, false, false) : c.mv,
+      myIn != null ? inAb : abilityOf('mine', mi),
+    )
+    const pm = movePriority('mine', mi, move, c.mv.mega)
+    const po = om ? movePriority('opp', oi, om, c.ov.mega) : 0
+    const pFirst =
+      myIn != null || oppIn ? 1 : pm !== po ? (pm > po ? 1 : 0) : firstOf(mvT, c.ov, mi, envIn)
+    const mineFirst = pFirst >= 0.5
+    // 무효인 공격(타입·특성·사이코필드 등)은 기술만 쓴 것: 부가효과·자기 랭크·반동 턴·강제 교체·설치기·필드 변화·교체기가 없음
+    //   → 효과를 볼 때 쓰는 기술(moveFx·omFx)을 비움. 마지막 기술·구애 고정은 그대로 (moveUsed·omUsed).
+    //   맞는 쪽이 먼저 교체기로 물러나면 들어온 포켓몬이 맞으므로 비우지 않음 (데미지·반동·교체기는 evaluate 에서 맞는 포켓몬마다)
+    const oppLeaves = oo.kind === 'move' && oo.pivotTo != null && !mineFirst
+    const myLeaves = opt.kind === 'move' && opt.pivotTo != null && mineFirst
+    const moveFx =
+      !oppLeaves && mineHit(move, mvT, ovT, envIn, dh(hpIn(c, 'opp', ovIdx)))?.immune ? '' : move
+    const omFx =
+      !myLeaves && oppHit(om, ovT, mvT, envIn, dh(hpIn(c, 'mine', mvT.idx)))?.immune ? '' : om
+    const fo = fxOf(omFx)
     // 설치기: 지금 깔린 것, 턴이 끝났을 때 양쪽 필드에 있을 포켓몬 (설치기 가치는 그 포켓몬을 빼고 앞으로 들어올 포켓몬 기준)
     const hz0 = hazardsOf(c)
     // 들어올 때 밟는 데미지는 실제 배틀 상태의 설치기 기준 — 계산 안에서 새로 깐 설치기는 깐 턴의 설치기 가치로 이미 셌다
     //   (앞으로 들어올 포켓몬 몫이라 다음 턴 교체에서 또 세면 두 번이 됨). 이번 턴 안의 변화(lateChip)는 그 위에
     const hzChip: Hazards = { mine: S().sides.mine.hazards, opp: S().sides.opp.hazards }
-    const myField = opt.kind === 'switch' ? opt.to : (opt.pivotTo ?? mi)
-    const oppField = oppIn ? oo.to : oo.kind === 'move' ? (oo.pivotTo ?? oi) : oi
+    //   무효인 교체기(볼트체인지 → 땅 등)는 물러나지 못해서 그대로
+    const myField = opt.kind === 'switch' ? opt.to : moveFx ? (opt.pivotTo ?? mi) : mi
+    const oppField = oppIn ? oo.to : oo.kind === 'move' && omFx ? (oo.pivotTo ?? oi) : oi
     // 다음 턴의 설치기 (이번 턴에 깔거나 치운 것) — 분기마다 정함
     let hzEnd = hz0
     // 회생의기도으로 되살린 포켓몬 (다음 턴 HP 1/2) — 분기마다 정함
@@ -2129,7 +2152,7 @@ export function useRecommend(b: Battle) {
       oppEntryChip: oppIn ? hazardChip('opp', oo.to, hzChip.opp) : 0,
       oppActs: c.oppActs,
       oppHeal: c.ov.healBlock ? 0 : fo.heal,
-      oppUtility: om ? hazardValue(c, om, 'mine', myField) : 0,
+      oppUtility: omFx ? hazardValue(c, omFx, 'mine', myField) : 0,
       oppBerry: berryOf('opp', ovT, hpIn(c, 'opp', ovIdx)),
       myLeft: futureEntries(c, 'mine', mi).bench.length,
       oppLeft: (() => {
@@ -2149,7 +2172,7 @@ export function useRecommend(b: Battle) {
             screens: newScreens('opp', fo, env),
             ...newTailwind('opp', fo),
             ...(oppChoice && omUsed ? { locked: omUsed } : {}),
-            ...(RAMPAGE_MOVES.has(om) ? { locked: om, rampage: true } : {}),
+            ...(RAMPAGE_MOVES.has(omFx) ? { locked: omFx, rampage: true } : {}),
             ...(fo.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
           })
     // 특수 기술의 자기 쪽 변화 (랭크·잠자기·트릭). reset: 흑안개로 랭크 0
@@ -2297,10 +2320,10 @@ export function useRecommend(b: Battle) {
 
     if (opt.kind === 'switch') {
       const inHp = hpIn(c, 'mine', opt.to)
-      const mvIn = mvBase(viewOf('mine', opt.to, false, false), inAb)
-      const env = envWith(envIn, '', om)
-      hzEnd = hazardsAfter(hz0, om, 'opp')
-      const so = specialOf(c, 'opp', om, c.ov, oppCommon.oppHp, mvIn, inHp, env, c.oppLast, '')
+      const mvIn = mvT
+      const env = envWith(envIn, '', omFx)
+      hzEnd = hazardsAfter(hz0, omFx, 'opp')
+      const so = specialOf(c, 'opp', omFx, c.ov, oppCommon.oppHp, mvIn, inHp, env, c.oppLast, '')
       const ovNext = tickPerish(withSpecial(oppAfter(env, ovT), so, false))
       revOpp = so.revive
       const mvNext: View = {
@@ -2313,7 +2336,7 @@ export function useRecommend(b: Battle) {
       const defIn = mineC(mvIn, false)
       const onMineIn = om
         ? [
-            so.target ?? effectOn(om, oppAtk, defIn, 'mine', mvIn, false, ''),
+            so.target ?? effectOn(omFx, oppAtk, defIn, 'mine', mvIn, false, ''),
             ...hitFx(om, oppAtk, defIn, mvIn, oppHitIn),
           ]
         : NO_EFFECT
@@ -2365,7 +2388,6 @@ export function useRecommend(b: Battle) {
       )
     }
 
-    const move = opt.move
     const moveUsed = blocked?.side === 'mine' ? blocked.move : move
     const react = blocked
       ? guardReactionOf(
@@ -2375,16 +2397,11 @@ export function useRecommend(b: Battle) {
         )
       : null
     const chipOf = (side: BattleSide) => (react && blocked?.side === side ? react.chip : 0)
-    const fm = fxOf(move)
-    const mvT = mvBase(c.mv, abilityOf('mine', mi))
-    const pm = movePriority('mine', mi, move, c.mv.mega)
-    const po = om ? movePriority('opp', oi, om, c.ov.mega) : 0
-    const pFirst = oppIn ? 1 : pm !== po ? (pm > po ? 1 : 0) : firstOf(mvT, c.ov, mi, envIn)
-    const mineFirst = pFirst >= 0.5
+    const fm = fxOf(moveFx)
     // 나중에 움직이는 쪽의 날씨·필드·트릭룸이 남는다
     const env = mineFirst
-      ? envWith(envWith(envIn, '', move), '', om)
-      : envWith(envWith(envIn, '', om), '', move)
+      ? envWith(envWith(envIn, '', moveFx), '', omFx)
+      : envWith(envWith(envIn, '', omFx), '', moveFx)
     // 기습: 상대가 변화기·교체면 실패. 대타: 이미 있거나 HP 1/4 이하면 실패
     // 상대 도발을 먼저 맞으면 변화기는 실패
     const fails =
@@ -2403,13 +2420,13 @@ export function useRecommend(b: Battle) {
     const defT = oppCs(ovT, false)[0]
     const myChoice = CHOICE_ITEMS.has(itemOf('mine', c.mv))
     const tHp = oppCommon.oppHp
-    const sm = specialOf(c, 'mine', move, mvT, myHp, ovT, tHp, env, c.myLast, oppIn ? '' : om)
-    const so = specialOf(c, 'opp', om, c.ov, hpIn(c, 'opp', oi), mvT, myHp, env, c.oppLast, move)
+    const sm = specialOf(c, 'mine', moveFx, mvT, myHp, ovT, tHp, env, c.myLast, oppIn ? '' : om)
+    const so = specialOf(c, 'opp', omFx, c.ov, hpIn(c, 'opp', oi), mvT, myHp, env, c.oppLast, move)
     const failsAll = fails || sm.fails
     // 나중에 움직인 쪽의 설치기 변화가 마지막 (깐 뒤 치움 / 치운 뒤 깖)
     hzEnd = mineFirst
-      ? hazardsAfter(hazardsAfter(hz0, failsAll ? '' : move, 'mine'), om, 'opp')
-      : hazardsAfter(hazardsAfter(hz0, om, 'opp'), failsAll ? '' : move, 'mine')
+      ? hazardsAfter(hazardsAfter(hz0, failsAll ? '' : moveFx, 'mine'), omFx, 'opp')
+      : hazardsAfter(hazardsAfter(hz0, omFx, 'opp'), failsAll ? '' : moveFx, 'mine')
     const reset = sm.resetBoosts || so.resetBoosts
     revMine = failsAll ? null : sm.revive
     revOpp = so.fails ? null : so.revive
@@ -2423,9 +2440,9 @@ export function useRecommend(b: Battle) {
             screens: newScreens('mine', fm, env),
             ...newTailwind('mine', fm),
             ...(myChoice ? { locked: moveUsed } : {}),
-            ...(RAMPAGE_MOVES.has(move) && !failsAll ? { locked: move, rampage: true } : {}),
+            ...(RAMPAGE_MOVES.has(moveFx) && !failsAll ? { locked: move, rampage: true } : {}),
             ...(fm.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
-            ...(mvT.absorb && om && !isStatus(om) ? { absorb: 0 } : {}),
+            ...(mvT.absorb && omFx && !isStatus(omFx) ? { absorb: 0 } : {}),
           },
           failsAll ? { ...sm, self: {}, selfPatch: {} } : sm,
           reset,
@@ -2439,7 +2456,7 @@ export function useRecommend(b: Battle) {
           : {
               ...oppAfter(env, ovT),
               boosts: addBoosts(ovT.boosts, fo.self, fm.target, speedBoostOf(c, 'opp', ovIdx)),
-              ...(ovT.absorb && !isStatus(move) && !fails ? { absorb: 0 } : {}),
+              ...(ovT.absorb && moveFx && !isStatus(moveFx) && !fails ? { absorb: 0 } : {}),
             },
         oppIn || so.fails ? { ...so, self: {}, selfPatch: {} } : so,
         reset,
@@ -2509,7 +2526,7 @@ export function useRecommend(b: Battle) {
       : [
           sm.target ??
             effectOn(
-              move,
+              moveFx,
               myAtk,
               defT,
               'opp',
@@ -2522,7 +2539,7 @@ export function useRecommend(b: Battle) {
     let onMine: Effect[] = om
       ? [
           so.target ??
-            effectOn(om, oppAtk, myDef, 'mine', mvT, !mineFirst, mineFirst ? move : c.myLast),
+            effectOn(omFx, oppAtk, myDef, 'mine', mvT, !mineFirst, mineFirst ? move : c.myLast),
           ...hitFx(om, oppAtk, myDef, mvT, oppHitNow),
         ]
       : []
@@ -2593,7 +2610,7 @@ export function useRecommend(b: Battle) {
       ),
       myUtility: failsAll
         ? 0
-        : hazardValue(c, move, 'opp', oppField) +
+        : hazardValue(c, moveFx, 'opp', oppField) +
           sm.utility -
           debrisOf(c, move, defT, myHitNow, 'mine', myField),
       oppUtility:
@@ -2631,8 +2648,9 @@ export function useRecommend(b: Battle) {
       mega: opt.mega,
     }
     let myPivotSide: MySide | null = null
-    // 교체기: 행동한 뒤 들어오는 포켓몬 (메가진화는 진영당 한 번이라 이번 턴 메가진화했으면 못 함). 등장 특성 반영
-    if (opt.pivotTo != null) {
+    // 교체기: 행동한 뒤 들어오는 포켓몬 (메가진화는 진영당 한 번이라 이번 턴 메가진화했으면 못 함). 등장 특성 반영.
+    //   도발에 막힌 막말내뱉기 등 실패하면 물러나지 못함 (무효인 공격은 evaluate 에서 맞는 포켓몬마다)
+    if (opt.pivotTo != null && !failsAll) {
       const j = opt.pivotTo
       const jAb = abilityOf('mine', j)
       // 배턴터치: 랭크·대타·씨뿌리기·저주를 넘김 (맞는 시점의 랭크로 맞음)
@@ -2640,11 +2658,13 @@ export function useRecommend(b: Battle) {
       const vj: View = pass
         ? { ...viewOf('mine', j, false, false), ...passedOf(mvT) }
         : viewOf('mine', j, false, false)
+      // 넘긴 대타가 있으면 이번 턴 상대 공격은 대타가 받음
+      const pivotHit = om && !vj.absorb ? oppHit(om, c.ov, vj, envIn, dh(hpIn(c, 'mine', j))) : null
       const vjNext: View = {
         ...vj,
         ...(pass ? passedOf(mvAfter) : {}),
         mega: !opt.mega && canMega(c, 'mine', j),
-        boosts: pass ? mvAfter.boosts : addBoosts(vj.boosts, fo.target),
+        boosts: pass ? mvAfter.boosts : addBoosts(vj.boosts, pivotHit?.immune ? {} : fo.target),
         ...newTailwind('mine', fm),
       }
       const ovPivot =
@@ -2655,12 +2675,10 @@ export function useRecommend(b: Battle) {
             }
           : ovAfter
       const envJ = envWith(env, jAb)
-      // 넘긴 대타가 있으면 이번 턴 상대 공격은 대타가 받음
-      const pivotHit = om && !vj.absorb ? oppHit(om, c.ov, vj, envIn, dh(hpIn(c, 'mine', j))) : null
       const defJ = mineC(vj, false)
       const onVj = om
         ? [
-            effectOn(om, oppAtk, defJ, 'mine', vj, false, ''),
+            effectOn(pivotHit?.immune ? '' : om, oppAtk, defJ, 'mine', vj, false, ''),
             ...hitFx(om, oppAtk, defJ, vj, pivotHit),
           ]
         : NO_EFFECT
@@ -2669,7 +2687,7 @@ export function useRecommend(b: Battle) {
         myHp: hpIn(c, 'mine', j),
         entryChip: hazardChip('mine', j, hzChip.mine),
         // 상대 기술이 먼저 나갔으면 상대가 깔거나 치운 설치기를 밟음
-        lateChip: hazardChip('mine', j, hazardsAfter(hzChip, om, 'opp').mine),
+        lateChip: hazardChip('mine', j, hazardsAfter(hzChip, omFx, 'opp').mine),
         opp: pivotHit,
       }
       ex.afterPivot = afterOf(casesPivot, j, expire(c, envJ), c)
@@ -2708,11 +2726,11 @@ export function useRecommend(b: Battle) {
         const def = oppCs(vk, false)[0]
         const h = mineHit(move, mvT, vk, envIn, dh(hpIn(c, 'opp', vk.idx)))
         return [
-          effectOn(move, myAtk, def, 'opp', vk, false, ''),
+          effectOn(h?.immune ? '' : move, myAtk, def, 'opp', vk, false, ''),
           ...hitFx(move, myAtk, def, vk, h),
         ].map((e) => ({ ...e, p: e.p * (1 - pFirst) }))
       },
-      failsAll ? '' : move,
+      failsAll ? '' : moveFx,
       ovAfter,
     )
   }

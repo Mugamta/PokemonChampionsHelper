@@ -577,8 +577,10 @@ export function useBattleAnalysis(b: Battle) {
         })
       // 먼저 행동한 쪽이 교체기(유턴·배턴터치 등)로 물러나면 나중 공격은 들어오는 포켓몬이 맞는다
       const fa = first ? ma : oa
-      const stays = first ? stopM : stopO
-      const pivotIn = fMove && fa.kind === 'move' && !stays ? (fa.selfSwitch ?? null) : null
+      const fSide = first ? 'mine' : 'opp'
+      const stays = () => b.pivotFails(fSide, S().focus[fSide], order.value)
+      const pivotIn =
+        fMove && fa.kind === 'move' && fa.selfSwitch != null && !stays() ? fa.selfSwitch : null
       if (pivotIn != null) {
         const inL = first
           ? { key: mineLabel.key, name: nameOf('mine', pivotIn) }

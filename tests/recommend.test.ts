@@ -213,6 +213,44 @@ describe('utils/recommend', () => {
     expect(ko.ends).toEqual([])
   })
 
+  it('무효인 교체기는 물러나지 못함 (상대가 먼저 바뀌면 들어온 포켓몬 기준, 대타에 막힌 것은 물러남)', () => {
+    const none: Hit = { ...hit(0, 0), immune: true }
+    const ends = (x: Partial<Exchange>) =>
+      evaluate(ex({ pivot: { myHp: 1, entryChip: 0, opp: null }, ...x })).ends.map((e) => e.pivoted)
+    expect(ends({ mine: hit(0.2, 0.2) })).toEqual([true])
+    expect(ends({ mine: none })).toEqual([false])
+    // 데미지 0 (대타) 과 변화기는 무효가 아님
+    expect(ends({ mine: hit(0, 0) })).toEqual([true])
+    expect(ends({ mine: null })).toEqual([true])
+    // 무효면 상대가 먼저 깐 대타와 상관없이
+    expect(ends({ mine: none, pFirst: 0, oppShieldFirst: true })).toEqual([false])
+    expect(ends({ mine: hit(0.2, 0.2), pFirst: 0, oppShieldFirst: true })).toEqual([true])
+    // 상대가 먼저 교체기로 물러남: 들어온 포켓몬에게 무효인지로
+    const swap = (now: Hit, next: Hit, pFirst: number) =>
+      ends({ mine: now, pFirst, oppPivot: { oppHp: 1, entryChip: 0, mine: next } })
+    expect(swap(none, hit(0.2, 0.2), 0)).toEqual([true])
+    expect(swap(hit(0.2, 0.2), none, 0)).toEqual([false])
+    expect(swap(none, hit(0.2, 0.2), 1)).toEqual([false])
+    // 남아 있으므로 상대 공격은 원래 포켓몬이 받음
+    const stay = ex({
+      mine: none,
+      opp: hit(0.5, 0.5),
+      pivot: { myHp: 1, entryChip: 0.25, opp: null },
+    })
+    expect(evaluate(stay).myLoss).toBeCloseTo(0.5)
+    // 상대 교체기도 같음
+    const opp = (now: Hit, next: Hit | null = null) =>
+      evaluate(
+        ex({
+          opp: now,
+          oppPivot: { oppHp: 1, entryChip: 0, mine: null },
+          ...(next ? { mine: hit(0.1, 0.1), pivot: { myHp: 1, entryChip: 0, opp: next } } : {}),
+        }),
+      ).ends.map((e) => e.oppPivoted)
+    expect([opp(hit(0.2, 0.2)), opp(none)]).toEqual([[true], [false]])
+    expect([opp(none, hit(0.2, 0.2)), opp(hit(0.2, 0.2), none)]).toEqual([[true], [false]])
+  })
+
   it('교체기로 들어오는 포켓몬: 상대가 먼저 설치기를 깔았을 때만 그 데미지', () => {
     const x = ex({
       mine: null,
@@ -410,6 +448,242 @@ describe('useRecommend', () => {
     )
     const pivots = open(b).options.filter((o) => isMove(o, 'voltswitch'))
     expect(pivots.map((o) => (o.kind === 'move' ? o.pivotTo : -1))).toEqual([1, 2])
+  })
+
+  describe('무효인 교체기는 물러나지 못함', () => {
+    const rotom = () => slot('rotomwash', { moves: moves('voltswitch', 'hydropump') })
+    const chomp = () => slot('garchomp', { moves: moves('dragonclaw') })
+    const zard = () => slot('charizard', { moves: moves('flamethrower') })
+    // 내 move(→ to 번) × 상대 선택지마다: 상대 선택지 이름 → 물러났는가
+    const pivots = (mine: TeamSlot[], opp: TeamSlot[], move: string, seen: number[] = []) => {
+      resetNuxtState()
+      const b = setup(mine, opp)
+      for (const i of [...seen, 0]) b.sendOut('opp', 0, i)
+      const r = open(b)
+      const rows = r.ranked.filter((x) => isMove(r.options[x.index]!, move))
+      return rows.map((x) =>
+        Object.fromEntries(
+          r.opp.map((o, j) => [
+            o.kind === 'switch' ? `>${o.to}` : o.move + (o.pivotTo != null ? `>${o.pivotTo}` : ''),
+            x.outcomes[j]!.ends.every((e) => e.pivoted),
+          ]),
+        ),
+      )
+    }
+
+    it('볼트체인지 → 땅 타입·피뢰침이면 남음, 상대가 교체하면 들어온 포켓몬 기준', () => {
+      const mine = [rotom(), slot('gholdengo', { moves: moves('makeitrain') })]
+      expect(pivots(mine, [chomp(), zard()], 'voltswitch', [1])).toEqual([
+        { dragonclaw: false, '>1': true },
+      ])
+      expect(pivots(mine, [zard(), chomp()], 'voltswitch', [1])).toEqual([
+        { flamethrower: true, '>1': false },
+      ])
+      const rod = slot('raichu', { ability: 'lightningrod', moves: moves('nuzzle') })
+      expect(pivots(mine, [rod], 'voltswitch')).toEqual([{ nuzzle: false }])
+      // 유턴은 땅 타입에게도 맞음
+      const uturn = [slot('scizor', { moves: moves('uturn') }), zard()]
+      expect(pivots(uturn, [chomp()], 'uturn')).toEqual([{ dragonclaw: true }])
+    })
+
+    it('남은 포켓몬이 상대 공격을 받아서, 어느 포켓몬으로 나가려 했는지와 상관없이 같은 점수', () => {
+      const b = setup([rotom(), zard(), slot('scizor', { moves: moves('uturn') })], [chomp()])
+      const r = open(b)
+      const rows = r.ranked.filter((x) => isMove(r.options[x.index]!, 'voltswitch'))
+      expect(rows).toHaveLength(2)
+      expect(rows[0]!.expected).toBeCloseTo(rows[1]!.expected, 9)
+      // 이번 턴 결과는 같은 포켓몬이 아무 데미지도 못 준 것과 같음
+      expect(rows[0]!.summary.oppLoss).toBe(0)
+      expect(rows[0]!.outcomes[0]!.myLoss).toBeGreaterThan(0)
+    })
+
+    it('상대의 볼트체인지: 내 땅 타입이 받으면 상대가 남음 (교체로 들어와도)', () => {
+      const b = setup([chomp(), zard()], [rotom(), slot('scizor', { moves: moves('bulletpunch') })])
+      const out = (b2: typeof b, pick: (o: MineOption) => boolean) => {
+        const r = open(b2)
+        const j = r.opp.findIndex((o) => o.kind === 'move' && o.move === 'voltswitch')
+        const x = r.ranked.find((y) => pick(r.options[y.index]!))!
+        return x.outcomes[j]!.ends.map((e) => e.oppPivoted)
+      }
+      expect(out(b, (o) => isMove(o, 'dragonclaw'))).toEqual([false])
+      expect(out(b, (o) => o.kind === 'switch')).toEqual([true]) // 리자몽으로 교체
+      resetNuxtState()
+      const c = setup([zard(), chomp()], [rotom(), slot('scizor', { moves: moves('uturn') })])
+      expect(out(c, (o) => isMove(o, 'flamethrower'))).toEqual([true])
+      expect(out(c, (o) => o.kind === 'switch')).toEqual([false]) // 한카리아스로 교체
+    })
+
+    it('상대가 먼저 유턴으로 땅 타입을 내보내면 내 볼트체인지는 실패', () => {
+      // 상대가 더 빨라서 유턴이 먼저
+      const slow = slot('rotomwash', { nature: 'quiet', moves: moves('voltswitch') })
+      const fast = slot('charizard', { moves: moves('uturn', 'flamethrower') })
+      const mine = [slow, slot('gholdengo', { moves: moves('makeitrain') })]
+      expect(pivots(mine, [fast, chomp()], 'voltswitch', [1])[0]).toMatchObject({
+        'uturn>1': false,
+        flamethrower: true,
+      })
+    })
+
+    it('설치기 손해는 남은 포켓몬을 빼고 (물러난 것으로 치지 않음)', () => {
+      const rocks = () => {
+        resetNuxtState()
+        const b = setup(
+          [slot('rotomwash', { moves: moves('voltswitch', 'thunderbolt') }), zard()],
+          [slot('hippowdon', { ability: 'sandforce', moves: moves('stealthrock') })],
+        )
+        const r = open(b)
+        const at = (move: string) =>
+          r.ranked.find((x) => isMove(r.options[x.index]!, move))!.outcomes[0]!.parts.hazard
+        return [at('voltswitch'), at('thunderbolt')]
+      }
+      // 똑같이 무효인 10만볼트를 쓴 것과 같음 (로토무가 남고 앞으로 리자몽이 밟음)
+      const [stay, base] = rocks()
+      expect(stay).toBeCloseTo(base!)
+      expect(stay).toBeLessThan(0)
+      // 상대가 남을 때 내가 까는 설치기도 같음
+      resetNuxtState()
+      const b = setup(
+        [slot('garchomp', { moves: moves('stealthrock') }), zard()],
+        [
+          slot('rotomwash', { moves: moves('voltswitch', 'thunderbolt') }),
+          slot('charizard'),
+          slot('scizor'),
+        ],
+      )
+      b.sendOut('opp', 0, 1) // 바위에 약한 리자몽을 공개
+      b.sendOut('opp', 0, 0)
+      const r = open(b)
+      const row = r.ranked.find((x) => isMove(r.options[x.index]!, 'stealthrock'))!
+      const gain = (move: string) =>
+        r.opp.flatMap((o, j) =>
+          o.kind === 'move' && o.move === move ? [row.outcomes[j]!.parts.hazard] : [],
+        )
+      const [plain] = gain('thunderbolt')
+      expect(gain('voltswitch')).toHaveLength(2)
+      for (const v of gain('voltswitch')) expect(v).toBeCloseTo(plain!)
+    })
+
+    it('약점보험이 먼저 발동해도 무효는 무효', () => {
+      const boost = slot('rotomwash', { item: 'weaknesspolicy', moves: moves('voltswitch') })
+      const grass = slot('garchomp', { moves: moves('leafblade') })
+      expect(pivots([boost, zard()], [grass], 'voltswitch')).toEqual([{ leafblade: false }])
+    })
+
+    it('더블: 땅 타입을 노리면 누구로 나가려 했든 같은 점수, 다른 상대를 노리면 다름', () => {
+      const mine = [rotom(), slot('incineroar', { moves: moves('flareblitz') }), zard(), chomp()]
+      useTeam('mine').slots.value = pad6(mine)
+      useTeam('opp').slots.value = pad6([chomp(), slot('scizor', { moves: moves('uturn') })])
+      useEntry('double').picks.value = [0, 1, 2, 3]
+      const b = useBattle('double')
+      b.ensure()
+      b.sendOut('opp', 0, 0)
+      b.sendOut('opp', 1, 1)
+      const plans = useRecommend(b).runDoubles()!.slots[0]!.plans
+      const at = (target: number) =>
+        plans
+          .filter((p) => isMove(p.option, 'voltswitch') && p.target === target)
+          .map((p) => p.expected)
+      expect([at(0).length, at(1).length]).toEqual([2, 2])
+      expect(at(0)[0]).toBeCloseTo(at(0)[1]!, 9)
+      expect(Math.abs(at(1)[0]! - at(1)[1]!)).toBeGreaterThan(0.01)
+    })
+
+    it('도발을 먼저 맞은 막말내뱉기는 실패해서 물러나지 못함', () => {
+      const mine = [slot('garchomp', { moves: moves('partingshot', 'dragonclaw') }), zard()]
+      const foe = slot('whimsicott', { ability: 'prankster', moves: moves('taunt', 'moonblast') })
+      expect(pivots(mine, [foe], 'partingshot')).toEqual([{ taunt: false, moonblast: true }])
+    })
+  })
+
+  describe('무효인 공격은 기술만 쓴 것 (뒤따르는 효과 없음)', () => {
+    // move 와, 똑같이 무효이고 아무 효과가 없는 plain 을 함께 들고 두 기술의 결과를 비교
+    const rock = (b: ReturnType<typeof setup>) => {
+      for (const side of ['mine', 'opp'] as const)
+        b.state.value!.sides[side].hazards.stealthrock = 1
+    }
+    const result = (o: {
+      myLoss: number
+      oppLoss: number
+      duel: number
+      utility: number
+    }): number[] => [o.myLoss, o.oppLoss, o.duel, o.utility]
+    const bench = [
+      slot('gyarados', { ability: 'moxie', moves: moves('waterfall') }),
+      slot('scizor', { moves: moves('bulletpunch') }),
+    ]
+    const cases: [string, string, string, string, Partial<TeamSlot>, Partial<TeamSlot>][] = [
+      ['생명의구슬', 'charizard', 'earthquake', 'earthquake', { item: 'lifeorb' }, {}],
+      ['울퉁불퉁멧', 'gengar', 'bodyslam', 'hypervoice', {}, { item: 'rockyhelmet' }],
+      ['드래곤테일 강제 교체', 'clefable', 'dragontail', 'dragonclaw', {}, {}],
+      ['배대뒤치기 강제 교체', 'gengar', 'circlethrow', 'hypervoice', {}, {}],
+      ['고속스핀 설치기 제거·스피드', 'gengar', 'rapidspin', 'hypervoice', {}, {}],
+      ['파괴광선 반동 턴', 'gengar', 'hyperbeam', 'hypervoice', {}, {}],
+    ]
+    // 다음 턴에 쓸 통하는 기술(스톤샤워)이 있어야 반동 턴·랭크 차이가 보임
+    const attacker = (x: Partial<TeamSlot>, ...m: string[]) =>
+      slot('garchomp', { ...x, moves: moves(...new Set(m), 'rockslide') })
+    it.each(cases)('%s: 내 공격 (→ %s)', (_, foe, move, plain, me, x) => {
+      const user = attacker(me, move, plain)
+      const b = setup([user, bench[0]!], [slot(foe, { ...x, moves: moves('recover') }), bench[1]!])
+      rock(b)
+      b.sendOut('opp', 0, 1)
+      b.sendOut('opp', 0, 0)
+      const r = open(b)
+      const at = (m: string) =>
+        r.ranked.find((y) => isMove(r.options[y.index]!, m))!.outcomes[
+          r.opp.findIndex((o) => o.kind === 'move')
+        ]!
+      expect(at(move).myLoss).toBe(0)
+      expect(at(move).utility).toBe(0)
+      result(at(plain)).forEach((v, i) => expect(result(at(move))[i]).toBeCloseTo(v, 9))
+    })
+    it.each(cases)('%s: 상대 공격 (→ %s), 내가 교체해 들어와도', (_, foe, move, plain, me, x) => {
+      const user = attacker(me, move, plain)
+      const target = slot(foe, { ...x, moves: moves('recover', 'shadowball') })
+      for (const first of [true, false]) {
+        resetNuxtState()
+        const b = setup(first ? [target, bench[0]!] : [bench[0]!, target], [user, bench[1]!])
+        if (me.item) b.confirmItem('opp', 0, me.item)
+        rock(b)
+        const r = open(b)
+        const row = r.ranked.find((y) => {
+          const o = r.options[y.index]!
+          return first ? isMove(o, 'recover') : o.kind === 'switch'
+        })!
+        const at = (m: string) =>
+          row.outcomes[r.opp.findIndex((o) => o.kind === 'move' && o.move === m)]!
+        expect(at(move).oppLoss).toBe(0)
+        expect(at(move).utility).toBe(0)
+        result(at(plain)).forEach((v, i) => expect(result(at(move))[i]).toBeCloseTo(v, 9))
+      }
+    })
+    it('맞는 쪽이 먼저 교체기로 물러나면 들어온 포켓몬에게 맞은 것으로', () => {
+      const spin = slot('hippowdon', { moves: moves('rapidspin', 'earthquake') }) // 확실히 느림
+      const ghost = slot('gengar', { moves: moves('uturn', 'recover') })
+      // 상대 팬텀이 유턴으로 핫삼을 내보냄 → 고속스핀이 핫삼에게 맞아 내 쪽 설치기를 치움
+      const b = setup([spin, bench[0]!], [ghost, bench[1]!])
+      rock(b)
+      b.sendOut('opp', 0, 1)
+      b.sendOut('opp', 0, 0)
+      const r = open(b)
+      const mine = r.ranked.find((y) => isMove(r.options[y.index]!, 'rapidspin'))!
+      const gain = (m: string) =>
+        mine.outcomes[r.opp.findIndex((o) => o.kind === 'move' && o.move === m)]!.utility
+      expect(gain('uturn')).toBeGreaterThan(0)
+      expect(gain('recover')).toBe(0)
+      // 내 팬텀이 먼저 유턴
+      resetNuxtState()
+      const c = setup([ghost, bench[1]!], [spin, bench[0]!])
+      rock(c)
+      c.sendOut('opp', 0, 1)
+      c.sendOut('opp', 0, 0)
+      const q = open(c)
+      const j = q.opp.findIndex((o) => o.kind === 'move' && o.move === 'rapidspin')
+      const loss = (m: string) =>
+        q.ranked.find((y) => isMove(q.options[y.index]!, m))!.outcomes[j]!.utility
+      expect(loss('uturn')).toBeLessThan(0)
+      expect(loss('recover')).toBe(0)
+    })
   })
 
   it('스텔스록: 먼저 교체하면 들어간 포켓몬은 밟지 않고, 설치기 손해도 그 포켓몬을 뺀 앞으로 들어올 포켓몬 기준', () => {

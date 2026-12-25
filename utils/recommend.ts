@@ -58,6 +58,7 @@ export interface Hit {
   max: number
   acc: number // 0~1
   ko: number // 0~1 (명중·급소 포함)
+  immune?: boolean // 타입·특성 등으로 무효 (교체기면 물러나지 못함. 대타에 막힌 데미지 0 은 무효가 아님)
 }
 
 // 행동하지 못하는 턴 수의 분포 (잠듦·반동). 합 1
@@ -146,7 +147,8 @@ export interface Exchange {
   oppRevenge?: number
   myUtility?: number // 내 기술이 나가면 얻는 가치 (설치기, HP 비율 단위 — 가중치는 composable 에서 곱함)
   oppUtility?: number // 상대 기술이 나가면 내가 잃는 가치
-  // 교체기(유턴 등): 내가 행동한 뒤 들어오는 포켓몬. 내가 먼저였으면 상대 공격은 이 포켓몬이 받는다
+  // 교체기(유턴 등): 내가 행동한 뒤 들어오는 포켓몬. 내가 먼저였으면 상대 공격은 이 포켓몬이 받는다.
+  //   맞는 포켓몬에게 무효(Hit.immune)면 물러나지 못함
   //   lateChip: 상대가 먼저 행동했을 때의 설치기 데미지 (상대가 이번 턴 깔거나 치운 뒤)
   pivot?: { myHp: number; entryChip: number; lateChip?: number; opp: Hit | null }
   // 상대 교체기: 상대가 행동한 뒤 들어오는 포켓몬. 상대가 먼저였으면 내 공격은 이 포켓몬이 받는다
@@ -467,6 +469,8 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           : x.mineRevenge != null
             ? revenge(x.mineRevenge, l.myTaken, l.oppHp)
             : x.mine
+      // 맞는 포켓몬에게 무효인 교체기는 물러나지 못함
+      const stuck = !!(l.oppPivoted ? x.oppPivot?.mine : x.mine)?.immune
       const stops = l.oppActed || x.oppSwitchIn ? 0 : x.mineStops || 0
       const after = (oppHp: number, oppLoss: number, dealt: number): Partial<Leaf>[] => {
         // 막힌 공격은 생명의구슬도 없음
@@ -482,7 +486,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           mineActed: true,
         }
         // 교체기: 살아 있으면 들어오는 포켓몬으로
-        if (x.pivot && myHp > 0) {
+        if (x.pivot && myHp > 0 && !stuck) {
           const chip = l.oppActed ? (x.pivot.lateChip ?? x.pivot.entryChip) : x.pivot.entryChip
           const pc = Math.min(x.pivot.myHp, chip)
           return [
@@ -543,6 +547,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           : x.oppRevenge != null
             ? revenge(x.oppRevenge, l.oppTaken, l.myHp)
             : x.opp
+      const stuck = !!(l.pivoted ? x.pivot?.opp : x.opp)?.immune
       const stops = l.mineActed || x.switchIn ? 0 : x.oppStops || 0
       const after = (myHp: number, myLoss: number, dealt: number, ko: boolean): Partial<Leaf> => {
         const sd = selfDelta(x.oppSelf, dealt, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
@@ -557,7 +562,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           oppActed: true,
         }
         // 상대 교체기: 살아 있으면 들어오는 포켓몬으로
-        if (x.oppPivot && oppHp > 0) {
+        if (x.oppPivot && oppHp > 0 && !stuck) {
           const chip = l.mineActed
             ? (x.oppPivot.lateChip ?? x.oppPivot.entryChip)
             : x.oppPivot.entryChip

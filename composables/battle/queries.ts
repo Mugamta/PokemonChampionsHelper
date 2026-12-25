@@ -30,7 +30,6 @@ export function createQueries(b: BattleCore & BattleOrder) {
   const {
     N,
     gd,
-    calc,
     state,
     oppSlots,
     mon,
@@ -50,12 +49,12 @@ export function createQueries(b: BattleCore & BattleOrder) {
     fieldFor,
     attractable,
     turnOrder,
-    turnMega,
     hitTarget,
     hitsBoth,
+    immuneIdx,
+    pivotFails,
     actsBefore,
     guarded,
-    allGuarded,
   } = b
 
   // 교체로 나올 수 있는 포켓몬 (필드에 없고 쓰러지지 않은). 상대는 아직 안 나온 파티 포함
@@ -236,20 +235,6 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return k != null && guarded(side, slot, foeOf(side), k, order)
   }
 
-  // side 의 slot 공격기가 tIdx 에게 무효인가 (타입·특성·도구·필드. 땅고르기 → 비행 등). 변화기는 statusMoveFails
-  const immuneIdx = (
-    side: BattleSide,
-    slot: number,
-    tIdx: number,
-    tSide: BattleSide = foeOf(side),
-  ) => {
-    const a = state.value!.actions[side][slot]
-    const ui = state.value!.sides[side].active[slot]
-    if (!a?.move || ui == null || isStatusMove(a.move)) return false
-    const atk = combatantOf(side, ui, turnMega(side, slot, ui), true)
-    const def = combatantOf(tSide, tIdx)
-    return !!atk && !!def && !!calc.cell(a.move, atk, def, fieldFor(tSide, tIdx))?.immune
-  }
   // 무효로 보고 효과 체크를 숨길지. 데미지를 입력했으면 실제로 맞은 것이라 (상대 특성 추측이 틀림) 숨기지 않음
   const noEffect = (side: BattleSide, slot: number, tIdx: number, tSide = foeOf(side)) => {
     const a = state.value!.actions[side][slot]!
@@ -493,11 +478,11 @@ export function createQueries(b: BattleCore & BattleOrder) {
     return boostKey('self', { atk: ab === 'contrary' ? 1 : -1 })
   }
 
-  // 행동 패널: 공격 후 교체 입력이 필요한 경우 (방어로 막히면 없음)
+  // 행동 패널: 공격 후 교체 입력이 필요한 경우 (방어로 막히거나 무효·빗나감이면 없음)
   const canSelfSwitch = (side: BattleSide, slot: number) => {
     const s = state.value!
     const a = s.actions[side][slot]
-    if (!a || a.kind !== 'move' || !a.move || allGuarded(side, slot)) return false
+    if (!a || a.kind !== 'move' || !a.move || pivotFails(side, slot)) return false
     if (PIVOT_MOVES.has(a.move)) return true
     const foe = foeOf(side)
     const t = s.sides[foe].active[a.target]
@@ -542,7 +527,6 @@ export function createQueries(b: BattleCore & BattleOrder) {
     ppUsedOf,
     sleepsThrough,
     validationError,
-    immuneIdx,
     possibleInflicts,
     sureInflicts,
     possibleContactInflicts,

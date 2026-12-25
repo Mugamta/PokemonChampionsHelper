@@ -64,6 +64,7 @@ export function createOrder(b: BattleCore) {
     maxHp,
     isFainted,
     foeOf,
+    isStatusMove,
     oppItemOf,
     canMegaEvolve,
     combatantOf,
@@ -206,7 +207,8 @@ export function createOrder(b: BattleCore) {
       const set = (gd.move(e.move)?.effects as MoveEffect[] | undefined)?.find(
         (x) => x.type === 'terrain',
       )
-      const pivot = s.actions[e.side][e.slot]?.selfSwitch
+      const out = s.actions[e.side][e.slot]?.selfSwitch
+      const pivot = out != null && pivotFails(e.side, e.slot, done.slice(0, i + 1)) ? null : out
       if (!set && pivot == null && !TERRAIN_CLEARERS.has(e.move)) return
       if (!succeeds(e, done.slice(0, i))) return
       if (set?.type === 'terrain') key = set.key
@@ -392,6 +394,28 @@ export function createOrder(b: BattleCore) {
     const alt = at(new Set([...sure, ...maybe]))
     return alt?.first === base.first ? base : { ...base, first: null }
   }
+  // side 의 slot 공격기가 tIdx 에게 무효인가 (타입·특성·도구·필드. 땅고르기 → 비행 등). 변화기는 statusMoveFails
+  const immuneIdx = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number,
+    tSide: BattleSide = foeOf(side),
+  ) => {
+    const a = state.value!.actions[side][slot]
+    const ui = state.value!.sides[side].active[slot]
+    if (!a?.move || ui == null || isStatusMove(a.move)) return false
+    const atk = combatantOf(side, ui, turnMega(side, slot, ui), true)
+    const def = combatantOf(tSide, tIdx)
+    return !!atk && !!def && !!calc.cell(a.move, atk, def, fieldFor(tSide, tIdx))?.immune
+  }
+  // 공격 후 교체(유턴·볼트체인지 등, 상대 레드카드)를 못 하는가: 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬에게 무효.
+  // 데미지를 입력했으면 실제로 맞은 것이라 (상대 특성 추측이 틀림) 무효로 보지 않음
+  const pivotFails = (side: BattleSide, slot: number, order: TurnEntry[] = turnOrder()) => {
+    const a = state.value!.actions[side][slot]
+    if (!a || a.missed || allGuarded(side, slot, order)) return true
+    const t = hitTarget(side, slot, order).idx
+    return t != null && !a.amount && immuneIdx(side, slot, t)
+  }
   // 순서에서 이 기술의 그때 보정: 대상이 먼저 행동 / 이번 턴 교체로 등장 / 대상에게 먼저 맞음
   // side 의 slot 행동이 맞히는 포켓몬: 대상 칸이 이번 턴 교체하면 들어오는 포켓몬 (교체는 기술보다 먼저),
   // 대상이 이 행동보다 먼저 교체기(유턴·볼트체인지·배턴터치 등)를 쓰고 물러나면 그때 나오는 포켓몬.
@@ -407,10 +431,12 @@ export function createOrder(b: BattleCore) {
     const fa = s.actions[foe][k]
     if (fa?.kind === 'switch' && fa.switchTo != null) return { idx: fa.switchTo, switchedIn: true }
     const cur = s.sides[foe].active[k] ?? null
-    if (cur != null && fa?.kind === 'move' && fa.selfSwitch != null && !allGuarded(foe, k, order)) {
+    if (cur != null && fa?.kind === 'move' && fa.selfSwitch != null) {
       const me = order.findIndex((e) => e.side === side && e.slot === slot)
       const them = order.findIndex((e) => e.side === foe && e.slot === k)
-      if (me >= 0 && them >= 0 && them < me) return { idx: fa.selfSwitch, switchedIn: true }
+      // pivotFails 는 더 먼저 행동한 것만 거슬러 봐서 서로 끝없이 부르지 않는다
+      if (me >= 0 && them >= 0 && them < me && !pivotFails(foe, k, order))
+        return { idx: fa.selfSwitch, switchedIn: true }
     }
     return { idx: cur, switchedIn: false }
   }
@@ -906,6 +932,8 @@ export function createOrder(b: BattleCore) {
     allGuarded,
     pairOrder,
     hitTarget,
+    immuneIdx,
+    pivotFails,
     actionOpts,
     formAtHit,
     turnStateBefore,

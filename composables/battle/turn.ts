@@ -60,6 +60,7 @@ export function createTurn(
     raiseGuard,
     guardOf,
     hitsBoth,
+    immuneIdx,
     pendingSpeedObservation,
     canMegaEvolve,
     validationError,
@@ -285,7 +286,7 @@ export function createTurn(
         // 광역기의 두 번째 상대도 같은 보정이라 효과·데미지를 적용하기 전에 구해 둔다
         const opts = actionOpts(side, slot, userIdx, a.move, order)
         const hits = hitsOf(side, userIdx, a) ?? 1
-        // 방어로 막힘: 막힌 상대에게는 데미지·효과가 없고 접촉 반응만. 모두 막혔으면 빗나감 체크·공격 후 교체는 무시
+        // 방어로 막힘: 막힌 상대에게는 데미지·효과가 없고 접촉 반응만. 모두 막혔으면 빗나감 체크는 무시
         const guard = targetIdx == null ? null : guardOf(side, slot, foe, a.target, order)
         const blockedMain = !!guard && !guard.pierce
         const secondIdx = N > 1 ? (s.sides[foe].active[1 - a.target] ?? null) : null
@@ -295,6 +296,11 @@ export function createTurn(
         const blockedOther = !!guard2 && !guard2.pierce
         const allBlocked = blockedMain && (!hitsSecond || blockedOther)
         const missed = a.missed && !allBlocked
+        // 공격 후 교체 없음 (pivotFails 와 같은 조건, 지금 필드 기준): 막힘 / 빗나감·실패 / 무효인데 데미지 입력 없음
+        const pivotFailed =
+          allBlocked ||
+          missed ||
+          (targetIdx != null && !a.amount && immuneIdx(side, slot, targetIdx))
         // 아군에게도 가는 기술 (지진·흔들흔들댄스 등): 아군의 방어에도 막힘
         const allyIdx = reachesAlly(a.move) ? allyOf(side, slot) : null
         const allyGuard = allyIdx == null ? null : guardOf(side, slot, side, 1 - slot, order)
@@ -615,7 +621,7 @@ export function createTurn(
             t.itemGone = true
           sendOut(foe, a.target, a.foeSwitch)
         }
-        if (a.selfSwitch != null && !allBlocked && !isFainted(side, userIdx)) {
+        if (a.selfSwitch != null && !pivotFailed && !isFainted(side, userIdx)) {
           if (targetIdx != null) {
             const t = mon(foe, targetIdx)
             if (resolveAt(foe, targetIdx)?.slot.item === 'redcard' && !t.itemGone) t.itemGone = true

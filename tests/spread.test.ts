@@ -186,6 +186,17 @@ describe('더블: 사이코필드의 와이드포스는 상대 둘 다', () => {
     const air = slot('hatterene', { ability: 'healer', item: 'airballoon' })
     expect(hps(cast('expandingforce', foes, force(), [air, scizor], psychic))).toEqual([80, 100])
   })
+  it('아군의 교체기로 사이코메이커가 나오면 인식, 무효라 물러나지 못하면 아님', () => {
+    const both = (target: number) => {
+      const jolt = slot('jolteon')
+      const b = setup([lele, jolt, slot('indeedee', { ability: 'psychicsurge' })], foes)
+      plan(b, 'mine', 'expandingforce', force())
+      plan(b, 'mine', 'voltswitch', { target, selfSwitch: 2 }, 1)
+      return b.hitsBoth('mine', 0)
+    }
+    // 핫삼에게는 맞고, 한카리아스(땅)에게는 무효
+    expect([both(1), both(0)]).toEqual([true, false])
+  })
   it('같은 턴에 사이코메이커가 나오거나 아군이 먼저 필드를 깔아도 인식 (입력 전 예상도)', () => {
     const b = setup([lele, scizor, slot('indeedee', { ability: 'psychicsurge' })], foes)
     plan(b, 'mine', 'expandingforce', force())

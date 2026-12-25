@@ -2180,6 +2180,56 @@ describe('교체기로 물러난 뒤의 공격', () => {
     expect(keys[keys.length - 1]).toBe('battle.flow.attack')
   })
 
+  it('무효인 교체기는 물러나지 못함: 볼트체인지 → 땅 타입 (교체 칸이 사라지고, 남아 있던 값도 적용 안 함)', () => {
+    const rotom = slot('rotomwash')
+    const run = (
+      opp: TeamSlot[],
+      x: { amount?: number | null; missed?: boolean } = {},
+      before?: (b: Battle) => void,
+    ) => {
+      resetNuxtState()
+      const b = setup('single', [rotom, slot('gholdengo')], opp)
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, 'voltswitch')
+      Object.assign(S(b).actions.mine[0]!, { selfSwitch: 1, ...x })
+      before?.(b)
+      const shown = b.canSelfSwitch('mine', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.mine.active[0]]
+    }
+    const chomp = slot('garchomp')
+    const zard = slot('charizard')
+    expect(run([zard])).toEqual([true, 1])
+    expect(run([chomp])).toEqual([false, 0])
+    expect(run([chomp], { amount: 0 })).toEqual([false, 0])
+    // 피뢰침은 추측한 특성일 수 있음 → 데미지를 입력했으면 맞은 것
+    const rod = slot('raichu', { ability: 'lightningrod' })
+    expect(run([rod])).toEqual([false, 0])
+    expect(run([rod], { amount: 20 })).toEqual([true, 1])
+    // 빗나감
+    expect(run([zard], { missed: true })).toEqual([false, 0])
+    // 이번 턴 교체로 들어오는 포켓몬 기준
+    const swap = (b: Battle) => switchAction(b, 'opp', 0, 1)
+    expect(run([zard, chomp], {}, swap)).toEqual([false, 0])
+    expect(run([chomp, zard], {}, swap)).toEqual([true, 1])
+  })
+
+  it('상대의 볼트체인지가 내 땅 타입에게 무효면 내 공격은 그대로 그 상대가 맞는다', () => {
+    const b = setup('single', [slot('garchomp')], [slot('rotomwash'), slot('charizard')])
+    b.sendOut('opp', 0, 0)
+    const an = useBattleAnalysis(b)
+    moveAction(b, 'mine', 0, 'dragonclaw')
+    moveAction(b, 'opp', 0, 'voltswitch')
+    S(b).actions.opp[0]!.selfSwitch = 1
+    S(b).observedOrder = 'opp'
+    expect(b.hitTarget('mine', 0)).toEqual({ idx: 0, switchedIn: false })
+    expect(an.forecast.value.map((l) => l.key)).not.toContain('battle.flow.pivot')
+    // 유턴이면 맞고 물러남
+    moveAction(b, 'opp', 0, 'uturn')
+    expect(b.hitTarget('mine', 0)).toEqual({ idx: 1, switchedIn: true })
+    expect(an.forecast.value.map((l) => l.key)).toContain('battle.flow.pivot')
+  })
+
   it('잠든 뒤 첫 시도는 반드시 행동 불가: 같은 턴 먼저 잠들어도, 기술 사용으로 골라도', () => {
     // 같은 턴: 내가 먼저 최면술 → 상대 기술은 나가지 않음
     const b = setup('single', [slot('gholdengo')], [slot('garchomp')]) // 기술은 배우는지 따지지 않음
