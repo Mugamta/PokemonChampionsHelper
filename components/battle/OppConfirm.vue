@@ -55,7 +55,9 @@ const oppActive = computed(() => {
     if (a.kind === 'switch') ids.push(a.switchTo)
     else if (a.selfSwitch != null && !props.b.pivotFails('opp', slot)) ids.push(a.selfSwitch)
   })
-  for (const a of s.value.actions.mine) ids.push(a.foeSwitch)
+  s.value.actions.mine.forEach((a, slot) => {
+    if (a.foeSwitch != null && props.b.canForceSwitch('mine', slot)) ids.push(a.foeSwitch)
+  })
   return [...new Set(ids)].filter(
     (i): i is number =>
       i != null && !!props.b.oppSlots.value[i]?.species && !props.b.isFainted('opp', i),

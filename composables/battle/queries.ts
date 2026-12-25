@@ -495,18 +495,26 @@ export function createQueries(b: BattleCore & BattleOrder) {
       !mon(foe, t).itemGone
     )
   }
-  const canForceSwitch = (side: BattleSide, slot: number) => {
-    const s = state.value!
-    const a = s.actions[side][slot]
-    if (!a || a.kind !== 'move' || !a.move || guarded(side, slot)) return false
+  // 공격 후 상대 교체(드래곤테일·울부짖기 등 / 상대 탈출버튼·위기회피)가 일어날 수 있는가: 입력 칸과 턴 적용이 같이 쓴다.
+  // 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬(tIdx)에게 무효이거나 통하지 않으면 없음 (데미지를 입력했으면 맞은 것으로)
+  const canForceSwitch = (
+    side: BattleSide,
+    slot: number,
+    tIdx: number | null = hitTarget(side, slot).idx,
+  ) => {
+    const a = state.value!.actions[side][slot]
+    if (!a || a.kind !== 'move' || !a.move || a.missed || guarded(side, slot)) return false
+    if (tIdx != null) {
+      if (!a.amount && immuneIdx(side, slot, tIdx)) return false
+      if (statusMoveFails(side, slot, tIdx)) return false
+    }
     if (FORCE_MOVES.has(a.move)) return true
     const foe = foeOf(side)
-    const t = s.sides[foe].active[a.target]
     const mv = gd.move(a.move)
-    if (t == null || !mv || mv.category === 'status') return false
-    const r = resolveAt(foe, t)
+    if (tIdx == null || !mv || mv.category === 'status') return false
+    const r = resolveAt(foe, tIdx)
     return (
-      (r?.slot.item === 'ejectbutton' && !mon(foe, t).itemGone) ||
+      (r?.slot.item === 'ejectbutton' && !mon(foe, tIdx).itemGone) ||
       r?.ability === 'emergencyexit' ||
       r?.ability === 'wimpout'
     )

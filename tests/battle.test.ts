@@ -2214,6 +2214,106 @@ describe('교체기로 물러난 뒤의 공격', () => {
     expect(run([chomp, zard], {}, swap)).toEqual([true, 1])
   })
 
+  it('통하지 않는 드래곤테일·울부짖기 등은 상대를 바꾸지 못함 (교체 칸이 사라지고, 남아 있던 값도 적용 안 함)', () => {
+    const chomp = slot('garchomp')
+    const zard = slot('charizard')
+    const clef = slot('clefable')
+    // [교체 칸이 보이는가, 턴 적용 뒤 상대 필드 포켓몬]. to: 고른 포켓몬
+    const run = (
+      user: TeamSlot,
+      move: string,
+      opp: TeamSlot[],
+      x: { amount?: number | null; missed?: boolean; to?: number } = {},
+      before?: (b: Battle) => void,
+    ) => {
+      resetNuxtState()
+      const b = setup('single', [user], opp)
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, move, x.amount ?? null)
+      Object.assign(S(b).actions.mine[0]!, { foeSwitch: x.to ?? 1, missed: !!x.missed })
+      before?.(b)
+      const shown = b.canForceSwitch('mine', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.opp.active[0]]
+    }
+    expect(run(chomp, 'dragontail', [zard, clef])).toEqual([true, 1])
+    expect(run(chomp, 'dragontail', [clef, zard])).toEqual([false, 0])
+    expect(run(chomp, 'dragontail', [zard, clef], { missed: true })).toEqual([false, 0])
+    // 배대뒤치기 → 고스트 (배짱이면 맞음)
+    const champ = slot('machamp')
+    expect(run(champ, 'circlethrow', [zard, clef])).toEqual([true, 1])
+    expect(run(champ, 'circlethrow', [slot('gengar'), zard])).toEqual([false, 0])
+    const scrappy = slot('machamp', { ability: 'scrappy' })
+    expect(run(scrappy, 'circlethrow', [slot('gengar'), zard])).toEqual([true, 1])
+    // 데미지를 입력했으면 실제로 맞은 것
+    expect(run(chomp, 'dragontail', [clef, zard], { amount: 10 })).toEqual([true, 1])
+    // 이번 턴 교체로 들어오는 포켓몬 기준
+    const swap = (b: Battle) => switchAction(b, 'opp', 0, 1)
+    expect(run(chomp, 'dragontail', [zard, clef, chomp], { to: 2 }, swap)).toEqual([false, 1])
+    expect(run(chomp, 'dragontail', [clef, zard, chomp], { to: 2 }, swap)).toEqual([true, 2])
+    // 방어에는 드래곤테일만 막힘 (울부짖기는 방어를 무시)
+    const guard = (b: Battle) => moveAction(b, 'opp', 0, 'protect')
+    expect(run(chomp, 'dragontail', [zard, clef], {}, guard)).toEqual([false, 0])
+    expect(run(chomp, 'roar', [zard, clef], {}, guard)).toEqual([true, 1])
+    // 울부짖기: 방음·매직미러에는 통하지 않음 (날려버리기는 소리 기술이 아니라 방음에도 통함)
+    const kommo = (ability: string) => slot('kommoo', { ability })
+    expect(run(chomp, 'roar', [kommo('overcoat'), zard])).toEqual([true, 1])
+    expect(run(chomp, 'roar', [kommo('soundproof'), zard])).toEqual([false, 0])
+    expect(run(chomp, 'whirlwind', [kommo('soundproof'), zard])).toEqual([true, 1])
+    const espeon = slot('espeon', { ability: 'magicbounce' })
+    expect(run(chomp, 'roar', [espeon, zard])).toEqual([false, 0])
+    // 탈출버튼(확정한 도구): 맞는 포켓몬이 지녔을 때만, 무효면 발동하지 않음
+    const eject = (i: number, then?: (b: Battle) => void) => (b: Battle) => {
+      b.confirmItem('opp', i, 'ejectbutton')
+      then?.(b)
+    }
+    expect(run(chomp, 'dragonclaw', [zard, clef], {}, eject(0))).toEqual([true, 1])
+    expect(run(chomp, 'dragonclaw', [clef, zard], {}, eject(0))).toEqual([false, 0])
+    const three = [zard, chomp, clef]
+    expect(run(chomp, 'dragonclaw', three, { to: 2 }, eject(1, swap))).toEqual([true, 2])
+    expect(run(chomp, 'dragonclaw', three, { to: 2 }, eject(0, swap))).toEqual([false, 1])
+    // 강제 교체 기술이 아닌데 고른 값이 남아 있어도 적용하지 않음
+    expect(run(chomp, 'dragonclaw', [zard, clef])).toEqual([false, 0])
+  })
+
+  it('상대의 드래곤테일도 내 페어리에게는 무효', () => {
+    const run = (first: TeamSlot) => {
+      resetNuxtState()
+      const b = setup('single', [first, slot('gholdengo')], [slot('garchomp')])
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, 'protect')
+      S(b).actions.mine[0]!.missed = true // 방어 실패
+      moveAction(b, 'opp', 0, 'dragontail')
+      S(b).actions.opp[0]!.foeSwitch = 1
+      const shown = b.canForceSwitch('opp', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.mine.active[0]]
+    }
+    expect(run(slot('charizard'))).toEqual([true, 1])
+    expect(run(slot('clefable'))).toEqual([false, 0])
+  })
+
+  it('더블: 드래곤테일은 노린 상대에게 무효인지만 본다', () => {
+    const run = (target: number) => {
+      resetNuxtState()
+      const b = setup(
+        'double',
+        [slot('garchomp'), slot('gholdengo')],
+        [slot('clefable'), slot('charizard'), slot('kingambit')],
+      )
+      b.sendOut('opp', 0, 0)
+      b.sendOut('opp', 1, 1)
+      moveAction(b, 'mine', 0, 'dragontail')
+      Object.assign(S(b).actions.mine[0]!, { target, foeSwitch: 2 })
+      moveAction(b, 'mine', 1, 'nastyplot')
+      const shown = b.canForceSwitch('mine', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.opp.active]
+    }
+    expect(run(0)).toEqual([false, [0, 1]])
+    expect(run(1)).toEqual([true, [0, 2]])
+  })
+
   it('상대의 볼트체인지가 내 땅 타입에게 무효면 내 공격은 그대로 그 상대가 맞는다', () => {
     const b = setup('single', [slot('garchomp')], [slot('rotomwash'), slot('charizard')])
     b.sendOut('opp', 0, 0)

@@ -66,6 +66,7 @@ export function createTurn(
     validationError,
     possibleInflicts,
     possibleContactInflicts,
+    canForceSwitch,
     encoreMove,
     wakeChance,
     sleepsThrough,
@@ -301,6 +302,7 @@ export function createTurn(
           allBlocked ||
           missed ||
           (targetIdx != null && !a.amount && immuneIdx(side, slot, targetIdx))
+        const forces = canForceSwitch(side, slot, targetIdx)
         // 아군에게도 가는 기술 (지진·흔들흔들댄스 등): 아군의 방어에도 막힘
         const allyIdx = reachesAlly(a.move) ? allyOf(side, slot) : null
         const allyGuard = allyIdx == null ? null : guardOf(side, slot, side, 1 - slot, order)
@@ -609,13 +611,7 @@ export function createTurn(
         }
         if (allyHit) applyInflicts(1 - slot, allyIdx, inflictAlly, side)
         // 공격 후 교체: 상대(드래곤테일·울부짖기 / 탈출버튼·위기회피) → 자기(유턴 등 / 상대 레드카드)
-        if (
-          targetIdx != null &&
-          a.foeSwitch != null &&
-          !missed &&
-          !blockedMain &&
-          !isFainted(foe, targetIdx)
-        ) {
+        if (targetIdx != null && a.foeSwitch != null && forces && !isFainted(foe, targetIdx)) {
           const t = mon(foe, targetIdx)
           if (resolveAt(foe, targetIdx)?.slot.item === 'ejectbutton' && !t.itemGone)
             t.itemGone = true

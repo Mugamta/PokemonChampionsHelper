@@ -715,6 +715,9 @@ const onMove = (side: BattleSide, slot: number, moveId: string, writeTeam = true
   a.via = ''
   a.hits = null
   a.stolen = false
+  // 공격 후 교체도 비움 (칸이 사라진 뒤 남은 값이 적용되지 않게)
+  a.selfSwitch = null
+  a.foeSwitch = null
   // 기술이 바뀌면 확률 효과 체크는 비움, 변화기면 데미지 입력도 비움
   if (props.b.isStatusMove(moveId))
     Object.assign(a, { amount: null, amount2: null, allyAmount: null, crit: false })
