@@ -1204,36 +1204,37 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
     expect(duel(true)).toBeGreaterThan(duel(false))
   })
 
+  // ── 상대가 모두 공개된 배틀에서 칸 하나의 턴 뒤 맞대결 ──
+  type Battle = ReturnType<typeof setup>
+  type Mon = Battle['state']['value'] & object
+  const chomp = (...m: string[]) => slot('garchomp', { ...jolly, moves: moves(...m) })
+  const lax = (x: Partial<TeamSlot> = {}) =>
+    slot('snorlax', { moves: moves('bodyslam', 'batonpass', 'recover'), ...x })
+  const cat = slot('incineroar', { moves: moves('flareblitz', 'batonpass', 'recover') })
+  const zard = slot('charizard', { moves: moves('flamethrower') })
+  // 상대는 모두 공개, 대기 포켓몬과의 맞대결은 빼고 필드 포켓몬끼리만
+  const start = (mine: TeamSlot[], opp: TeamSlot[], edit?: (s: Mon) => void) => {
+    resetNuxtState()
+    const b = setup(mine, opp)
+    for (let i = opp.length - 1; i >= 0; i--) b.sendOut('opp', 0, i)
+    edit?.(b.state.value!)
+    useRecWeights().set('bench', 0)
+    return b
+  }
+  // 선택지: 기술 id 또는 교체할 포켓몬 번호 (교체기는 'batonpass>1')
+  const is = (key: string | number) => (o: MineOption | OppOption) => {
+    if (typeof key === 'number') return o.kind === 'switch' && o.to === key
+    const [m, to] = key.split('>')
+    return o.kind === 'move' && o.move === m && (to == null || o.pivotTo === Number(to))
+  }
+  const duel = (b: Battle, my: string | number, foe: string | number) => {
+    const r = open(b)
+    return r.ranked.find((x) => is(my)(r.options[x.index]!))!.outcomes[r.opp.findIndex(is(foe))]!
+      .duel
+  }
+
   // 이번 턴 물러난 포켓몬이 같은 턴에 다시 끌려 나옴 = 처음부터 대기하던 그 포켓몬이 끌려 나온 것과 같음
   describe('강제 교체: 방금 물러난 포켓몬도 다시 나올 수 있음', () => {
-    type Battle = ReturnType<typeof setup>
-    type Mon = Battle['state']['value'] & object
-    const chomp = (...m: string[]) => slot('garchomp', { ...jolly, moves: moves(...m) })
-    const lax = (x: Partial<TeamSlot> = {}) =>
-      slot('snorlax', { moves: moves('bodyslam', 'batonpass', 'recover'), ...x })
-    const cat = slot('incineroar', { moves: moves('flareblitz', 'recover') })
-    const zard = slot('charizard', { moves: moves('flamethrower') })
-    // 상대는 모두 공개, 대기 포켓몬과의 맞대결은 빼고 필드 포켓몬끼리만
-    const start = (mine: TeamSlot[], opp: TeamSlot[], edit?: (s: Mon) => void) => {
-      resetNuxtState()
-      const b = setup(mine, opp)
-      for (let i = opp.length - 1; i >= 0; i--) b.sendOut('opp', 0, i)
-      edit?.(b.state.value!)
-      useRecWeights().set('bench', 0)
-      return b
-    }
-    // 선택지: 기술 id 또는 교체할 포켓몬 번호 (교체기는 'batonpass>1')
-    const is = (key: string | number) => (o: MineOption | OppOption) => {
-      if (typeof key === 'number') return o.kind === 'switch' && o.to === key
-      const [m, to] = key.split('>')
-      return o.kind === 'move' && o.move === m && (to == null || o.pivotTo === Number(to))
-    }
-    const duel = (b: Battle, my: string | number, foe: string | number) => {
-      const r = open(b)
-      return r.ranked.find((x) => is(my)(r.options[x.index]!))!.outcomes[r.opp.findIndex(is(foe))]!
-        .duel
-    }
-
     it('상대가 교체·배턴터치로 물러남 (랭크는 사라짐)', () => {
       const me = [chomp('roar', 'earthquake')]
       const want = duel(start(me, [cat, lax()]), 'roar', 'recover')
@@ -1366,6 +1367,111 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       const r = open(b)
       expect(r.ranked.find((x) => is(1)(r.options[x.index]!))!.summary.next!.mi).toBe(0)
       expect(r.ranked.find((x) => is('batonpass')(r.options[x.index]!))!.summary.next!.mi).toBe(0)
+    })
+  })
+
+  describe('대기 중인 잠든(얼은) 포켓몬: 나온 다음 턴부터 깨려고 함', () => {
+    type Asleep = { status: 'slp' | 'frz' | 'psn' | ''; toxicTurn: number; restSleep?: boolean }
+    const awake: Asleep = { status: '', toxicTurn: 0 }
+    const slp = (tried: number): Asleep => ({ status: 'slp', toxicTurn: tried })
+    const put = (side: 'mine' | 'opp', i: number, x: Asleep) => (s: Mon) => {
+      Object.assign(s.sides[side].mons[i]!, x)
+    }
+    const foe = chomp('roar', 'recover', 'earthquake')
+
+    it('필드에서 한 번 시도하고 못 깬 것 = 대기 중에 한 번 시도한 채로 나온 것', () => {
+      // 필드에서 시도 0번(이번 턴은 반드시 못 깸) → 턴 뒤에는 1번. 잠자기는 0 → 0 → 100%
+      for (const restSleep of [false, true]) {
+        const x = { restSleep }
+        const field = put('mine', 0, { ...slp(0), ...x })
+        const bench = put('mine', 1, { ...slp(1), ...x })
+        const want = duel(start([lax(), cat], [foe], field), 'recover', 'recover')
+        const b = start([cat, lax()], [foe], bench)
+        expect(duel(b, 1, 'recover')).toBeCloseTo(want, 9)
+        expect(duel(b, 'batonpass', 'recover')).toBeCloseTo(want, 9)
+        // 상대도 같음 (내 울부짖기로 끌려 나와도)
+        const oField = put('opp', 0, { ...slp(0), ...x })
+        const oBench = put('opp', 1, { ...slp(1), ...x })
+        const oWant = duel(start([foe], [lax(), cat], oField), 'recover', 'recover')
+        const c = start([foe], [cat, lax()], oBench)
+        expect(duel(c, 'recover', 1)).toBeCloseTo(oWant, 9)
+        expect(duel(c, 'recover', 'batonpass')).toBeCloseTo(oWant, 9)
+        expect(duel(c, 'roar', 'recover')).toBeCloseTo(oWant, 9)
+      }
+    })
+
+    it('많이 시도했을수록 낫고, 다음에 반드시 깨면 깨어 있는 것과 같음 (얼음도)', () => {
+      const at = (x: Asleep) => duel(start([cat, lax()], [foe], put('mine', 1, x)), 1, 'recover')
+      expect(at(slp(0))).toBeLessThan(at(slp(1)))
+      expect(at(slp(1))).toBeLessThan(at(awake))
+      expect(at(slp(2))).toBeCloseTo(at(awake), 9)
+      expect(at({ status: 'frz', toxicTurn: 0 })).toBeLessThan(at(awake))
+      expect(at({ status: 'frz', toxicTurn: 2 })).toBeCloseTo(at(awake), 9)
+    })
+
+    it('교체 추천 점수: 한 턴 앞·두 턴 앞·쓰러진 뒤 교체 모두 잠든 쪽이 낮음', () => {
+      const at = (x: Asleep, depth: 1 | 2, fainted: boolean) => {
+        const b = start([cat, lax(), zard], [foe, cat, zard], (s) => {
+          put('mine', 1, x)(s)
+          if (fainted) s.sides.mine.mons[0]!.hp = 0
+        })
+        useRecWeights().setDepth(depth)
+        const r = open(b)
+        expect(r.mode).toBe(fainted ? 'replace' : 'turn')
+        return r.ranked.find((y) => is(1)(r.options[y.index]!))!.expected
+      }
+      for (const depth of [1, 2] as const)
+        for (const fainted of [false, true])
+          expect(at(slp(0), depth, fainted)).toBeLessThan(at(awake, depth, fainted) - 0.05)
+    })
+
+    it('쓰러진 뒤 교체, 두 턴 앞: 잠든 채 나온 다음 턴은 공격하지 못함', () => {
+      const at = (x: Asleep) => {
+        const b = start([cat, lax()], [slot('gyarados', { moves: moves('dragondance') })], (s) => {
+          put('mine', 1, x)(s)
+          s.sides.mine.mons[0]!.hp = 0
+          s.sides.opp.mons[0]!.hp = 1
+        })
+        // 이번·다음 턴에 주고받는 것만 (맞대결 전망 빼고)
+        useRecWeights().set('duel', 0)
+        useRecWeights().setDepth(2)
+        const r = open(b)
+        expect([r.mode, r.depth]).toEqual(['replace', 2])
+        return r.ranked[0]!.expected
+      }
+      expect(at(awake)).toBeGreaterThan(0.5)
+      expect(at(slp(0))).toBeCloseTo(0, 6)
+    })
+
+    it('턴 뒤 교체해 받을 여지(대기 포켓몬 가중치)도 잠든 만큼 줄어듦', () => {
+      const at = (x: Asleep) => {
+        const b = start(
+          [zard, lax()],
+          [slot('rotomwash', { moves: moves('hydropump', 'recover') })],
+        )
+        put('mine', 1, x)(b.state.value!)
+        useRecWeights().set('bench', 1)
+        return duel(b, 'flamethrower', 'recover')
+      }
+      expect(at(slp(0))).toBeLessThan(at(awake))
+    })
+
+    it('자연회복: 잠든 채 물러나면 바로 나음 (다시 끌려 나와도, 턴 뒤 교체 여지도)', () => {
+      const at = (ability: string, x: Asleep) => {
+        const star = slot('starmie', { ability, moves: moves('hydropump', 'icebeam') })
+        const b = start([star, cat], [foe], put('mine', 0, x))
+        const back = duel(b, 1, 'roar')
+        useRecWeights().set('bench', 1)
+        return [back, duel(b, 1, 'recover')] as const
+      }
+      const [back, bench] = at('naturalcure', slp(0))
+      const [back0, bench0] = at('naturalcure', awake)
+      expect(back).toBeCloseTo(back0, 9)
+      expect(bench).toBeCloseTo(bench0, 9)
+      expect(at('naturalcure', { status: 'psn', toxicTurn: 0 })[0]).toBeCloseTo(back0, 9)
+      const [other, otherBench] = at('illuminate', slp(0))
+      expect(other).toBeLessThan(back)
+      expect(otherBench).toBeLessThan(bench)
     })
   })
 

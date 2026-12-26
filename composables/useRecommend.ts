@@ -889,11 +889,13 @@ export function useRecommend(b: Battle) {
     if (m.volatiles.attract) p *= 0.5
     return p
   }
-  // 이번 턴이 지난 뒤 처음 몇 턴 행동하지 못하는가 (잠듦·얼음 중이면 이번 턴에 못 풀린 경우만)
-  const skipOf = (side: BattleSide, idx: number): Skip | undefined => {
+  // 이번 턴이 지난 뒤 처음 몇 턴 행동하지 못하는가 (잠듦·얼음).
+  //   필드 포켓몬은 이번 턴에도 풀릴 기회가 있고 (이번 턴에 못 풀린 경우만), 대기 포켓몬은 나온 다음 턴부터
+  const skipOf = (side: BattleSide, idx: number, active: boolean): Skip | undefined => {
     const m = mon(side, idx)
     if (m.status !== 'slp' && m.status !== 'frz') return undefined
     const table = wakeTable(m.status, !!m.restSleep, resolveAt(side, idx)?.ability)
+    if (!active) return skipDist(table, m.toxicTurn)
     const now = (table[m.toxicTurn] ?? 100) / 100
     return [
       { turns: 0, p: now },
@@ -1594,17 +1596,20 @@ export function useRecommend(b: Battle) {
     })
 
   // ── 상태 ─────────────
+  // active: 필드에 있는 그대로 / 아니면 대기 포켓몬 (지금 필드에 있는 포켓몬이면 물러난 뒤 — 자연회복으로 상태이상이 나음)
   const viewOf = (side: BattleSide, idx: number, mega: boolean, active: boolean): View => {
     const m = mon(side, idx)
+    const cured =
+      !active && S().sides[side].active.includes(idx) && abilityOf(side, idx) === 'naturalcure'
     const v: View = {
       idx,
       mega,
       boosts: active ? { ...m.boosts } : zeroBoosts(),
-      status: m.status,
+      status: cured ? '' : m.status,
     }
+    const skip = cured ? undefined : skipOf(side, idx, active)
+    if (skip) v.skip = skip
     if (active) {
-      const skip = skipOf(side, idx)
-      if (skip) v.skip = skip
       if (m.volatiles.substitute) v.absorb = 1
       if (m.volatiles.leechseed) v.seeded = true
       if (m.volatiles.taunt) v.taunted = true
@@ -1812,17 +1817,18 @@ export function useRecommend(b: Battle) {
   //   moved: 교체기로 물러남 (행동했으므로 잠듦·얼음은 풀린 것). 교체면 이번 턴 깨려고 하지 않아서 남은 턴이 그대로
   const returnView = (c: Ctx, side: BattleSide, moved: boolean): View => {
     const v = side === 'mine' ? c.mv : c.ov
-    const out: View = { ...viewOf(side, v.idx, v.mega, false), status: v.status }
+    const asleep = v.status === 'slp' || v.status === 'frz'
+    const cured = (moved && asleep) || abilityOf(side, v.idx) === 'naturalcure'
+    const out: View = {
+      ...viewOf(side, v.idx, v.mega, false),
+      status: cured ? '' : v.status,
+    }
     if (v.itemGone) out.itemGone = true
     if (v.busted) out.busted = true
-    if (v.status !== 'slp' && v.status !== 'frz') return out
-    if (moved) return { ...out, status: '' }
-    const acts = c.root
-      ? (b.wakeChance(side, v.idx) ?? 100) / 100
-      : side === 'mine'
-        ? c.myActs
-        : c.oppActs
-    return { ...out, skip: heldSkip(v.skip, acts) }
+    if (cured || !asleep) delete out.skip
+    // 계산 안에서 지난 턴은 배틀 상태에 없으므로 그 시점의 남은 분포로
+    else if (!c.root) out.skip = heldSkip(v.skip, side === 'mine' ? c.myActs : c.oppActs)
+    return out
   }
   // 강제 교체: 맞는 쪽이 공개된 대기 포켓몬 중 하나로 (설치기 데미지 포함). foe = 맞는 쪽, current = 맞는 포켓몬.
   //   맞는 쪽이 이번 턴 이미 바뀌었으면 방금 물러난 포켓몬도 후보 (moved: 교체기로 물러남, 아니면 교체)
@@ -3014,17 +3020,18 @@ export function useRecommend(b: Battle) {
       function replaceRow(j: number, i: number): Outcome[] {
         const { o, mv, ov, env, chip } = replaceOf(c0, j, w)
         if (d < 2 || hpIn(c0, 'mine', j) - chip <= 0) return [o]
+        const nm = nextTurnView(mv)
         const nc: Ctx = {
           ...c0,
           root: false,
           mi: j,
-          mv,
+          mv: nm.view,
           ov,
           env,
           hp: { ...c0.hp, mine: { ...c0.hp.mine, [j]: hpIn(c0, 'mine', j) - chip } },
           myLast: '',
           myFresh: true,
-          myActs: 1,
+          myActs: nm.acts,
         }
         const v = valueOf(nc, w, d - 1)
         next[i] = v.best ? { option: v.best, mi: j } : null
