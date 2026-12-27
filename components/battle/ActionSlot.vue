@@ -223,6 +223,7 @@
           <span v-if="subText(side, slot, a.target)" class="muted small">
             {{ subText(side, slot, a.target) }}
           </span>
+          <span v-if="staysNote" class="muted small">{{ staysNote }}</span>
           <span v-if="warnText(side, slot, a.target, a.amount)" class="bad-text small">
             {{ warnText(side, slot, a.target, a.amount) }}
           </span>
@@ -461,6 +462,7 @@ import {
   CALLER_MOVES,
   CANT_DAMAGE_REASONS,
   CANT_REASONS,
+  FORCE_MOVES,
   parseBoostKey,
   type ActionState,
   type BattleSide,
@@ -554,15 +556,26 @@ const failNotes = computed(() => {
     const name = targetName(side, k, slot)
     if (why === 'bounce') return [t('battle.moveBounced', { name })]
     if (why === 'immune') return [t('battle.moveFails', { name })]
-    const types = gd.data.value?.types.chart ?? {}
-    const reason =
-      why === 'psychicterrain'
-        ? gd.name('moves', why)
-        : why in types
-          ? t('battle.typeReason', { type: gd.name('types', why) })
-          : gd.name(gd.data.value?.items[why] ? 'items' : 'abilities', why)
-    return [t('battle.moveFailsBy', { name, reason })]
+    return [t('battle.moveFailsBy', { name, reason: reasonName(why) })]
   })
+})
+// 통하지 않는 이유의 이름: 기술(사이코필드·뿌리박기·대타출동) / 타입 / 도구 / 특성
+const reasonName = (why: string) => {
+  if (gd.move(why)) return gd.name('moves', why)
+  if (why in (gd.data.value?.types.chart ?? {}))
+    return t('battle.typeReason', { type: gd.name('types', why) })
+  return gd.name(gd.data.value?.items[why] ? 'items' : 'abilities', why)
+}
+// 드래곤테일·배대뒤치기: 맞아도 상대가 교체되지 않으면 이유 (교체 칸이 없는 까닭)
+const staysNote = computed(() => {
+  const { side, slot } = props
+  const { move, target, missed } = a.value
+  const ti = hitIdx(side, slot, target)
+  if (!FORCE_MOVES.has(move) || missed || ti == null) return ''
+  const why = props.b.staysIn(side, slot, ti)
+  return why
+    ? t('battle.staysIn', { name: targetName(side, target, slot), reason: reasonName(why) })
+    : ''
 })
 
 // ── 방어로 막힘 ─────────────

@@ -602,6 +602,7 @@
     "selfSwitch": "Switched in after attacking",
     "foeSwitch": "Opponent switched in after the hit",
     "noSwitch": "No switch",
+    "staysIn": "{name} can’t be forced out ({reason})",
     "editMode": "Correct state",
     "editModeOn": "Correcting (turn off)",
     "editModeHint": "When on, changing the Pokémon on the field is not treated as a switch (no hazards, entry abilities or switch-out effects) — it just fixes the state. Fix HP, stages and status as needed",

@@ -602,6 +602,7 @@
     "selfSwitch": "공격 후 교체해서 나온 포켓몬",
     "foeSwitch": "공격 후 상대 쪽에서 나온 포켓몬",
     "noSwitch": "교체 없음",
+    "staysIn": "{name}: 교체되지 않음 ({reason})",
     "editMode": "상태 정정",
     "editModeOn": "정정 중 (끄기)",
     "editModeHint": "켜면 필드의 포켓몬을 바꿔도 교체로 치지 않고(설치기·등장 특성·물러남 효과 없음) 상태만 고칩니다. HP·랭크·상태이상도 함께 고치세요",

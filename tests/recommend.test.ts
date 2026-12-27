@@ -1361,6 +1361,104 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       }
     })
 
+    describe('맞아도 교체되지 않음 (흡반·파수견·뿌리박기·대타)', () => {
+      type Case = { foe: TeamSlot; ability?: string; edit?: (s: Mon, side: 'mine' | 'opp') => void }
+      const claw = 'dragonclaw'
+      // 대기 포켓몬이 있을 때와 없을 때 턴 뒤 맞대결이 같으면 강제 교체가 없는 것 [내 기술, 상대 기술]
+      const drags = (move: string, x: Case, foeMove = 'recover') =>
+        (['opp', 'mine'] as const).map((side) => {
+          const at = (bench: TeamSlot[]) => {
+            const user = [chomp(move, claw)].map((u) => ({
+              ...u,
+              ability: x.ability ?? 'roughskin',
+            }))
+            const team = [x.foe, ...bench]
+            const edit = (s: Mon) => x.edit?.(s, side)
+            return side === 'opp'
+              ? duel(start(user, team, edit), move, foeMove)
+              : duel(start(team, user, edit), foeMove, move)
+          }
+          return Math.abs(at([cat]) - at([])) > 1e-9
+        })
+      const both = [true, true]
+      const none = [false, false]
+      const all = ['dragontail', 'circlethrow', 'roar', 'whirlwind']
+      const use = moves('bodyslam', 'recover', 'substitute', 'ingrain')
+      const mala = (ability: string) => slot('malamar', { ability, moves: use })
+      const vol =
+        (key: string): Case['edit'] =>
+        (s, side) => {
+          s.sides[side].mons[0]!.volatiles[key] = 1
+        }
+
+      it('흡반·파수견은 교체되지 않고, 틀깨기는 특성을 무시', () => {
+        for (const move of all) {
+          expect(drags(move, { foe: mala('contrary') })).toEqual(both)
+          expect(drags(move, { foe: mala('suctioncups') })).toEqual(none)
+          expect(drags(move, { foe: mala('suctioncups'), ability: 'moldbreaker' })).toEqual(both)
+          const dog = slot('mabosstiff', { ability: 'guarddog', moves: use })
+          expect(drags(move, { foe: dog })).toEqual(none)
+        }
+      })
+
+      it('뿌리박기: 지금 뿌리내렸거나 이번 턴 먼저 쓰면 (틀깨기여도)', () => {
+        for (const move of all) {
+          const x = { foe: lax({ moves: use }), ability: 'moldbreaker' }
+          expect(drags(move, { ...x, edit: vol('ingrain') })).toEqual(none)
+          expect(drags(move, x, 'ingrain')).toEqual(none)
+        }
+      })
+
+      it('대타는 드래곤테일·배대뒤치기만 막고, 틈새포착은 통과', () => {
+        const x = { foe: lax({ moves: use }) }
+        for (const move of all) {
+          const want = move === 'roar' || move === 'whirlwind' ? both : none
+          expect(drags(move, { ...x, edit: vol('substitute') })).toEqual(want)
+          expect(drags(move, x, 'substitute')).toEqual(want)
+          const pierce = { ...x, ability: 'infiltrator' }
+          expect(drags(move, { ...pierce, edit: vol('substitute') })).toEqual(both)
+        }
+      })
+
+      it('두 턴 앞: 이번 턴 쓴 뿌리박기는 다음 턴에도 남아 있음', () => {
+        // 대기 포켓몬이 있어도 없을 때와 점수가 같으면 다음 턴에도 교체되지 않는 것
+        const at = (move: string, bench: TeamSlot[]) => {
+          const b = start([chomp('roar')], [lax({ moves: moves('ingrain', 'recover') }), ...bench])
+          useRecWeights().set('oppSwitch', 0)
+          useRecWeights().setDepth(2)
+          const r = open(b)
+          expect(r.depth).toBe(2)
+          return r.ranked[0]!.outcomes[r.opp.findIndex(is(move))]!.score
+        }
+        expect(at('ingrain', [cat])).toBeCloseTo(at('ingrain', []), 9)
+        expect(at('recover', [cat])).not.toBeCloseTo(at('recover', []), 3)
+      })
+
+      it('교체로 들어온 흡반, 배턴터치로 넘긴 대타·뿌리박기도', () => {
+        // 들어온 포켓몬이 그대로 있으면 물러난 포켓몬의 HP 와 상관없음
+        const same = (move: string, into: TeamSlot, how: string | number, edit?: Case['edit']) => {
+          for (const side of ['opp', 'mine'] as const) {
+            const at = (hp: number) => {
+              const set = (s: Mon) => {
+                edit?.(s, side)
+                const m = s.sides[side].mons[0]!
+                m.hp = side === 'opp' ? hp : Math.round((m.hp * hp) / 100)
+              }
+              const user = [chomp(move, claw)]
+              return side === 'opp'
+                ? duel(start(user, [lax(), into], set), move, how)
+                : duel(start([lax(), into], user, set), how, move)
+            }
+            expect(at(40)).toBeCloseTo(at(100), 9)
+          }
+        }
+        for (const move of ['roar', 'dragontail'])
+          for (const how of [1, 'batonpass']) same(move, mala('suctioncups'), how)
+        same('roar', cat, 'batonpass', vol('ingrain'))
+        same('dragontail', cat, 'batonpass', vol('substitute'))
+      })
+    })
+
     it('두 턴 앞: 다시 끌려 나온 포켓몬으로 다음 턴을 계산', () => {
       const b = start([lax(), cat], [chomp('roar')])
       useRecWeights().setDepth(2)

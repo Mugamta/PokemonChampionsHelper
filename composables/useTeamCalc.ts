@@ -24,7 +24,7 @@ import {
   type KoInfo,
 } from '~/utils/ko'
 import { critChance, hitChance } from '~/utils/accuracy'
-import { SUB_PIERCE_ABILITIES } from '~/utils/battleState'
+import { hitsThroughSub } from '~/utils/moveBlock'
 import { hitsUsed } from '~/utils/perfTable'
 import type { Nature, Pokemon, StatTable, Status, TeamSlot, TypeId } from '~/utils/types'
 
@@ -213,12 +213,7 @@ export function useTeamCalc() {
     const holdOn = holdsOnAtFull(atk, def)
     // 대타: 대타를 무시하는 기술(소리 기술 등)·틈새포착이 아니면 대타가 먼저 받는다
     const subHp =
-      def.sub &&
-      one.effectiveness > 0 &&
-      !move.flags.includes('bypasssub') &&
-      !SUB_PIERCE_ABILITIES.has(atk.ability)
-        ? def.sub
-        : 0
+      def.sub && one.effectiveness > 0 && !hitsThroughSub(move, atk.ability) ? def.sub : 0
     // 탈(따라큐, 탈이 풀리기 전): 첫 공격은 막고 최대 HP 1/8 데미지. 틀깨기면 무시 (대타가 있으면 대타가 먼저)
     const disguise =
       !subHp &&

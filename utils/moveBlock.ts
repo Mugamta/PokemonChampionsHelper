@@ -2,7 +2,12 @@
 // 변화기·상태이상이 통하지 않는 조건 (순수 계산). 배틀 턴 적용·행동 예상·추천 플레이가 같이 쓴다.
 // 공격기의 무효는 damage.ts (typeEffectiveness / priorityBlock) 에서 판정한다.
 
-import { FOE_TARGETS, STATUS_ABILITY_IMMUNE, STATUS_TYPE_IMMUNE } from './battleState'
+import {
+  FOE_TARGETS,
+  STATUS_ABILITY_IMMUNE,
+  STATUS_TYPE_IMMUNE,
+  SUB_PIERCE_ABILITIES,
+} from './battleState'
 import { isGrounded, priorityBlock, type Combatant, type FieldState } from './damage'
 import type { Move, RankKey, Status, TypeId } from './types'
 
@@ -53,6 +58,25 @@ export function statusMoveBlock(
   }
   if (user.ability === 'prankster' && types.includes('dark')) return 'dark'
   return ''
+}
+
+// ── 대타 · 강제 교체 ─────────────
+// 대타를 통과하는가: 대타를 무시하는 기술(소리 기술·날려버리기 등) / 쓰는 쪽 특성이 틈새포착 등
+export const hitsThroughSub = (move: Move | null | undefined, ability: string) =>
+  !!move?.flags.includes('bypasssub') || SUB_PIERCE_ABILITIES.has(ability)
+
+// 강제로 교체되지 않는 특성 (틀깨기면 무시)
+const DRAG_IMMUNE = new Set(['suctioncups', 'guarddog'])
+// 강제 교체 기술(FORCE_MOVES)에 맞아도 교체되지 않는 이유 ('' = 교체됨):
+//   'substitute'(대타가 대신 맞음) / 'ingrain'(뿌리박기 — 틀깨기도 못 뚫음) / 특성 id(흡반·파수견)
+export function dragBlock(
+  move: Move,
+  userAbility: string,
+  target: { ability: string; sub: boolean; rooted: boolean },
+): string {
+  if (target.sub && !hitsThroughSub(move, userAbility)) return 'substitute'
+  if (target.rooted) return 'ingrain'
+  return userAbility !== 'moldbreaker' && DRAG_IMMUNE.has(target.ability) ? target.ability : ''
 }
 
 // ── 상태이상 ─────────────

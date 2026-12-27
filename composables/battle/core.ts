@@ -14,7 +14,7 @@ import {
   type FieldState,
 } from '~/utils/damage'
 import { hpOfPct } from '~/utils/hpDisplay'
-import { AROMA_VEIL_BLOCKS, statusImmune, statusMoveBlock } from '~/utils/moveBlock'
+import { AROMA_VEIL_BLOCKS, hitsThroughSub, statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import type { SpeedRanges } from '~/utils/speedInference'
 import type { Range } from '~/utils/statInference'
 import type { StatTable, Status, TeamSlot } from '~/utils/types'
@@ -25,7 +25,6 @@ import {
   NO_TRANSFORM,
   NO_TYPE_CHANGE,
   slowStartOn,
-  SUB_PIERCE_ABILITIES,
   type BattleSide,
   type BattleState,
   type FormSnap,
@@ -227,6 +226,9 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   // 대타 HP = 최대 HP 1/4 (mine: 실수치, opp: %)
   const quarterHp = (side: BattleSide, idx: number) =>
     side === 'mine' ? Math.floor(maxHp(side, idx) / 4) : 25
+  // 대타를 통과하는가 (대타를 무시하는 기술 / 틈새포착)
+  const throughSub = (side: BattleSide, userIdx: number, moveId: string) =>
+    hitsThroughSub(gd.move(moveId), resolveAt(side, userIdx)?.ability ?? '')
   // 대타에 막히는가: 대상에게 대타가 있고, 자기 자신이 아니고, 대타를 무시하는 기술(소리 기술 등)·틈새포착이 아님
   const behindSub = (
     side: BattleSide,
@@ -237,8 +239,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   ) =>
     !!mon(tSide, tIdx).volatiles.substitute &&
     !(tSide === side && tIdx === userIdx) &&
-    !gd.move(moveId)?.flags.includes('bypasssub') &&
-    !SUB_PIERCE_ABILITIES.has(resolveAt(side, userIdx)?.ability ?? '')
+    !throughSub(side, userIdx, moveId)
   // 필드에 소란 중인 포켓몬이 있는가 (그동안 잠들지 않음)
   const uproarOn = () =>
     (['mine', 'opp'] as const).some((sd) =>
@@ -541,6 +542,7 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     foeOf,
     mon,
     quarterHp,
+    throughSub,
     behindSub,
     uproarOn,
     sideMegaUsed,

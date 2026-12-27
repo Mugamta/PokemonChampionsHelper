@@ -35,7 +35,7 @@ import {
 import { hitChance } from '~/utils/accuracy'
 import { guardReaction, guardResult, isGuardMove, isSideGuard } from '~/utils/guard'
 import { boostMultiplier, clampBoost } from '~/utils/stats'
-import { statusImmune, statusMoveBlock } from '~/utils/moveBlock'
+import { dragBlock, statusImmune, statusMoveBlock } from '~/utils/moveBlock'
 import {
   FOE_TARGETS,
   INTIMIDATE_IMMUNE,
@@ -359,6 +359,7 @@ interface View {
   seeded?: boolean // 씨뿌리기 (턴 끝 1/8 을 상대가 흡수)
   cursed?: boolean // 저주(고스트): 턴 끝 1/4
   absorb?: number // 대타가 막아 줄 공격 횟수 (맞대결)
+  rooted?: boolean // 뿌리박기: 강제 교체되지 않음
   taunted?: boolean // 도발: 변화기를 못 씀
   drowsy?: boolean // 하품: 다음 턴 끝에 잠듦
   busted?: boolean // 탈이 풀림 (따라큐)
@@ -1614,6 +1615,7 @@ export function useRecommend(b: Battle) {
     if (skip) v.skip = skip
     if (active) {
       if (m.volatiles.substitute) v.absorb = 1
+      if (m.volatiles.ingrain) v.rooted = true
       if (m.volatiles.leechseed) v.seeded = true
       if (m.volatiles.taunt) v.taunted = true
       if (m.volatiles.yawn) v.drowsy = true
@@ -1779,8 +1781,14 @@ export function useRecommend(b: Battle) {
     } else if (moveId === 'haze') sp.resetBoosts = true
     else if (moveId === 'destinybond') sp.destinyBond = last !== 'destinybond'
     else if (PHAZE_MOVES.has(moveId)) {
-      sp.phaze = phazeChance(side, moveId, uv, tv)
-    } else if (HAZARD_CLEAR.has(moveId))
+      // 강제 교체(우선도 −6)보다 맞는 쪽의 대타출동·뿌리박기가 늘 먼저
+      sp.phaze = phazeChance(side, moveId, uv, {
+        ...tv,
+        ...(targetMove === 'substitute' && tHp > 0.25 ? { absorb: 1 } : {}),
+        ...(targetMove === 'ingrain' ? { rooted: true } : {}),
+      })
+    } else if (moveId === 'ingrain') sp.selfPatch = { rooted: true }
+    else if (HAZARD_CLEAR.has(moveId))
       sp.utility = burden(c, side) - (moveId === 'defog' ? burden(c, foe) : 0)
     else if (moveId === 'trick' || moveId === 'switcheroo') {
       // 구애 도구를 넘기면 맞는 쪽은 이번 턴 기술로 고정되고 원래 도구를 잃음 (변화기면 공격 못 함)
@@ -1806,7 +1814,8 @@ export function useRecommend(b: Battle) {
     }
     return sp
   }
-  // side 의 uv 가 쓴 강제 교체 기술이 tv 를 바꿀 확률 (강제 교체 기술이 아니거나 통하지 않으면 0)
+  // side 의 uv 가 쓴 강제 교체 기술이 tv 를 바꿀 확률 (강제 교체 기술이 아니거나, 통하지 않거나,
+  // 맞아도 교체되지 않으면(흡반·파수견·뿌리박기·대타) 0)
   const phazeChance = (side: BattleSide, moveId: string, uv: View, tv: View) => {
     if (!PHAZE_MOVES.has(moveId)) return 0
     const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
@@ -1814,6 +1823,8 @@ export function useRecommend(b: Battle) {
     const atk = oneC(side, uv, true)
     const def = oneC(foe, tv)
     if (!move || !atk || !def || blockOf(moveId, atk, def, foe)) return 0
+    const held = { ability: def.ability, sub: !!tv.absorb, rooted: !!tv.rooted }
+    if (dragBlock(move, atk.ability, held)) return 0
     return hitChance(move, atk, def, fieldFor(foe))
   }
   // 이번 턴 물러난 포켓몬(c.mi / c.oi)이 같은 턴에 다시 끌려 나올 때: 랭크 등은 사라지고 상태이상·도구 잃음·탈·메가는 남음.
@@ -2057,6 +2068,7 @@ export function useRecommend(b: Battle) {
   const passedOf = (v: View): Partial<View> => ({
     boosts: v.boosts,
     ...(v.absorb ? { absorb: v.absorb } : {}),
+    ...(v.rooted ? { rooted: true } : {}),
     ...(v.seeded ? { seeded: true } : {}),
     ...(v.cursed ? { cursed: true } : {}),
     ...(v.perish ? { perish: v.perish } : {}),
@@ -2320,6 +2332,8 @@ export function useRecommend(b: Battle) {
         ...newTailwind('opp', fo),
       }
       const onK = onIn(vk)
+      // 배턴터치로 넘긴 대타는 내 기술을 맞을 때까지는 남아 있음 (vk 는 턴 뒤 상태를 넘겨받음)
+      const phazed = phazeIn(om === 'batonpass' ? { ...vk, absorb: c.ov.absorb } : vk)
       const branch = (m: MySide) => {
         const mv =
           kAb === 'intimidate'
@@ -2329,7 +2343,7 @@ export function useRecommend(b: Battle) {
               }
             : m.mv
         const env = envWith(m.env, kAb)
-        const cases = phazeCases(c, casesOf(mv, vkNext, onK, m.onMine), 'opp', k, phazeIn(vk), true)
+        const cases = phazeCases(c, casesOf(mv, vkNext, onK, m.onMine), 'opp', k, phazed, true)
         return { cases, after: afterOf(cases, m.mi, expire(c, env), c), env }
       }
       cell.ex.oppPivot = {

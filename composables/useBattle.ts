@@ -266,6 +266,7 @@ export function useBattle(mode: BattleMode) {
     sureInflicts: queries.sureInflicts,
     possibleContactInflicts: queries.possibleContactInflicts,
     statusMoveFails: queries.statusMoveFails,
+    staysIn: queries.staysIn,
     genderOf: core.genderOf,
     wakeChance: queries.wakeChance,
     sleepsThrough: queries.sleepsThrough,

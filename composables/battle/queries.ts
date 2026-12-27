@@ -3,7 +3,7 @@
 // 잠듦·앙코르·PP, 입력 검증, 이번 턴 확률 효과 선택지, 혼란 자해 범위, 교체 가능 여부.
 
 import { confusionDamage, makesContact } from '~/utils/damage'
-import { targetsFoe } from '~/utils/moveBlock'
+import { dragBlock, targetsFoe } from '~/utils/moveBlock'
 import type { MoveEffect, Status } from '~/utils/types'
 import {
   BLOCK_FOE_DROPS,
@@ -40,6 +40,8 @@ export function createQueries(b: BattleCore & BattleOrder) {
     guessedItem,
     isStatusMove,
     allyOf,
+    quarterHp,
+    throughSub,
     behindSub,
     statusBlocked,
     volatileBlocked,
@@ -48,6 +50,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     combatantOf,
     fieldFor,
     attractable,
+    turnMega,
     turnOrder,
     standingAt,
     hitTarget,
@@ -407,6 +410,47 @@ export function createQueries(b: BattleCore & BattleOrder) {
     )
   }
 
+  // side 의 slot 이 행동할 때 맞는 상대 tIdx 의 대타·뿌리박기: 지금 상태 + 이번 턴 먼저 하는 행동
+  // (새로 쓴 대타출동·뿌리박기, 아군이 입력한 데미지로 깨뜨린 대타)
+  const bracedAt = (side: BattleSide, slot: number, tIdx: number) => {
+    const s = state.value!
+    const foe = foeOf(side)
+    const t = mon(foe, tIdx)
+    const k = s.actions[side][slot]!.target
+    const order = turnOrder()
+    let sub = t.volatiles.substitute ?? 0
+    let rooted = !!t.volatiles.ingrain
+    for (const e of order) {
+      if (e.side === side && e.slot === slot) break
+      const a = s.actions[e.side][e.slot]
+      if (a?.kind !== 'move' || a.missed) continue
+      if (e.side === foe && e.idx === tIdx) {
+        const q = quarterHp(foe, tIdx)
+        if (a.move === 'ingrain') rooted = true
+        else if (a.move === 'substitute' && sub <= 0 && t.hp > q) sub = q
+      } else if (e.side === side && sub > 0 && !throughSub(side, e.idx, a.move))
+        sub -= (a.target === k ? a.amount : hitsBoth(side, e.slot, order) ? a.amount2 : 0) ?? 0
+    }
+    return { sub: sub > 0, rooted }
+  }
+  // side 의 slot 기술에 맞아도 상대 tIdx 가 강제로 나가지 않는 이유 (utils/moveBlock dragBlock, '' = 나갈 수 있음).
+  // 강제 교체 기술이 아니면 대타만 본다 (대타가 맞으면 탈출버튼·위기회피도 발동하지 않음)
+  //   now: 턴 적용 중이라 지금 필드 상태 그대로 / 아니면 이번 턴 먼저 하는 행동까지 본 예상 (입력 화면)
+  const staysIn = (side: BattleSide, slot: number, tIdx: number, now = false): string => {
+    const s = state.value!
+    const a = s.actions[side][slot]
+    const ui = s.sides[side].active[slot]
+    const move = a?.kind === 'move' ? gd.move(a.move) : null
+    if (!a || ui == null || !move) return ''
+    const foe = foeOf(side)
+    const v = mon(foe, tIdx).volatiles
+    const why = dragBlock(move, resolveAt(side, ui, turnMega(side, slot, ui))?.ability ?? '', {
+      ability: resolveAt(foe, tIdx, turnMega(foe, a.target, tIdx))?.ability ?? '',
+      ...(now ? { sub: !!v.substitute, rooted: !!v.ingrain } : bracedAt(side, slot, tIdx)),
+    })
+    return FORCE_MOVES.has(a.move) || why === 'substitute' ? why : ''
+  }
+
   // side 의 slot 변화기가 상대 tIdx 에게 통하지 않는 이유 (화면 안내용, null = 통함·변화기 아님)
   //   'bounce' = 매직미러가 되돌림 / 'immune' = 거는 효과가 모두 막힘 (타입·특성·날씨·필드·신비의부적·이미 상태이상)
   //   / 그 밖은 utils/moveBlock statusMoveBlock 의 이유
@@ -425,6 +469,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     if (reason) return reason
     if (a.move === 'leechseed')
       return resolveAt(foe, tIdx)?.species.types.includes('grass') ? 'grass' : null
+    if (FORCE_MOVES.has(a.move)) return staysIn(side, slot, tIdx) || null
     if (a.move === 'yawn') return statusBlocked(foe, tIdx, 'slp', false, by) ? 'immune' : null
     const effects = (move.effects as MoveEffect[]).filter(
       (e) =>
@@ -511,17 +556,17 @@ export function createQueries(b: BattleCore & BattleOrder) {
     )
   }
   // 공격 후 상대 교체(드래곤테일·울부짖기 등 / 상대 탈출버튼·위기회피)가 일어날 수 있는가: 입력 칸과 턴 적용이 같이 쓴다.
-  // 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬(tIdx)에게 무효이거나 통하지 않으면 없음 (데미지를 입력했으면 맞은 것으로)
-  const canForceSwitch = (
-    side: BattleSide,
-    slot: number,
-    tIdx: number | null = hitTarget(side, slot).idx,
-  ) => {
+  // 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬에게 무효이거나 통하지 않으면 없음 (데미지를 입력했으면 맞은 것으로) /
+  // 맞아도 나가지 않으면 없음 (staysIn: 흡반·파수견·뿌리박기·대타)
+  //   at: 턴 적용 중이면 지금 맞는 포켓몬, 생략하면 이번 턴 예상 (입력 화면)
+  const canForceSwitch = (side: BattleSide, slot: number, at?: number | null) => {
     const a = state.value!.actions[side][slot]
     if (!a || a.kind !== 'move' || !a.move || a.missed || guarded(side, slot)) return false
+    const tIdx = at === undefined ? hitTarget(side, slot).idx : at
     if (tIdx != null) {
       if (!a.amount && immuneIdx(side, slot, tIdx)) return false
       if (statusMoveFails(side, slot, tIdx)) return false
+      if (staysIn(side, slot, tIdx, at !== undefined)) return false
     }
     if (FORCE_MOVES.has(a.move)) return true
     const foe = foeOf(side)
@@ -554,6 +599,7 @@ export function createQueries(b: BattleCore & BattleOrder) {
     sureInflicts,
     possibleContactInflicts,
     statusMoveFails,
+    staysIn,
     guardEffect,
     confusionRange,
     switchBlocked,

@@ -2276,6 +2276,117 @@ describe('교체기로 물러난 뒤의 공격', () => {
     expect(run(chomp, 'dragonclaw', [zard, clef])).toEqual([false, 0])
   })
 
+  it('흡반·파수견·뿌리박기, 대타에 막힌 드래곤테일: 맞아도 교체되지 않음', () => {
+    const chomp = (ability = 'roughskin') => slot('garchomp', { ability })
+    const zard = slot('charizard')
+    const clef = slot('clefable')
+    // [교체 칸이 보이는가, 교체되지 않는 이유, 턴 적용 뒤 상대 필드 포켓몬]
+    const run = (
+      user: TeamSlot,
+      move: string,
+      foe: TeamSlot,
+      before?: (b: Battle) => void,
+      amount: number | null = null,
+    ) => {
+      resetNuxtState()
+      const b = setup('single', [user, zard], [foe, clef])
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, move, amount)
+      moveAction(b, 'opp', 0, 'calmmind')
+      S(b).actions.mine[0]!.foeSwitch = 1
+      before?.(b)
+      const shown = b.canForceSwitch('mine', 0)
+      const why = b.staysIn('mine', 0, 0)
+      b.executeTurn()
+      return [shown, why, S(b).sides.opp.active[0]]
+    }
+    const moved = [true, '', 1]
+    const stays = (why: string) => [false, why, 0]
+    const malamar = slot('malamar', { ability: 'suctioncups' })
+    const dog = slot('mabosstiff', { ability: 'guarddog' })
+    for (const move of ['dragontail', 'circlethrow', 'roar', 'whirlwind']) {
+      expect(run(chomp(), move, malamar)).toEqual(stays('suctioncups'))
+      expect(run(chomp(), move, dog)).toEqual(stays('guarddog'))
+      expect(run(chomp(), move, slot('malamar', { ability: 'contrary' }))).toEqual(moved)
+      // 틀깨기는 특성만 무시, 뿌리박기는 그대로
+      expect(run(chomp('moldbreaker'), move, malamar)).toEqual(moved)
+      const root = (b: Battle) => b.toggleVolatile('opp', 0, 'ingrain')
+      expect(run(chomp('moldbreaker'), move, zard, root)).toEqual(stays('ingrain'))
+    }
+    // 대타: 드래곤테일·배대뒤치기만 막힘. 데미지로 깨뜨려도 교체되지 않음, 틈새포착은 통과
+    const sub = (b: Battle) => b.toggleVolatile('opp', 0, 'substitute')
+    expect(run(chomp(), 'dragontail', zard, sub)).toEqual(stays('substitute'))
+    expect(run(chomp(), 'dragontail', zard, sub, 40)).toEqual(stays('substitute'))
+    expect(run(chomp(), 'circlethrow', zard, sub)).toEqual(stays('substitute'))
+    expect(run(chomp('infiltrator'), 'dragontail', zard, sub)).toEqual(moved)
+    expect(run(chomp(), 'roar', zard, sub)).toEqual(moved)
+    expect(run(chomp(), 'whirlwind', zard, sub)).toEqual(moved)
+    // 이번 턴 먼저 쓴 대타출동·뿌리박기 (실패를 체크했거나 HP 가 모자라면 그대로 교체)
+    const uses =
+      (move: string, x: { missed?: boolean; hp?: number } = {}) =>
+      (b: Battle) => {
+        moveAction(b, 'opp', 0, move)
+        S(b).actions.opp[0]!.missed = !!x.missed
+        if (x.hp) mon(b, 'opp', 0).hp = x.hp
+      }
+    expect(run(chomp(), 'dragontail', zard, uses('substitute'))).toEqual(stays('substitute'))
+    expect(run(chomp(), 'roar', zard, uses('substitute'))).toEqual(moved)
+    expect(run(chomp(), 'dragontail', zard, uses('substitute', { missed: true }))).toEqual(moved)
+    expect(run(chomp(), 'dragontail', zard, uses('substitute', { hp: 25 }))).toEqual(moved)
+    expect(run(chomp(), 'roar', zard, uses('ingrain'))).toEqual(stays('ingrain'))
+    // 대타가 맞으면 탈출버튼도 발동하지 않음. 흡반은 탈출버튼과 관계없음
+    const eject = (b: Battle) => b.confirmItem('opp', 0, 'ejectbutton')
+    const both = (b: Battle) => [eject, sub].forEach((f) => f(b))
+    expect(run(chomp(), 'dragonclaw', malamar, eject)).toEqual(moved)
+    expect(run(chomp(), 'dragonclaw', malamar, both)).toEqual(stays('substitute'))
+  })
+
+  it('이번 턴 메가진화하면 메가 폼의 특성으로 (칼라마네로: 흡반 → 심술꾸러기, 갸라도스: 틀깨기)', () => {
+    const run = (mega: 'mine' | 'opp' | null) => {
+      resetNuxtState()
+      const gyara = slot('gyarados', { ability: 'intimidate', item: 'gyaradosite' })
+      const malamar = slot('malamar', { ability: 'suctioncups', item: 'malamarite' })
+      const b = setup('single', [gyara], [malamar, slot('charizard')])
+      b.sendOut('opp', 0, 0)
+      moveAction(b, 'mine', 0, 'dragontail')
+      moveAction(b, 'opp', 0, 'calmmind')
+      S(b).actions.mine[0]!.foeSwitch = 1
+      if (mega) S(b).actions[mega][0]!.useMega = true
+      const shown = b.canForceSwitch('mine', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.opp.active[0]]
+    }
+    expect(run(null)).toEqual([false, 0])
+    expect(run('mine')).toEqual([true, 1])
+    expect(run('opp')).toEqual([true, 1])
+  })
+
+  it('더블: 아군이 먼저 대타를 깨면 드래곤테일로 교체됨', () => {
+    const run = (move: string, amount: number | null, ally = 'roughskin') => {
+      resetNuxtState()
+      const b = setup(
+        'double',
+        [slot('garchomp'), slot('scizor', { ability: ally })],
+        [slot('charizard'), slot('kingambit'), slot('clefable')],
+      )
+      b.sendOut('opp', 0, 0)
+      b.sendOut('opp', 1, 1)
+      b.toggleVolatile('opp', 0, 'substitute')
+      moveAction(b, 'mine', 0, 'dragontail')
+      S(b).actions.mine[0]!.foeSwitch = 2
+      moveAction(b, 'mine', 1, move, amount)
+      const shown = b.canForceSwitch('mine', 0)
+      b.executeTurn()
+      return [shown, S(b).sides.opp.active[0]]
+    }
+    expect(run('bulletpunch', null)).toEqual([false, 0])
+    expect(run('bulletpunch', 20)).toEqual([false, 0])
+    expect(run('bulletpunch', 25)).toEqual([true, 2])
+    // 대타를 통과하는 공격은 대타를 깨지 않음
+    expect(run('bugbuzz', 40)).toEqual([false, 0])
+    expect(run('bulletpunch', 40, 'infiltrator')).toEqual([false, 0])
+  })
+
   it('공격 후 교체 칸의 선택지: 그 차례에 필드에 없는 포켓몬 (먼저 물러난 포켓몬은 다시 나올 수 있음)', () => {
     const chomp = slot('garchomp')
     const three = [slot('charizard'), slot('kingambit'), slot('dragonite')]
