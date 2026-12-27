@@ -552,7 +552,6 @@ export const PIVOT_MOVES = new Set([
 export const FORCE_MOVES = new Set(['dragontail', 'circlethrow', 'roar', 'whirlwind'])
 // 쓴 턴에는 데미지가 없는 공격기
 export const DELAYED_MOVES = new Set(['futuresight', 'doomdesire'])
-export const CRASH_MOVES = new Set(['highjumpkick', 'axekick', 'supercellslam'])
 
 // 상대 배분은 모른다 → 배틀 슬롯은 기준값(SP 0·무보정)으로 두고 실능치는 추정 범위로 정한다 (useBattle "상대 배분")
 export const NO_SP: StatTable = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }

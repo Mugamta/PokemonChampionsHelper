@@ -105,9 +105,11 @@ export type AfterCases = {
 }[]
 
 // 공격한 쪽 HP 변화: 준 데미지(맞는 쪽 최대 HP 비율) × perDealt + 맞히면 onHit (자기 최대 HP 비율). 음수 = 회복
+//   crash: 빗나가거나 무효일 때 잃는 HP (무릎차기류)
 export interface SelfEffect {
   perDealt: number
   onHit: number
+  crash?: number
 }
 
 // 이번 턴 대타출동: 그때 HP 가 1/4 보다 많으면 1/4 을 내고 대타를 깖 (아니면 실패).
@@ -481,17 +483,38 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
     return { min: d, max: d, acc: 1, ko: d >= hp ? 1 : 0 }
   }
   // 공격한 쪽 HP 변화 (반동·흡수·생명의구슬). 회복은 잃은 만큼까지. acc: 맞힐 확률 (변화기는 1)
-  //   대타가 받은 데미지로도 반동·흡수가 있음
+  //   대타가 받은 데미지로도 반동·흡수가 있음. missed: 빗나간 경우 (무릎차기류 반동만)
   const selfDelta = (
     e: SelfEffect | undefined,
     dealt: number,
     hit: Hit | null,
     acc: number,
     hp: number,
+    missed: boolean,
   ) => {
     if (!e) return 0
-    const d = e.perDealt * (dealt + (hit?.sub ? hit.acc * hit.sub.dealt : 0)) + e.onHit * acc
-    return d >= 0 ? Math.min(hp, d) : Math.max(d, -(1 - hp))
+    const d = missed
+      ? e.crash || 0
+      : e.perDealt * (dealt + (hit?.sub ? acc * hit.sub.dealt : 0)) + e.onHit * acc
+    if (d >= hp - 1e-9) return hp
+    return Math.max(d, -(1 - hp))
+  }
+  // 공격 한 번이 갈리는 경우 (hp: 맞는 쪽 HP): 쓰러뜨림 / 못 쓰러뜨림 (빗나간 몫까지 기대 데미지로 합침).
+  //   무릎차기류(crash)는 빗나가거나 무효면 쓴 쪽이 크게 다치므로 맞은 경우와 빗나간 경우를 따로 — 맞을 상대가 없으면 반동도 없음
+  const strikes = (hit: Hit, hp: number, crash: number | undefined) => {
+    const surv = damageIfSurvives(hit, hp)
+    if (!crash || hp <= 0)
+      return [
+        { p: hit.ko, dealt: hp, ko: true, acc: hit.acc, missed: false },
+        { p: 1 - hit.ko, dealt: surv, ko: false, acc: hit.acc, missed: false },
+      ]
+    const land = Math.max(0, hit.acc - hit.ko)
+    const dealt = land > 0 ? Math.min(hp * 0.99, (surv * (1 - hit.ko)) / land) : 0
+    return [
+      { p: hit.ko, dealt: hp, ko: true, acc: 1, missed: false },
+      { p: land, dealt, ko: false, acc: 1, missed: false },
+      { p: 1 - hit.ko - land, dealt: 0, ko: false, acc: 0, missed: true },
+    ]
   }
 
   // 대타출동·꼬리자르기로 내는 HP (hp: 그때 HP). 모자라면 실패 — 꼬리자르기는 물러나지도 못함
@@ -520,11 +543,13 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
       // 맞는 포켓몬에게 무효인 교체기는 물러나지 못함
       const stuck = !!(l.oppPivoted ? x.oppPivot?.mine : x.mine)?.immune
       const stops = l.oppActed || x.oppSwitchIn ? 0 : x.mineStops || 0
-      const after = (oppHp: number, oppLoss: number, dealt: number): Partial<Leaf>[] => {
-        // 막힌 공격은 생명의구슬도 없음
-        const self = l.oppSub ? x.oppSub!.self : x.mySelf
+      const self = l.oppSub ? x.oppSub!.self : x.mySelf
+      // acc: 맞힐 확률 (막힌 공격은 0 — 생명의구슬도 없음)
+      const after = (dealt: number, acc: number, missed = false): Partial<Leaf>[] => {
+        const oppHp = l.oppHp - dealt
+        const oppLoss = l.oppLoss + dealt
         const { subUp, shedFails, cost } = payFor(x.mySub, x.myShed, l.myHp)
-        const sd = cost || selfDelta(self, dealt, hit, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
+        const sd = cost || selfDelta(self, dealt, hit, acc, l.myHp, missed)
         const myHp = l.myHp - sd
         const base = {
           oppHp,
@@ -572,14 +597,12 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
               ]
             : [{ p, l: part }],
         )
-      if (!hit) out.push(...withStop(acts, after(l.oppHp, l.oppLoss, 0)))
-      else {
-        const surv = damageIfSurvives(hit, l.oppHp)
-        out.push(
-          ...withStop(acts * hit.ko, bond(after(0, l.oppLoss + l.oppHp, l.oppHp))),
-          ...withStop(acts * (1 - hit.ko), after(l.oppHp - surv, l.oppLoss + surv, surv)),
-        )
-      }
+      if (!hit) out.push(...withStop(acts, after(0, x.mine ? 0 : 1)))
+      else
+        for (const s of strikes(hit, l.oppHp, self?.crash)) {
+          const parts = after(s.dealt, s.acc, s.missed)
+          out.push(...withStop(acts * s.p, s.ko ? bond(parts) : parts))
+        }
       return out
     })
 
@@ -600,14 +623,14 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
             : x.opp
       const stuck = !!(l.pivoted ? x.pivot?.opp : x.opp)?.immune
       const stops = l.mineActed || x.switchIn ? 0 : x.oppStops || 0
-      const after = (myHp: number, myLoss: number, dealt: number, ko: boolean): Partial<Leaf> => {
-        const self = l.mySub ? x.mySub!.self : x.oppSelf
+      const self = l.mySub ? x.mySub!.self : x.oppSelf
+      const after = (dealt: number, ko: boolean, acc: number, missed = false): Partial<Leaf> => {
         const { subUp, shedFails, cost } = payFor(x.oppSub, x.oppShed, l.oppHp)
-        const sd = cost || selfDelta(self, dealt, hit, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
+        const sd = cost || selfDelta(self, dealt, hit, acc, l.oppHp, missed)
         const oppHp = l.oppHp - sd
         const base = {
-          myHp,
-          myLoss,
+          myHp: l.myHp - dealt,
+          myLoss: l.myLoss + dealt,
           myTaken: dealt,
           myKo: l.myKo + (ko ? 1 : 0),
           oppHp,
@@ -638,25 +661,26 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
               { p: p * (1 - stops), l: part },
             ]
           : [{ p, l: part }]
-      if (!hit || l.myHp <= 0) out.push(...withStop(acts, after(l.myHp, l.myLoss, 0, false)))
-      else {
-        const surv = damageIfSurvives(hit, l.myHp)
-        out.push(
-          ...withStop(acts * hit.ko, {
-            ...after(0, l.myLoss + l.myHp, l.myHp, true),
-            // 내가 먼저 길동무를 썼으면 상대도 쓰러짐 (교체기로 물러나지 못함)
-            ...(x.myDestinyBond && l.mineActed && !l.pivoted
-              ? {
-                  oppHp: 0,
-                  oppLoss: l.oppLoss + l.oppHp,
-                  oppKo: l.oppKo + 1,
-                  oppPivoted: false,
-                }
-              : {}),
-          }),
-          ...withStop(acts * (1 - hit.ko), after(l.myHp - surv, l.myLoss + surv, surv, false)),
-        )
-      }
+      // 내가 먼저 길동무를 썼으면 나를 쓰러뜨린 상대도 쓰러짐 (교체기로 물러나지 못함)
+      const bond: Partial<Leaf> =
+        x.myDestinyBond && l.mineActed && !l.pivoted
+          ? {
+              oppHp: 0,
+              oppLoss: l.oppLoss + l.oppHp,
+              oppKo: l.oppKo + 1,
+              oppPivoted: false,
+            }
+          : {}
+      if (!hit || l.myHp <= 0)
+        out.push(...withStop(acts, after(0, false, hit ? hit.acc : x.opp ? 0 : 1)))
+      else
+        for (const s of strikes(hit, l.myHp, self?.crash))
+          out.push(
+            ...withStop(acts * s.p, {
+              ...after(s.dealt, s.ko, s.acc, s.missed),
+              ...(s.ko ? bond : {}),
+            }),
+          )
       return out
     })
 

@@ -1,7 +1,7 @@
 // composables/battle/turn.ts
 // 턴 적용(executeTurn)과 되돌리기. 순서: 교체 → 행동 불가 → 메가진화 → 기술(행동 순서대로) → 원시 날씨 → 턴 끝 → 경과 → 입력 초기화
 
-import { SCREEN_BREAKERS } from '~/utils/damage'
+import { CRASH_MOVES, SCREEN_BREAKERS } from '~/utils/damage'
 import type { HpCheck, HpStep } from '~/utils/hpDisplay'
 import { hpCorrection } from '~/utils/hpDisplay'
 import { statusDamage } from '~/utils/ko'
@@ -11,7 +11,6 @@ import type { RankKey, Status } from '~/utils/types'
 import {
   BATON_VOLATILES,
   CANT_DAMAGE_REASONS,
-  CRASH_MOVES,
   FOE_TARGETS,
   LOAF_VOLATILES,
   newAction,
@@ -298,13 +297,15 @@ export function createTurn(
         const blockedOther = !!guard2 && !guard2.pierce
         const allBlocked = blockedMain && (!hitsSecond || blockedOther)
         const missed = a.missed && !allBlocked
-        // 공격 후 교체 없음 (pivotFails 와 같은 조건, 지금 필드 기준): 막힘 / 빗나감·실패 / 실패하는 꼬리자르기 /
-        //   무효인데 데미지 입력 없음
+        // 대상에게 무효 (데미지를 입력했으면 특성 추측이 틀린 것으로 보고 맞은 것으로)
+        const immune = targetIdx != null && !a.amount && immuneIdx(side, slot, targetIdx)
+        // 무릎차기류의 반동: 막힘 / 빗나감·실패 / 무효 (이미 쓰러진 대상이면 기술이 나가지 않아서 없음)
+        const crashed =
+          CRASH_MOVES.has(a.move) &&
+          (missed || blockedMain || (immune && !isFainted(foe, targetIdx!)))
+        // 공격 후 교체 없음 (pivotFails 와 같은 조건, 지금 필드 기준): 막힘 / 빗나감·실패 / 실패하는 꼬리자르기 / 무효
         const pivotFailed =
-          allBlocked ||
-          missed ||
-          (a.move === 'shedtail' && shedFails(side, userIdx)) ||
-          (targetIdx != null && !a.amount && immuneIdx(side, slot, targetIdx))
+          allBlocked || missed || (a.move === 'shedtail' && shedFails(side, userIdx)) || immune
         const forces = canForceSwitch(side, slot, targetIdx)
         // 아군에게도 가는 기술 (지진·흔들흔들댄스 등): 아군의 방어에도 막힘
         const allyIdx = reachesAlly(a.move) ? allyOf(side, slot) : null
@@ -405,13 +406,9 @@ export function createTurn(
         if (a.move === 'stockpile')
           user.volatiles.stockpile = Math.min(3, (user.volatiles.stockpile || 0) + 1)
         if (a.move === 'focusenergy') user.volatiles.focusenergy = 1
-        // 빗나감·실패: 다음 턴 분함의발구르기·열불내기 2배 (방어로 막힌 것은 아님), 무릎차기류는 최대 HP 1/2 반동 (막혀도)
+        // 빗나감·실패: 다음 턴 분함의발구르기·열불내기 2배 (방어로 막힌 것은 아님), 무릎차기류는 최대 HP 1/2 반동 (막히거나 무효여도)
         user.lastFailed = !!missed
-        if (
-          (missed || blockedMain) &&
-          CRASH_MOVES.has(a.move) &&
-          resolveAt(side, userIdx)?.ability !== 'magicguard'
-        ) {
+        if (crashed && resolveAt(side, userIdx)?.ability !== 'magicguard') {
           const max = maxHp(side, userIdx)
           user.hp =
             side === 'mine'

@@ -134,6 +134,50 @@ describe('utils/recommend', () => {
     expect(o.oppLoss).toBeCloseTo(0.25)
   })
 
+  describe('무릎차기류: 빗나가거나 무효면 쓴 쪽이 잃는 HP (crash)', () => {
+    const crash = { perDealt: 0, onHit: 0, crash: 0.5 }
+    // 공격한 쪽을 내 쪽·상대 쪽에 번갈아 [공격한 쪽 손실, 쓰러짐, 맞는 쪽 손실, 쓰러짐]
+    const both = (h: Hit, hp = 1, foeHp = 1, extra: Partial<Exchange> = {}) => {
+      const m = evaluate(ex({ mine: h, mySelf: crash, myHp: hp, oppHp: foeHp, ...extra }))
+      const o = evaluate(ex({ opp: h, oppSelf: crash, oppHp: hp, myHp: foeHp, ...extra }))
+      const a = [m.myLoss, m.myKo, m.oppLoss, m.oppKo]
+      const z = [o.oppLoss, o.oppKo, o.myLoss, o.myKo]
+      a.forEach((v, i) => expect(z[i]).toBeCloseTo(v, 9))
+      return a
+    }
+    const near = (got: number[], want: number[]) =>
+      want.forEach((v, i) => expect(got[i]).toBeCloseTo(v, 9))
+
+    it('빗나갈 확률만큼. 준 데미지·KO 확률은 그대로', () => {
+      near(both(hit(0.4, 0.6, 0, 0.9)), [0.05, 0, 0.45, 0])
+      near(both(hit(1.2, 1.4, 0.9, 0.9)), [0.05, 0, 0.9, 0.9])
+      const h = hit(0.8, 1.2, 0.45, 0.9)
+      const plain = evaluate(ex({ mine: h }))
+      near(both(h), [0.05, 0, plain.oppLoss, plain.oppKo])
+    })
+
+    it('HP 가 1/2 이하면 빗나갈 확률만큼 쓰러짐', () => {
+      near(both(hit(0.4, 0.4, 0, 0.9), 0.5), [0.05, 0.1, 0.36, 0])
+      near(both(hit(0.4, 0.4, 0, 0.9), 0.51), [0.05, 0, 0.36, 0])
+    })
+
+    it('무효면 늘 잃고, 행동하지 못하거나 맞을 상대가 없으면 잃지 않음', () => {
+      const none = { ...hit(0, 0, 0, 0), immune: true }
+      near(both(none), [0.5, 0, 0, 0])
+      near(both(none, 0.4), [0.4, 1, 0, 0])
+      near(both(none, 1, 1, { myActs: 0.5, oppActs: 0.5 }), [0.25, 0, 0, 0])
+      near(both(none, 1, 0), [0, 0, 0, 0])
+    })
+
+    it('맞으면 생명의구슬·접촉 데미지만, 빗나가면 반동만', () => {
+      const e = evaluate(
+        ex({ mine: hit(0.4, 0.4, 0, 0.9), mySelf: { ...crash, onHit: 0.1 }, myHp: 0.3 }),
+      )
+      expect(e.myLoss).toBeCloseTo(0.9 * 0.1 + 0.1 * 0.3)
+      expect(e.myKo).toBeCloseTo(0.1)
+    })
+  })
+
   it('교체: 설치기 + 상대 공격을 들어오는 포켓몬이 받고, 내 공격은 없음', () => {
     const o = evaluate(
       ex({ switchIn: true, entryChip: 0.125, mine: hit(1, 1, 1), opp: hit(0.2, 0.2) }),
@@ -1255,6 +1299,10 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
     const [m, to] = key.split('>')
     return o.kind === 'move' && o.move === m && (to == null || o.pivotTo === Number(to))
   }
+  const weather =
+    (key: string, cur = 0) =>
+    (s: Mon) =>
+      void Object.assign(s.weather, { key, cur, total: 5 })
   const duel = (b: Battle, my: string | number, foe: string | number) => {
     const r = open(b)
     return r.ranked.find((x) => is(my)(r.options[x.index]!))!.outcomes[r.opp.findIndex(is(foe))]!
@@ -1363,7 +1411,8 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
         moves: moves('flamethrower', 'batonpass'),
       })
       const foe = [chomp('roar', 'dragonclaw')]
-      const want = duel(start([cat, y], foe), 'recover', 'roar')
+      // 다시 나올 때 메가리자몽Y 의 가뭄이 발동
+      const want = duel(start([cat, y], foe, weather('sun')), 'recover', 'roar')
       const r = open(start([y, cat], foe))
       const at = (mega: boolean) =>
         r.ranked.find((x) => {
@@ -1372,6 +1421,144 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
         })!.outcomes[r.opp.findIndex(is('roar'))]!.duel
       expect(at(true)).toBeCloseTo(want, 9)
       expect(at(false)).not.toBeCloseTo(want, 3)
+    })
+
+    // 끌려 나오며 발동한 등장 특성 = 그 특성이 아닌 포켓몬이 끌려 나왔고, 효과는 처음부터 있던 배틀
+    describe('끌려 나온 포켓몬의 등장 특성', () => {
+      // side: 끌려 나오는 쪽. how: 맞는 쪽이 이번 턴 고르는 행동
+      const drag = (
+        side: 'mine' | 'opp',
+        team: TeamSlot[],
+        how: string | number,
+        edit?: (s: Mon) => void,
+        user: Partial<TeamSlot> = {},
+      ) => {
+        const roar = [{ ...chomp('roar', 'dragonclaw'), ...user }]
+        return side === 'opp'
+          ? duel(start(roar, team, edit), 'roar', how)
+          : duel(start(team, roar, edit), how, 'roar')
+      }
+      const sides = ['mine', 'opp'] as const
+      const foeOf = (side: 'mine' | 'opp') => (side === 'mine' ? 'opp' : 'mine')
+      const as = (species: string, ability: string, ...m: string[]) =>
+        slot(species, { ability, moves: moves(...m) })
+      const atk = (side: 'mine' | 'opp', n: number) => (s: Mon) => {
+        s.sides[foeOf(side)].mons[0]!.boosts.atk = n
+      }
+
+      it('위협: 강제 교체를 쓴 쪽의 공격 −1 (양쪽 공통)', () => {
+        const fire = (ability: string) => as('incineroar', ability, 'flareblitz', 'batonpass')
+        for (const side of sides) {
+          const got = drag(side, [lax(), fire('intimidate')], 'recover')
+          expect(got).toBeCloseTo(drag(side, [lax(), fire('blaze')], 'recover', atk(side, -1)), 9)
+          expect(got).not.toBeCloseTo(drag(side, [lax(), fire('blaze')], 'recover'), 3)
+          // 정신력이면 그대로, 오기면 +1
+          const with2 = (ability: string, inAb: string, n = 0) =>
+            drag(side, [lax(), fire(inAb)], 'recover', atk(side, n), { ability })
+          expect(with2('innerfocus', 'intimidate')).toBeCloseTo(with2('innerfocus', 'blaze'), 9)
+          expect(with2('defiant', 'intimidate')).toBeCloseTo(with2('defiant', 'blaze', 1), 9)
+        }
+      })
+
+      it('날씨·필드: 끌려 나온 경우에만 바뀜', () => {
+        const cases = [
+          ['charizard', 'drought', 'blaze', 'flamethrower', weather('sun')],
+          ['pelipper', 'drizzle', 'keeneye', 'surf', weather('rain')],
+          [
+            'raichu',
+            'electricsurge',
+            'static',
+            'thunderbolt',
+            (s: Mon) => void Object.assign(s.terrain, { key: 'electric', cur: 0, total: 5 }),
+          ],
+        ] as const
+        for (const side of sides)
+          for (const [species, ability, plain, move, on] of cases) {
+            // 땅 타입에 전기는 통하지 않아서 상대는 한카리아스 대신 잠만보
+            const user = lax({ moves: moves('roar', 'bodyslam') })
+            const got = drag(side, [cat, as(species, ability, move)], 'recover', undefined, user)
+            const want = drag(side, [cat, as(species, plain, move)], 'recover', on, user)
+            const none = drag(side, [cat, as(species, plain, move)], 'recover', undefined, user)
+            expect(got).toBeCloseTo(want, 9)
+            expect(got).not.toBeCloseTo(none, 3)
+          }
+      })
+
+      it('후보가 여럿이면 그 포켓몬이 나온 경우에만 적용', () => {
+        const sun = as('charizard', 'drought', 'flamethrower')
+        const fire = as('incineroar', 'intimidate', 'flareblitz')
+        for (const side of sides) {
+          const one = (x: TeamSlot) => drag(side, [lax(), x], 'recover')
+          expect(drag(side, [lax(), sun, fire], 'recover')).toBeCloseTo(
+            (one(sun) + one(fire)) / 2,
+            9,
+          )
+        }
+      })
+
+      it('이미 켜져 있던 같은 날씨는 남은 턴 그대로 (이번 턴에 끝남)', () => {
+        const sun = (ability: string) => as('charizard', ability, 'flamethrower')
+        for (const side of sides) {
+          const at = (ability: string, cur: number) =>
+            drag(side, [lax(), sun(ability)], 'recover', weather('sun', cur))
+          expect(at('drought', 4)).toBeCloseTo(at('blaze', 4), 9)
+          expect(at('drought', 3)).not.toBeCloseTo(at('drought', 4), 3)
+        }
+      })
+
+      it('이번 턴 교체·배턴터치로 바뀐 뒤 끌려 나와도 (물러난 포켓몬은 다시 발동)', () => {
+        const back = (ability: string) => as('incineroar', ability, 'flareblitz', 'batonpass')
+        const sun = (ability: string) => as('charizard', ability, 'flamethrower', 'batonpass')
+        for (const side of sides)
+          for (const how of [1, 'batonpass']) {
+            // 처음 나올 때 이미 발동한 것은 없앤 뒤
+            expect(drag(side, [back('intimidate'), lax()], how, atk(side, 0))).toBeCloseTo(
+              drag(side, [back('blaze'), lax()], how, atk(side, -1)),
+              9,
+            )
+            expect(drag(side, [sun('drought'), lax()], how, weather(''))).toBeCloseTo(
+              drag(side, [sun('blaze'), lax()], how, weather('sun')),
+              9,
+            )
+          }
+      })
+
+      it('대기 포켓몬으로 바꿔 받을 여지와 두 턴 앞에도 같은 날씨·랭크로', () => {
+        const at = (
+          side: 'mine' | 'opp',
+          x: TeamSlot,
+          edit?: (s: Mon) => void,
+          depth: 1 | 2 = 1,
+        ) => {
+          const roar = [chomp('roar', 'dragonclaw'), zard]
+          const team = [lax(), x]
+          const b = side === 'opp' ? start(roar, team, edit) : start(team, roar, edit)
+          useRecWeights().set('bench', 0.5)
+          useRecWeights().set('oppSwitch', 0)
+          useRecWeights().setDepth(depth)
+          const r = open(b)
+          expect(r.depth).toBeGreaterThanOrEqual(depth)
+          const [my, foe] = side === 'opp' ? ['roar', 'recover'] : ['recover', 'roar']
+          return r.ranked.find((o) => is(my)(r.options[o.index]!))!.outcomes[
+            r.opp.findIndex(is(foe))
+          ]!.score
+        }
+        const sun = (ability: string) => as('charizard', ability, 'flamethrower')
+        const fire = (ability: string) => as('incineroar', ability, 'flareblitz')
+        for (const side of sides)
+          for (const depth of [1, 2] as const) {
+            expect(at(side, sun('drought'), undefined, depth)).toBeCloseTo(
+              at(side, sun('blaze'), weather('sun'), depth),
+              6,
+            )
+            // 두 턴 앞에서는 또 끌려 나오며 다시 발동할 수 있어서 방향만
+            const got = at(side, fire('intimidate'), undefined, depth)
+            if (depth === 1)
+              expect(got).toBeCloseTo(at(side, fire('blaze'), atk(side, -1), depth), 6)
+            const gain = got - at(side, fire('blaze'), undefined, depth)
+            expect(side === 'mine' ? gain : -gain).toBeGreaterThan(0.005)
+          }
+      })
     })
 
     it('들어온 포켓몬에게 통하지 않으면 끌려 나오지 않음', () => {
@@ -1493,6 +1680,367 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       const r = open(b)
       expect(r.ranked.find((x) => is(1)(r.options[x.index]!))!.summary.next!.mi).toBe(0)
       expect(r.ranked.find((x) => is('batonpass')(r.options[x.index]!))!.summary.next!.mi).toBe(0)
+    })
+  })
+
+  // 쓰는 쪽을 내 쪽·상대 쪽에 번갈아 [쓴 쪽이 잃은 HP, 쓰러짐]
+  describe('무릎차기류의 반동', () => {
+    const lop = (x: Partial<TeamSlot> = {}) =>
+      slot('lopunny', { ...jolly, moves: moves('highjumpkick', 'return'), ...x })
+    const ghost = slot('gengar', { moves: moves('shadowball', 'protect', 'recover') })
+    const guard = slot('snorlax', { moves: moves('protect', 'spikyshield', 'recover') })
+    const kick = (
+      side: 'mine' | 'opp',
+      user: TeamSlot,
+      foe: TeamSlot[],
+      how: string | number,
+      edit?: (s: Mon) => void,
+    ) => {
+      const b = side === 'mine' ? start([user], foe, edit) : start(foe, [user], edit)
+      const r = open(b)
+      const [my, opp] = side === 'mine' ? ['highjumpkick', how] : [how, 'highjumpkick']
+      const o = r.ranked.find((x) => is(my)(r.options[x.index]!))!.outcomes[
+        r.opp.findIndex(is(opp))
+      ]!
+      const max = b.maxHp(side, 0)
+      return {
+        loss: side === 'mine' ? o.myLoss : o.oppLoss,
+        ko: side === 'mine' ? o.myKo : o.oppKo,
+        half: Math.floor(max / 2) / max,
+      }
+    }
+    const sides = ['mine', 'opp'] as const
+
+    it('무효(고스트)·교체로 들어온 고스트·방어에 막히면 최대 HP 1/2', () => {
+      for (const side of sides) {
+        for (const [foe, how] of [
+          [[ghost], 'recover'],
+          [[lax(), ghost], 1],
+          [[guard], 'protect'],
+          [[ghost], 'protect'],
+        ] as const) {
+          const got = kick(side, lop(), [...foe], how)
+          expect(got.loss).toBeCloseTo(got.half, 9)
+          expect(got.ko).toBe(0)
+        }
+        // 최대 HP 가 홀수면 내림
+        const odd = (hp: number) => kick(side, lop({ sp: { ...jolly.sp, hp } }), [ghost], 'recover')
+        const got = [odd(0), odd(1)]
+        if (side === 'mine') expect(got.some((x) => x.half < 0.5)).toBe(true)
+        for (const x of got) expect(x.loss).toBeCloseTo(x.half, 9)
+        // 니들가드의 1/8 도 같이
+        const spiky = kick(side, lop(), [guard], 'spikyshield')
+        expect(spiky.loss).toBeCloseTo(spiky.half + 1 / 8, 9)
+      }
+    })
+
+    it('빗나갈 확률(10%)만큼, 노가드면 없음. 매직가드면 무효여도 없음', () => {
+      for (const side of sides) {
+        const miss = kick(side, lop(), [lax()], 'recover')
+        expect(miss.loss).toBeCloseTo(0.1 * miss.half, 9)
+        expect(kick(side, lop({ ability: 'noguard' }), [lax()], 'recover').loss).toBeCloseTo(0, 9)
+        for (const foe of [ghost, guard])
+          for (const how of foe === ghost ? ['recover'] : ['protect', 'spikyshield'])
+            expect(kick(side, lop({ ability: 'magicguard' }), [foe], how).loss).toBeCloseTo(0, 9)
+      }
+    })
+
+    it('HP 가 1/2 이하면 쓰러짐 (무효면 늘, 빗나갈 확률만큼)', () => {
+      const low = (side: 'mine' | 'opp') => (s: Mon) => {
+        const m = s.sides[side].mons[0]!
+        m.hp = Math.floor(m.hp * 0.4)
+      }
+      for (const side of sides) {
+        expect(kick(side, lop(), [ghost], 'recover', low(side)).ko).toBeCloseTo(1, 9)
+        expect(kick(side, lop(), [guard], 'protect', low(side)).ko).toBeCloseTo(1, 9)
+        expect(kick(side, lop(), [lax()], 'recover', low(side)).ko).toBeCloseTo(0.1, 9)
+      }
+    })
+
+    it('턴 뒤 맞대결에서도 빗나갈 확률만큼 잃음', () => {
+      const at = (ability: string) => {
+        // 이번 턴에는 쓰지 않고, 다음 턴부터 쓸 때의 몫만
+        const user = lop({ ability, moves: moves('highjumpkick', 'recover') })
+        return [
+          duel(start([user], [lax()]), 'recover', 'recover'),
+          -duel(start([lax()], [user]), 'recover', 'recover'),
+        ]
+      }
+      const guard = at('magicguard')
+      at('limber').forEach((v, i) => expect(v).toBeLessThan(guard[i]! - 0.01))
+    })
+  })
+
+  // 메가진화하며 발동한 특성 = 그 효과가 처음부터 있던 배틀. user 를 내 쪽·상대 쪽에 번갈아
+  describe('메가진화하며 발동하는 특성', () => {
+    const sides = ['mine', 'opp'] as const
+    type Side = (typeof sides)[number]
+    const foeOf = (side: Side): Side => (side === 'mine' ? 'opp' : 'mine')
+    const as = (species: string, x: Partial<TeamSlot>, ...m: string[]) =>
+      slot(species, { ...jolly, ...x, moves: moves(...m) })
+    const megaY = as('charizard', { item: 'charizarditey' }, 'flamethrower', 'recover', 'uturn')
+    const terrain = (key: string) => (s: Mon) =>
+      void Object.assign(s.terrain, { key, cur: 0, total: 5 })
+    const atk = (side: Side, n: number) => (s: Mon) => {
+      s.sides[side].mons[0]!.boosts.atk = n
+    }
+    // [쓴 쪽이 준·받은 데미지, 턴 뒤 맞대결, 먼저 움직일 확률, 점수] (쓴 쪽 기준 부호)
+    const run = (
+      side: Side,
+      user: TeamSlot[],
+      foe: TeamSlot[],
+      move: string | number,
+      how: string | number,
+      edit?: (s: Mon) => void,
+      x: { mega?: boolean; set?: () => void } = {},
+    ) => {
+      const b = side === 'mine' ? start(user, foe, edit) : start(foe, user, edit)
+      x.set?.()
+      const r = open(b)
+      const mega = x.mega ?? true
+      const [my, opp] = side === 'mine' ? [move, how] : [how, move]
+      // 이미 메가진화한 포켓몬은 선택지가 한 가지
+      const rows = r.ranked.filter((o) => is(my)(r.options[o.index]!))
+      const cols = r.opp.map((o, i) => ({ o, i })).filter(({ o }) => is(opp)(o))
+      const megaOf = (y: MineOption) => y.kind === 'move' && y.mega
+      const row =
+        (side === 'mine' && rows.find((o) => megaOf(r.options[o.index]!) === mega)) || rows[0]!
+      const delayed = ({ o }: (typeof cols)[number]) => o.kind === 'move' && !!o.noMega
+      const col = ((side === 'opp' && cols.find((o) => delayed(o) !== mega)) || cols[0]!).i
+      const o = row.outcomes[col]!
+      const k = side === 'mine' ? 1 : -1
+      const [dealt, taken] = side === 'mine' ? [o.oppLoss, o.myLoss] : [o.myLoss, o.oppLoss]
+      return [dealt, taken, k * o.duel, k * (o.pFirst - 0.5), k * o.score]
+    }
+    const same = (a: number[], z: number[], digits = 9) =>
+      a.forEach((v, i) => expect(v).toBeCloseTo(z[i]!, digits))
+
+    it('날씨·필드: 이번 턴 공격과 턴 뒤에 반영, 미루면 없음', () => {
+      const raichu = as('raichu', { item: 'raichunitex' }, 'thunderbolt')
+      for (const side of sides)
+        for (const [user, move, on] of [
+          [megaY, 'flamethrower', weather('sun')],
+          [raichu, 'thunderbolt', terrain('electric')],
+        ] as const) {
+          const got = run(side, [user], [lax()], move, 'bodyslam')
+          same(got, run(side, [user], [lax()], move, 'bodyslam', on))
+          const late = run(side, [user], [lax()], move, 'bodyslam', undefined, { mega: false })
+          const lateOn = run(side, [user], [lax()], move, 'bodyslam', on, { mega: false })
+          expect(late[0]).toBeLessThan(lateOn[0]! - 0.02)
+        }
+    })
+
+    it('위협: 상대의 공격 −1 (정신력이면 그대로)', () => {
+      const mane = as('manectric', { item: 'manectite' }, 'thunderbolt')
+      for (const side of sides) {
+        const foe = (ability: string) => [lax({ ability })]
+        const got = run(side, [mane], foe('immunity'), 'thunderbolt', 'bodyslam')
+        const calm = foe('innerfocus')
+        same(got, run(side, [mane], calm, 'thunderbolt', 'bodyslam', atk(foeOf(side), -1)))
+        expect(got[1]).toBeLessThan(run(side, [mane], calm, 'thunderbolt', 'bodyslam')[1]! - 0.02)
+      }
+    })
+
+    it('교체가 먼저: 들어온 잔비 뒤에 가뭄이 남고, 들어온 포켓몬이 위협을 받음', () => {
+      const mane = as('manectric', { item: 'manectite' }, 'thunderbolt')
+      const bird = (ability: string) => as('pelipper', { ability }, 'surf')
+      for (const side of sides) {
+        same(
+          run(side, [megaY], [lax(), bird('drizzle')], 'flamethrower', 1),
+          run(side, [megaY], [lax(), bird('keeneye')], 'flamethrower', 1, weather('sun')),
+        )
+        const into = (ability: string) =>
+          run(side, [mane], [cat, lax({ ability })], 'thunderbolt', 1)[2]!
+        expect(into('immunity')).toBeGreaterThan(into('innerfocus') + 0.005)
+      }
+    })
+
+    it('둘 다 메가진화하면 느린 쪽(트릭룸이면 빠른 쪽)의 날씨가 남음', () => {
+      const tar = as('tyranitar', { ability: 'unnerve', item: 'tyranitarite' }, 'crunch')
+      // 한쪽은 이미 메가진화한 배틀 (그쪽 특성은 지금 발동하지 않음)
+      const done = (side: Side) => (s: Mon) =>
+        void Object.assign(s.sides[side].mons[0]!, { megaOn: true, megaUsed: true })
+      const room = (s: Mon) => void (s.rooms.trickroom = { cur: 0, total: 5 })
+      for (const side of sides) {
+        const at = (edit?: (s: Mon) => void) =>
+          run(side, [megaY], [tar], 'flamethrower', 'crunch', edit)
+        same(at(), at(done(side)))
+        same(
+          at(room),
+          at((s) => {
+            room(s)
+            done(foeOf(side))(s)
+          }),
+        )
+        expect(at(room)[0]).toBeGreaterThan(at()[0]! + 0.02)
+      }
+    })
+
+    it('스피드: 새 쾌청에 엽록소는 빨라지고, 메가이상해꽃(두꺼운지방)은 그대로', () => {
+      for (const side of sides)
+        for (const item of ['', 'venusaurite']) {
+          const saur = as('venusaur', { ability: 'chlorophyll', item }, 'sludgebomb')
+          const at = (edit?: (s: Mon) => void) =>
+            run(side, [megaY], [saur], 'flamethrower', 'sludgebomb', (s) => {
+              s.sides.opp.mons[0]!.abilityKnown = true
+              edit?.(s)
+            })
+          same(at(), at(weather('sun')))
+          if (item) expect(at()[3]).toBeGreaterThan(-0.4)
+          else expect(at()[3]).toBeCloseTo(-0.5, 9)
+        }
+    })
+
+    it('아직 메가진화하지 않은 포켓몬도 턴 뒤 맞대결에서는 발동하는 것으로', () => {
+      for (const side of sides) {
+        // 교체로 들어온 뒤
+        const into = (edit?: (s: Mon) => void) =>
+          run(side, [cat, megaY], [lax()], 1, 'recover', edit)
+        expect(into()[2]).toBeCloseTo(into(weather('sun'))[2]!, 9)
+        // 교체기로 들어온 뒤, 다른 포켓몬이 이미 메가진화했으면 못 함
+        const chomped = as('garchomp', { item: 'garchompite' }, 'dragonclaw')
+        const turn = as('incineroar', { ability: 'blaze' }, 'uturn')
+        const pivot = (used: boolean, edit?: (s: Mon) => void) =>
+          run(
+            side,
+            [turn, megaY, chomped],
+            [lax()],
+            'uturn>1',
+            'recover',
+            (s) => {
+              if (used) s.sides[side].mons[2]!.megaUsed = true
+              edit?.(s)
+            },
+            { mega: false },
+          )
+        if (side === 'mine') {
+          expect(pivot(false)[2]).toBeGreaterThan(pivot(true)[2]! + 0.01)
+        }
+      }
+    })
+
+    it('쓰러진 뒤 교체: 상대가 곧 메가진화할 날씨를 반영', () => {
+      const at = (edit?: (s: Mon) => void) => {
+        const b = start([cat, lax()], [megaY], (s) => {
+          s.sides.mine.mons[0]!.hp = 0
+          edit?.(s)
+        })
+        const r = open(b)
+        expect(r.mode).toBe('replace')
+        return r.ranked[0]!.summary.duel
+      }
+      expect(at()).toBeCloseTo(at(weather('sun')), 9)
+    })
+
+    it('이번 턴 메가진화하면 대기 포켓몬은 더 메가진화하지 못하는 것으로', () => {
+      const chomped = as('garchomp', { item: 'garchompite' }, 'dragonclaw')
+      const set = () => useRecWeights().set('bench', 0.5)
+      for (const side of sides) {
+        const at = (item: string) =>
+          run(
+            side,
+            [megaY, { ...chomped, item }],
+            [as('garchomp', {}, 'rockslide', 'recover')],
+            'flamethrower',
+            'recover',
+            undefined,
+            { set },
+          )
+        // 메가스톤은 도구 효과가 없어서 도구 없음과 같음
+        same(at('garchompite'), at(''))
+      }
+    })
+
+    it('메가진화할 수 있는 포켓몬이 교체로 물러나면 발동하지 않음', () => {
+      for (const side of sides) {
+        const at = (item: string) => run(side, [{ ...megaY, item }, cat], [lax()], 1, 'bodyslam')
+        same(at('charizarditey'), at(''))
+      }
+    })
+
+    it('메가진화하고 교체기로 물러난 포켓몬이 끌려 나오면 메가 폼의 위협이 한 번 더', () => {
+      const mane = as('manectric', { item: 'manectite' }, 'voltswitch', 'thunderbolt')
+      const foe = (ability: string) => [lax({ ability, moves: moves('roar', 'bodyslam') })]
+      for (const side of sides) {
+        const at = (ability: string, n: number, depth = 1) =>
+          run(side, [mane, cat], foe(ability), 'voltswitch>1', 'roar', atk(foeOf(side), n), {
+            set: () => useRecWeights().setDepth(depth as 1 | 2),
+          })
+        same(at('immunity', 0), at('innerfocus', -2))
+        expect(at('immunity', 0)[2]).toBeGreaterThan(at('innerfocus', -1)[2]! + 0.005)
+        // 다음 턴에도 메가 폼 그대로 (랭크 하한에서 비교 → 다음 턴에 또 끌려 나오는 위협의 영향 없음)
+        same(at('immunity', -4, 2), at('innerfocus', -6, 2), 6)
+      }
+    })
+
+    // 상대 선두가 이번 턴 how 를 한 뒤, 다음 턴에 나올 수 있는 한카리아스가 메가진화할 수 있는지
+    it('두 턴 앞: 상대가 메가진화했을 때만 다음 턴의 메가진화 기회가 없어짐', () => {
+      // 비중이 작은 선택지는 두 턴 앞을 보지 않으므로 볼 선택지가 충분히 쓰이게
+      const at = (item: string, last: string, how: string | number, mega: boolean) =>
+        run(
+          'opp',
+          [
+            as('lucario', { item }, 'batonpass'),
+            lax({ moves: moves('batonpass', 'bodyslam') }),
+            as('garchomp', { item: last }, 'dragonclaw'),
+          ],
+          [lax({ moves: moves('recover', 'bodyslam') })],
+          how,
+          'recover',
+          undefined,
+          {
+            mega,
+            set: () => {
+              useRecWeights().set('oppSwitch', typeof how === 'number' ? 1 : 0)
+              useRecWeights().setDepth(2)
+            },
+          },
+        )[4]!
+      const kept = at('', 'garchompite', 'batonpass>1', false)
+      const used = at('lucarionite', '', 'batonpass>1', true)
+      expect(at('lucarionite', 'garchompite', 'batonpass>1', false)).toBeCloseTo(kept, 6)
+      expect(at('lucarionite', 'garchompite', 'batonpass>1', true)).toBeCloseTo(used, 6)
+      expect(Math.abs(kept - used)).toBeGreaterThan(0.002)
+      // 교체로 물러나면 기회가 남음 = 한카리아스의 메가스톤이 의미가 있음
+      const swap = (last: string) => at('lucarionite', last, 1, true)
+      expect(Math.abs(swap('garchompite') - swap(''))).toBeGreaterThan(0.002)
+    })
+
+    it('메가진화한 뒤에는 메가 폼의 특성으로 위협을 받음 (정신력 → 적응력)', () => {
+      const luca = (ability: string) =>
+        as('lucario', { ability, item: 'lucarionite' }, 'ironhead', 'recover')
+      const fire = as('incineroar', { ability: 'intimidate' }, 'knockoff')
+      const foe = [as('scizor', { ability: 'technician' }, 'uturn'), fire]
+      for (const side of sides) {
+        const at = (ability: string, how: string | number) =>
+          run(side, [luca(ability)], foe, 'recover', how)[2]!
+        // 교체기는 메가진화 뒤, 교체는 메가진화 전
+        expect(at('innerfocus', 'uturn>1')).toBeCloseTo(at('justified', 'uturn>1'), 9)
+        expect(at('innerfocus', 1)).toBeGreaterThan(at('justified', 1) + 0.005)
+      }
+    })
+
+    it('두 턴 앞: 다음 턴에 메가진화해도 반영', () => {
+      const set = () => {
+        useRecWeights().set('oppSwitch', 0)
+        useRecWeights().setDepth(2)
+      }
+      for (const side of sides) {
+        const at = (edit?: (s: Mon) => void) =>
+          run(
+            side,
+            [cat, megaY],
+            [lax({ moves: moves('recover') })],
+            'batonpass>1',
+            'recover',
+            edit,
+            {
+              mega: side === 'opp',
+              set,
+            },
+          )
+        same(at(), at(weather('sun')), 6)
+      }
     })
   })
 

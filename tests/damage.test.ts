@@ -373,6 +373,12 @@ const cases: Case[] = [
     move: 'bravebird',
   },
   {
+    name: '이판사판 무릎차기류 (빗나갈 때 다치는 기술도 1.2배)',
+    atk: { species: 'rhyperior', sp: { atk: MAX }, ability: 'reckless' },
+    def: { species: 'snorlax' },
+    move: 'supercellslam',
+  },
+  {
     name: '우격다짐 부가효과 기술',
     atk: { species: 'feraligatr', sp: { atk: MAX }, ability: 'sheerforce' },
     def: { species: 'garchomp' },

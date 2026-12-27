@@ -463,6 +463,44 @@ describe('행동으로 인한 교체 / 빗나감 / 더블 광역기 / 조건부 
     expect(mon(b, 'mine', 0).lastFailed).toBe(true)
     expect(b.attackOpts('mine', 0, 'stompingtantrum').lastMoveFailed).toBe(true)
   })
+  it('무효인 무릎차기도 최대 HP 1/2 반동 (양쪽 공통, 데미지를 입력했으면 맞은 것)', () => {
+    const go = (
+      user: 'mine' | 'opp',
+      foe: string,
+      x: { ability?: string; amount?: number; down?: boolean; missed?: boolean } = {},
+    ) => {
+      resetNuxtState()
+      const kicker = slot('medicham', x.ability ? { ability: x.ability } : {})
+      const b = setup(
+        'single',
+        user === 'mine' ? [kicker] : [slot(foe), slot('garchomp')],
+        user === 'mine' ? [slot(foe), slot('garchomp')] : [kicker],
+      )
+      b.sendOut('opp', 0, 0)
+      const other = user === 'mine' ? 'opp' : 'mine'
+      // 상대가 먼저 추억의선물로 쓰러짐
+      if (x.down) moveAction(b, other, 0, 'memento')
+      S(b).observedOrder = other
+      moveAction(b, user, 0, 'highjumpkick', x.amount)
+      S(b).actions[user][0]!.missed = !!x.missed
+      b.executeTurn()
+      expect(S(b).turn).toBe(2)
+      expect(mon(b, other, 0).hp === 0).toBe(!!x.down)
+      const max = b.maxHp(user, 0)
+      const lost = user === 'mine' ? max - mon(b, 'mine', 0).hp : 100 - mon(b, 'opp', 0).hp
+      const half = Math.floor(max / 2)
+      return lost / (user === 'mine' ? half : (half / max) * 100)
+    }
+    for (const user of ['mine', 'opp'] as const) {
+      // 상대 HP 는 정수 % 라서 조금 다름
+      expect(go(user, 'gengar')).toBeCloseTo(1, 1)
+      expect(go(user, 'gengar', { missed: true })).toBeCloseTo(1, 1) // 두 번 잃지 않음
+      expect(go(user, 'garchomp')).toBe(0)
+      expect(go(user, 'gengar', { ability: 'magicguard' })).toBe(0)
+      expect(go(user, 'gengar', { amount: 20 })).toBe(0)
+      expect(go(user, 'gengar', { down: true })).toBe(0)
+    }
+  })
   it('더블 광역기: 두 상대에게 각각 입력한 피해를 적용', () => {
     const b = setup(
       'double',

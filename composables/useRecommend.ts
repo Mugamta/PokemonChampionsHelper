@@ -8,8 +8,8 @@
 //   - 상대 배분은 추정 범위의 양 끝, 도구는 확정 전이면 선출 화면 도구(추측)로 계산
 //   - 메가진화할 수 있으면 메가진화한다고 보고 계산 (상대도 마찬가지)
 //   - 반영: 행동 불가(잠듦·얼음·반동·마비·혼란·헤롱헤롱), 풀죽음(속이기는 나온 첫 턴만), 잠듦·화상·마비·독(변화기 + 부가효과 확률),
-//     반동·흡수·생명의구슬, 방어(접촉 반응 포함)·와이드가드·패스트가드, 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
-//     날씨·필드·트릭룸·순풍(기술·등장 특성), 앙코르, 도발, 하품, 대타, 씨뿌리기, 탁쳐서떨구기, 등장 시 위협, 턴 끝 회복·데미지
+//     반동(무릎차기류 포함)·흡수·생명의구슬, 방어(접촉 반응 포함)·와이드가드·패스트가드, 회복기, 벽, 설치기, 교체기, 구애 도구 고정, 기습(상대가 변화기·교체면 실패),
+//     날씨·필드·트릭룸·순풍(기술·등장 특성·메가진화), 앙코르, 도발, 하품, 대타, 씨뿌리기, 탁쳐서떨구기, 위협(등장·메가진화), 턴 끝 회복·데미지
 //   - 두 턴 앞 (depth 2): 이번 턴이 끝난 상태(Ctx)에서 다음 턴을 한 번 더 같은 방식으로 계산해, 맞대결 전망 대신 그 최선값을 더한다
 //   - 데이터에 효과가 없는 기술(잠자기·저주·아픔나누기·울부짖기 등)은 specialOf 에서 직접
 //   - 보지 않는 것: 나머지 특수 상태, 세 턴 이상 앞의 수읽기
@@ -21,6 +21,7 @@ import type { useBattle } from '~/composables/useBattle'
 import { useTeamCalc, type Cell } from '~/composables/useTeamCalc'
 import { useRegulation } from '~/composables/useRegulation'
 import {
+  CRASH_MOVES,
   calcDamage,
   hasSecondary,
   hitInfo,
@@ -357,6 +358,7 @@ export interface DoublesRecommendation {
 interface View {
   idx: number
   mega: boolean
+  evolved?: boolean // 계산 안에서 메가진화함 (특성이 메가 폼의 것). mega 인데 없으면 아직 할 수 있는 것
   boosts: BoostTable
   status: Status
   screens?: ScreenKey[] // 이번 턴 새로 친 벽 (그 진영이 맞을 때)
@@ -407,6 +409,7 @@ interface Ctx {
   oppActs: number
   megaMine: boolean // 그 진영이 아직 메가진화할 수 있음
   megaOpp: boolean
+  megaNow?: { side: BattleSide; ability: string }[] // 이번 턴 메가진화한 쪽과 그 특성 (발동한 순서)
   hz?: Hazards // 진영별 설치기 (없으면 배틀 상태) — 두 턴 앞에서 이번 턴에 깔거나 치운 것
   cover?: Partial<Record<BattleSide, string>> // 더블: 이번 턴 그 진영의 아군이 먼저 세운 와이드가드·패스트가드
 }
@@ -451,6 +454,7 @@ interface NextCase {
   myHp?: number
   oi?: number
   oppHp?: number
+  env?: Env // 끌려 나온 포켓몬의 등장 특성으로 바뀐 날씨·필드 (없으면 그대로)
 }
 // 데이터에 효과가 없는 변화기 등을 직접 반영한 것 (specialOf)
 interface Special {
@@ -589,9 +593,14 @@ export function useRecommend(b: Battle) {
     return { atk: -1 }
   }
 
-  // 상대의 등장 위협을 받은 뒤 (대타 뒤에 있으면 받지 않음)
+  // 메가 폼으로 보고 있으면 메가 폼의 특성 / 지금 실제로 가진 특성 (메가진화할 수 있지만 아직이면 메가 전 특성)
+  const formAbility = (side: BattleSide, v: View) =>
+    resolveAt(side, v.idx, v.mega || undefined)?.ability || ''
+  const liveAbility = (side: BattleSide, v: View) =>
+    v.evolved ? formAbility(side, v) : abilityOf(side, v.idx)
+  // 상대의 위협을 받은 뒤 (대타 뒤에 있으면 받지 않음)
   const intimidated = (side: BattleSide, v: View): View =>
-    v.sub ? v : { ...v, boosts: addBoosts(v.boosts, intimidateDelta(abilityOf(side, v.idx))) }
+    v.sub ? v : { ...v, boosts: addBoosts(v.boosts, intimidateDelta(liveAbility(side, v))) }
 
   // 상대 때문에 공격이 1 떨어질 때 (위협이 아닌 경우: 킹실드)
   const foeAtkDrop = (ability: string): Partial<Record<BoostKey, number>> => {
@@ -1098,7 +1107,8 @@ export function useRecommend(b: Battle) {
     }
     return null
   }
-  // 막힌 접촉 공격을 한 쪽(v)이 받는 것: 킹실드 = 공격 −1, 니들가드 = HP (chip), 토치카 = 독. acts: 그 포켓몬이 행동할 확률
+  // 막힌 공격을 한 쪽(v)이 받는 것: 무릎차기류 = HP 1/2, 접촉이면 킹실드 = 공격 −1, 니들가드 = HP, 토치카 = 독 (HP 는 chip).
+  //   acts: 그 포켓몬이 행동할 확률
   //   onSelf = 공격한 쪽, onGuard = 방어한 쪽 (미러아머가 되돌린 공격 −1)
   const guardReactionOf = (k: Blocked, v: View, acts: number) => {
     const out: { chip: number; onSelf: Effect; onGuard: Effect } = {
@@ -1110,8 +1120,9 @@ export function useRecommend(b: Battle) {
     const c = oneC(k.side, v, true)
     // 기습·카운터류는 상대가 방어하면 닿기 전에 실패
     if (!move || !c || SUCKER_MOVES.has(k.move) || REVENGE_MOVES.has(k.move)) return out
+    out.chip = crashOf(k.move, c, maxHp(k.side, v.idx))
     const r = guardReaction(k.guard, move, c.ability)
-    if (r === 'damage' && c.ability !== 'magicguard') out.chip = SPIKY_SHIELD_CHIP
+    if (r === 'damage' && c.ability !== 'magicguard') out.chip += SPIKY_SHIELD_CHIP
     else if (r === 'atk') {
       if (c.ability === 'mirrorarmor') out.onGuard = { p: acts, patch: {}, delta: { atk: -1 } }
       else out.onSelf = { p: acts, patch: {}, delta: foeAtkDrop(c.ability) }
@@ -1308,6 +1319,11 @@ export function useRecommend(b: Battle) {
   const tickPerish = (v: View): View => (v.perish ? { ...v, perish: v.perish - 1 } : v)
 
   // ── 반동 · 흡수 · 생명의구슬 ─────────────
+  // 무릎차기류가 빗나가거나 무효이거나 막혔을 때 잃는 HP: 최대 HP 1/2 (내림, 매직가드 제외)
+  const crashOf = (moveId: string, atk: Combatant, atkMax: number) =>
+    CRASH_MOVES.has(moveId) && atk.ability !== 'magicguard' && atkMax > 0
+      ? Math.floor(atkMax / 2) / atkMax
+      : 0
   // def: 맞는 쪽 (울퉁불퉁멧·까칠한피부·철가시 — 접촉 공격이면 맞힐 때 공격한 쪽이 잃음)
   const selfOf = (
     moveId: string,
@@ -1334,7 +1350,8 @@ export function useRecommend(b: Battle) {
     )
       onHit += 0.1
     onHit += punish
-    return perDealt || onHit ? { perDealt, onHit } : undefined
+    const crash = crashOf(moveId, atk, atkMax)
+    return perDealt || onHit || crash ? { perDealt, onHit, ...(crash ? { crash } : {}) } : undefined
   }
   // 접촉 공격을 맞힌 쪽이 잃는 HP (공격한 쪽 최대 HP 비율). 매직가드·방진장갑(protectivepads)·원격(longreach)이면 없음
   function contactPunish(move: Move, atk: Combatant, def: Combatant | null | undefined) {
@@ -1472,7 +1489,7 @@ export function useRecommend(b: Battle) {
   // 지금 상태(speedOf 기준) 대비 그 시점 스피드 배율: 랭크·새 마비·새 순풍·바뀐 날씨/필드의 스피드 특성
   const speedScale = (side: BattleSide, v: View, env: Env) => {
     const m = mon(side, v.idx)
-    const ab = abilityOf(side, v.idx)
+    const ab = formAbility(side, v)
     const now = envNow()
     const wx = (e: Env) =>
       (WEATHER_SPEED[ab] && WEATHER_SPEED[ab] === e.weather) ||
@@ -1505,6 +1522,38 @@ export function useRecommend(b: Battle) {
     return firstChance(my, span, guessRaw * k, env.trickRoom)
   }
 
+  // ── 메가진화 ─────────────
+  // 메가진화할 수 있어서 메가 폼으로 보고 있지만 아직 하지 않음
+  const megaDue = (side: BattleSide, v: View) => v.mega && !v.evolved && canMegaEvolve(side, v.idx)
+  // who 가 메가진화한 뒤: 메가 폼의 특성이 등장할 때처럼 발동 (날씨·필드·위협). 둘 다면 빠른 쪽부터라 느린 쪽의 날씨가 남음
+  const evolve = (mv: View, ov: View, mi0: number, env: Env, who: BattleSide[]) => {
+    const base = (v: View): View => ({ ...v, mega: false })
+    const order =
+      who.length > 1 && firstOf(base(mv), base(ov), mi0, env) < 0.5 ? [...who].reverse() : who
+    const out = { mv, ov, env, megaNow: [] as NonNullable<Ctx['megaNow']> }
+    for (const side of order) {
+      const [me, foe, foeSide] =
+        side === 'mine' ? (['mv', 'ov', 'opp'] as const) : (['ov', 'mv', 'mine'] as const)
+      out[me] = { ...out[me], evolved: true }
+      const ability = formAbility(side, out[me])
+      out.env = envWith(out.env, ability)
+      if (ability === 'intimidate') out[foe] = intimidated(foeSide, out[foe])
+      out.megaNow.push({ side, ability })
+    }
+    return out
+  }
+  const megaedNow = (c: Ctx, side: BattleSide) => !!c.megaNow?.some((x) => x.side === side)
+  // 이번 턴 메가진화를 정한 뒤의 턴: 미루는 선택지면 메가 전 폼으로 (다음 턴에 할 수 있음), 교체하면 하지 않음
+  const megaCtx = (c: Ctx, opt: MineOption, oo: OppOption): Ctx => {
+    const base = (v: View): View => ({ ...v, mega: false })
+    const mv = opt.kind === 'move' && !opt.mega && megaDue('mine', c.mv) ? base(c.mv) : c.mv
+    const ov = oo.kind === 'move' && oo.noMega && megaDue('opp', c.ov) ? base(c.ov) : c.ov
+    const who: BattleSide[] = []
+    if (opt.kind === 'move' && megaDue('mine', mv)) who.push('mine')
+    if (oo.kind === 'move' && megaDue('opp', ov)) who.push('opp')
+    return { ...c, mv, ov, ...(who.length ? evolve(mv, ov, c.mi, c.env, who) : {}) }
+  }
+
   // ── 턴 뒤 맞대결 ─────────────
   // 기합의띠·옹골참 (공격하는 쪽이 틀깨기류면 옹골참 무시)
   const holdsOn = (side: BattleSide, v: View, foe: BattleSide, fv: View) => {
@@ -1513,10 +1562,15 @@ export function useRecommend(b: Battle) {
     return !MOLD_BREAKER.has(oneC(foe, fv, true)?.ability || '')
   }
   const duelCache = new Map<string, Duel>()
-  const duelOf = (mv: View, ov: View, mi0: number, env: Env): Duel => {
-    const key = JSON.stringify([mv, ov, env])
+  const duelOf = (mv0: View, ov0: View, mi0: number, env0: Env): Duel => {
+    const key = JSON.stringify([mv0, ov0, env0])
     const hit = duelCache.get(key)
     if (hit) return hit
+    // 아직 메가진화하지 않은 메가 폼이면 다음 턴에 메가진화하면서 특성이 발동
+    const due = (['mine', 'opp'] as const).filter((s) => megaDue(s, s === 'mine' ? mv0 : ov0))
+    const { mv, ov, env } = due.length
+      ? evolve(mv0, ov0, mi0, env0, due)
+      : { mv: mv0, ov: ov0, env: env0 }
     // 대타는 공격 한 번을 막는 것으로 따로 세고 데미지는 본체 기준
     const m = { ...mv, sub: undefined }
     const o = { ...ov, sub: undefined }
@@ -1578,7 +1632,7 @@ export function useRecommend(b: Battle) {
     if (disguised(myDefC, mv, opC) && ob.dmg > 0) firstMine = Math.min(1, 1 / 8 / ob.dmg)
     const mine = rage(mv) * mb.dmg
     const opp = rage(ov) * ob.dmg
-    // 공격할 때마다 자기가 잃는 HP (반동·생명의구슬·울퉁불퉁멧·까칠한피부 / 흡수는 회복)
+    // 공격할 때마다 자기가 잃는 HP (반동·생명의구슬·울퉁불퉁멧·까칠한피부 / 흡수는 회복). 무릎차기류는 빗나갈 확률만큼
     const selfLoss = (
       move: string,
       atk: Combatant | null,
@@ -1591,7 +1645,14 @@ export function useRecommend(b: Battle) {
       if (!move || !atk) return 0
       const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
       const e = blockDrain(selfOf(move, atk, maxHp(side, v.idx), maxHp(foe, fv.idx), def), v)
-      return e ? e.perDealt * dmg + e.onHit : 0
+      if (!e) return 0
+      const used = gd.move(move)
+      const field = fieldWith(fieldFor(foe, fv.idx), env, fv.screens, foe)
+      const crash =
+        e.crash && used && def
+          ? e.crash * (1 - hitChance(used, atk, def, field, optsFor(side, v.idx, move)))
+          : 0
+      return e.perDealt * dmg + e.onHit + crash
     }
     const myRecoil = selfLoss(mb.move, myC, opDefC, 'mine', mv, ov, mine)
     const oppRecoil = selfLoss(ob.move, opC, myDefC, 'opp', ov, mv, opp)
@@ -1691,8 +1752,10 @@ export function useRecommend(b: Battle) {
           (side === 'mine' ||
             (S().sides.opp.revealed.includes(i) && !!b.oppSlots.value[i]?.species)),
       )
-  const afterOf = (cases: NextCase[], mi0: number, env: Env, ctx?: Ctx): AfterCases =>
+  //   env: 턴이 끝난 뒤의 날씨·필드 (끌려 나온 포켓몬이 바꾼 경우는 k.env 에서)
+  const afterOf = (cases: NextCase[], mi0: number, env0: Env, ctx: Ctx): AfterCases =>
     cases.map((k) => {
+      const env = k.env ? expire(ctx, k.env) : env0
       const mi1 = k.mi ?? mi0
       const oi1 = k.ov.idx
       const out: AfterCases[number] = {
@@ -1701,7 +1764,7 @@ export function useRecommend(b: Battle) {
         ...(k.myHp != null ? { myHp: k.myHp } : {}),
         ...(k.oppHp != null ? { oppHp: k.oppHp } : {}),
       }
-      if (ctx && weights.value.bench > 0) {
+      if (weights.value.bench > 0) {
         const benchMine: BenchDuel[] = []
         for (const j of aliveBench(ctx, 'mine', mi1)) {
           const v = benchView(ctx, 'mine', j)
@@ -1792,7 +1855,7 @@ export function useRecommend(b: Battle) {
       )
   }
   const canMega = (c: Ctx, side: BattleSide, idx: number) =>
-    (side === 'mine' ? c.megaMine : c.megaOpp) && canMegaEvolve(side, idx)
+    (side === 'mine' ? c.megaMine : c.megaOpp) && !megaedNow(c, side) && canMegaEvolve(side, idx)
   const benchCache = new Map<string, View>()
   const benchView = (c: Ctx, side: BattleSide, k: number) => {
     const mega = canMega(c, side, k)
@@ -1961,19 +2024,22 @@ export function useRecommend(b: Battle) {
     }
     if (v.itemGone) out.itemGone = true
     if (v.busted) out.busted = true
+    if (v.evolved) out.evolved = true
     if (cured || !asleep) delete out.skip
     // 계산 안에서 지난 턴은 배틀 상태에 없으므로 그 시점의 남은 분포로
     else if (!c.root) out.skip = heldSkip(v.skip, side === 'mine' ? c.myActs : c.oppActs)
     return out
   }
   // 강제 교체: 맞는 쪽이 공개된 대기 포켓몬 중 하나로 (설치기 데미지 포함). foe = 맞는 쪽, current = 맞는 포켓몬.
-  //   맞는 쪽이 이번 턴 이미 바뀌었으면 방금 물러난 포켓몬도 후보 (moved: 교체기로 물러남, 아니면 교체)
+  //   맞는 쪽이 이번 턴 이미 바뀌었으면 방금 물러난 포켓몬도 후보 (moved: 교체기로 물러남, 아니면 교체).
+  //   끌려 나온 포켓몬의 등장 특성: 위협은 강제 교체를 쓴 쪽의 랭크에, 날씨·필드는 그 경우의 env 에 (env: 끌려 나오기 전).
   const phazeCases = (
     c: Ctx,
     cases: NextCase[],
     foe: BattleSide,
     current: number,
     p: number,
+    env: Env,
     moved = false,
   ) => {
     if (p <= 0) return cases
@@ -1990,10 +2056,15 @@ export function useRecommend(b: Battle) {
         const regen = j === left && abilityOf(foe, j) === 'regenerator' ? REGEN : 0
         const own = Math.min(1, hpIn(c, foe, j) + regen)
         const hp = Math.max(0.01, own - hazardChip(foe, j, S().sides[foe].hazards))
+        // 이번 턴 메가진화하고 교체기로 물러난 포켓몬은 메가 폼의 특성으로 나옴
+        const ab = liveAbility(foe, v)
+        const base: NextCase = { ...k, p: (k.p * p) / bench.length }
+        if (WEATHER_ABILITY[ab] || TERRAIN_ABILITY[ab]) base.env = envWith(k.env ?? env, ab)
+        const scared = ab === 'intimidate'
         out.push(
           foe === 'opp'
-            ? { ...k, p: (k.p * p) / bench.length, ov: v, oi: j, oppHp: hp }
-            : { ...k, p: (k.p * p) / bench.length, mv: v, mi: j, myHp: hp },
+            ? { ...base, ov: v, oi: j, oppHp: hp, mv: scared ? intimidated('mine', k.mv) : k.mv }
+            : { ...base, mv: v, mi: j, myHp: hp, ov: scared ? intimidated('opp', k.ov) : k.ov },
         )
       }
     return out
@@ -2206,26 +2277,18 @@ export function useRecommend(b: Battle) {
 
   // 내 선택지 × 상대 선택지 한 칸 + 다음 턴 재료
   //   blocked: 방어 기술에 막힌 쪽 — 그쪽 기술은 빈 것('')으로 들어오고, 마지막 기술·구애 고정과 접촉 반응만 남는다
-  const cellOf = (c: Ctx, opt: MineOption, oo: OppOption, blocked?: Blocked): Cell2 => {
-    // 이번 턴 메가진화하지 않는 선택지: 메가 전 폼으로 계산 (다음 턴에 할 수 있음)
-    if (opt.kind === 'move' && !opt.mega && c.mv.mega && c.megaMine)
-      return cellOf({ ...c, mv: { ...c.mv, mega: false } }, opt, oo, blocked)
-    // 상대가 메가진화를 미룸: 메가 전 폼으로 (다음 턴에 할 수 있음)
-    if (oo.kind === 'move' && oo.noMega) {
-      const rest = { kind: 'move' as const, move: oo.move, pivotTo: oo.pivotTo }
-      return c.ov.mega && c.megaOpp
-        ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest, blocked)
-        : cellOf(c, opt, rest, blocked)
-    }
+  const cellOf = (c: Ctx, opt: MineOption, oo: OppOption) => cellIn(megaCtx(c, opt, oo), opt, oo)
+  // c: 이번 턴 메가진화까지 정한 상태 (megaCtx)
+  const cellIn = (c: Ctx, opt: MineOption, oo: OppOption, blocked?: Blocked): Cell2 => {
     // 이미 대타거나 HP 가 모자라거나 나올 포켓몬이 없는 꼬리자르기는 실패 → 아무것도 안 한 것으로 (물러나지도 못함)
     const shedFails = (side: BattleSide, v: View, o: MineOption | OppOption) =>
       o.kind === 'move' &&
       o.move === 'shedtail' &&
       (o.pivotTo == null || !!v.sub || hpIn(c, side, v.idx) <= shedCostOf(side, v.idx))
     if (opt.kind === 'move' && shedFails('mine', c.mv, opt))
-      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
+      return cellIn(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
     if (oo.kind === 'move' && shedFails('opp', c.ov, oo))
-      return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
+      return cellIn(c, opt, { kind: 'move', move: '' }, blocked)
     // 방어 기술에 막힘: 데미지·부가효과·교체기·자기 랭크 변화 모두 없음
     //   onMyMove = 내 기술에 걸린 방어, onOppMove = 상대 기술에 걸린 방어
     const myOwn = opt.kind === 'move' ? opt.move : ''
@@ -2234,11 +2297,11 @@ export function useRecommend(b: Battle) {
     const onOppMove = guardOn(c, 'mine', myOwn, oppOwn)
     if (opt.kind === 'move' && onMyMove?.block) {
       const by: Blocked = { side: 'mine', move: opt.move, guard: onMyMove.guard }
-      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, by)
+      return cellIn(c, { kind: 'move', move: '', mega: opt.mega }, oo, by)
     }
     if (oo.kind === 'move' && onOppMove?.block) {
       const by: Blocked = { side: 'opp', move: oo.move, guard: onOppMove.guard }
-      return cellOf(c, opt, { kind: 'move', move: '' }, by)
+      return cellIn(c, opt, { kind: 'move', move: '' }, by)
     }
     // 방어를 뚫는 공격이면 1/4 데미지로 맞음
     const pierced = (v: View, on: { block: boolean } | null): View =>
@@ -2250,7 +2313,7 @@ export function useRecommend(b: Battle) {
         blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0], 'opp') ||
         (behindSub(c, 'opp', oo, opt.move) && stoppedBySub('mine', opt.move, c.mv))
       if (bl) {
-        const cell = cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
+        const cell = cellIn(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
         if (bl === 'bounce')
           cell.ex.myUtility = (cell.ex.myUtility || 0) - hazardValue(c, opt.move, 'mine', c.mi)
         return cell
@@ -2262,7 +2325,7 @@ export function useRecommend(b: Battle) {
         blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false), 'mine') ||
         (behindSub(c, 'mine', opt, oo.move) && stoppedBySub('opp', oo.move, c.ov))
       if (bl) {
-        const cell = cellOf(c, opt, { kind: 'move', move: '' }, blocked)
+        const cell = cellIn(c, opt, { kind: 'move', move: '' }, blocked)
         if (bl === 'bounce')
           cell.ex.oppUtility = (cell.ex.oppUtility || 0) - hazardValue(c, oo.move, 'opp', c.oi)
         return cell
@@ -2282,23 +2345,33 @@ export function useRecommend(b: Battle) {
       )
     }
     if (oo.kind === 'move' && tauntStops('opp'))
-      return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
+      return cellIn(c, opt, { kind: 'move', move: '' }, blocked)
     if (opt.kind === 'move' && tauntStops('mine'))
-      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
+      return cellIn(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
     const mi = c.mi
     const oi = c.oi
     const myHp = hpIn(c, 'mine', mi)
     // 맞는 쪽 HP (KO 확률용): 실제 상태는 배틀 상태 그대로, 다음 턴은 그 시점 HP
     const dh = (x: number) => (c.root ? undefined : x)
-    // ── 교체로 들어오는 쪽 (교체가 먼저: 등장 특성 → 이번 턴 공격에도 반영) ──
+    // ── 교체로 들어오는 쪽 (교체 → 메가진화 → 기술 순: 등장 특성·메가 폼의 특성을 이번 턴 공격에도 반영) ──
     const oppIn = oo.kind === 'switch'
     const myIn = opt.kind === 'switch' ? opt.to : null
     const inAb = myIn != null ? abilityOf('mine', myIn) : ''
     const oppInAb = oppIn ? abilityOf('opp', oo.to) : ''
-    const envIn = envWith(envWith(c.env, inAb), oppInAb)
+    const envIn = (c.megaNow ?? []).reduce(
+      (e, x) => envWith(e, x.ability),
+      envWith(envWith(c.env, inAb), oppInAb),
+    )
+    const megaScares = (side: BattleSide) =>
+      !!c.megaNow?.some((x) => x.side === side && x.ability === 'intimidate')
+    // 교체로 들어온 위협은 메가진화보다 먼저 → 이번 턴 메가진화하는 쪽은 메가 전 특성으로 받음
+    const entryScared = (side: BattleSide, v: View): View =>
+      megaedNow(c, side)
+        ? { ...intimidated(side, { ...v, evolved: false }), evolved: true }
+        : intimidated(side, v)
     // 상대 쪽: 교체면 들어오는 포켓몬이 내 공격을 받는다
     let ovT = oppIn ? benchView(c, 'opp', oo.to) : c.ov
-    if (inAb === 'intimidate') ovT = intimidated('opp', ovT)
+    if (inAb === 'intimidate' || (oppIn && megaScares('mine'))) ovT = entryScared('opp', ovT)
     const ovIdx = ovT.idx
     const om = oo.kind === 'move' ? oo.move : ''
     // 이번 턴 고른 기술 (막혔어도 마지막 기술·구애 고정은 이 기술)
@@ -2307,7 +2380,8 @@ export function useRecommend(b: Battle) {
     // 상대 공격을 받는 내 포켓몬 (교체면 들어오는 포켓몬)
     let mvT = myIn != null ? viewOf('mine', myIn, false, false) : c.mv
     // 상대가 위협으로 들어오면 내 쪽 랭크가 내려간 채로 이번 턴 공격
-    if (oppInAb === 'intimidate') mvT = intimidated('mine', mvT)
+    if (oppInAb === 'intimidate' || (myIn != null && megaScares('opp')))
+      mvT = entryScared('mine', mvT)
     const pm = movePriority('mine', mi, move, c.mv.mega)
     const po = om ? movePriority('opp', oi, om, c.ov.mega) : 0
     const pFirst =
@@ -2402,7 +2476,7 @@ export function useRecommend(b: Battle) {
     })
     // HP 비용 (배북·저주): 공격한 쪽 HP 변화에 더함
     const costed = (e: SelfEffect | undefined, cost: number): SelfEffect | undefined =>
-      cost ? { perDealt: e?.perDealt ?? 0, onHit: (e?.onHit ?? 0) + cost } : e
+      cost ? { ...e, perDealt: e?.perDealt ?? 0, onHit: (e?.onHit ?? 0) + cost } : e
     // 다음 턴 상태
     // p.oi: 상대 교체기로 들어온 포켓몬 (없으면 이번 턴 맞은 포켓몬)
     const nextCtx = (
@@ -2421,8 +2495,7 @@ export function useRecommend(b: Battle) {
       if (!megaUsed && c.megaMine && !nm.view.mega && canMegaEvolve('mine', p.mi))
         nm.view = { ...nm.view, mega: true }
       // 상대도 같음 (메가 미룸)
-      if (c.megaOpp && !c.ov.mega && !no.view.mega && canMegaEvolve('opp', no.view.idx))
-        no.view = { ...no.view, mega: true }
+      if (canMega(c, 'opp', no.view.idx) && !no.view.mega) no.view = { ...no.view, mega: true }
       // 강제 교체로 바뀐 쪽: 원래 포켓몬은 이번 턴이 끝난 HP 로 대기
       const oiEnd = p.oi ?? ovIdx
       const mi2 = cs?.mi ?? p.mi
@@ -2446,7 +2519,7 @@ export function useRecommend(b: Battle) {
         mv: nm.view,
         ov: no.view,
         hp: { mine: mineHp, opp: oppHp },
-        env: expire(c, p.env),
+        env: expire(c, cs?.env ?? p.env),
         myLast: cs?.mi != null ? '' : myLast,
         oppLast: oppIn || p.oi != null || cs?.oi != null ? '' : omUsed,
         myFresh: myFresh || cs?.mi != null,
@@ -2454,7 +2527,7 @@ export function useRecommend(b: Battle) {
         myActs: nm.acts,
         oppActs: no.acts,
         megaMine: c.megaMine && !megaUsed,
-        megaOpp: c.megaOpp && !c.ov.mega,
+        megaOpp: c.megaOpp && !megaedNow(c, 'opp'),
         hz: hzEnd,
       }
     }
@@ -2498,7 +2571,7 @@ export function useRecommend(b: Battle) {
         v: {
           ...x.v,
           ...(reset ? { boosts: zeroBoosts() } : {}),
-          mega: !c.ov.mega && canMega(c, 'opp', k),
+          mega: canMega(c, 'opp', k),
           ...newTailwind('opp', fo),
         },
       })
@@ -2517,7 +2590,7 @@ export function useRecommend(b: Battle) {
       const branch = (m: MySide) => {
         const env = envWith(m.env, kAb)
         const mine = settle('mine', m.sides, kAb === 'intimidate')
-        const cases = phazeCases(spent, casesOf(mine, oppEnd), 'opp', k, phazed, true)
+        const cases = phazeCases(spent, casesOf(mine, oppEnd), 'opp', k, phazed, env, true)
         return { cases, after: afterOf(cases, m.mi, expire(c, env), spent), env }
       }
       cell.ex.oppPivot = {
@@ -2586,6 +2659,7 @@ export function useRecommend(b: Battle) {
         'mine',
         opt.to,
         so.phaze,
+        env,
       )
       const cell: Cell2 = {
         ex: {
@@ -2866,10 +2940,11 @@ export function useRecommend(b: Battle) {
     // 강제 교체 (울부짖기·드래곤테일): 맞는 쪽이 대기 포켓몬으로
     const phazed = phazeCases(
       c,
-      phazeCases(c, cases, 'opp', ovIdx, failsAll ? 0 : sm.phaze),
+      phazeCases(c, cases, 'opp', ovIdx, failsAll ? 0 : sm.phaze, env),
       'mine',
       mi,
       oppIn ? 0 : so.phaze,
+      env,
     )
     // 공격한 쪽 HP 변화 (h: 그 공격 — 대타가 받으면 울퉁불퉁멧 등 접촉 데미지는 없음)
     const mySelfOf = (h: Hit | null) =>
@@ -3028,6 +3103,7 @@ export function useRecommend(b: Battle) {
         'mine',
         j,
         phazeChance('opp', pivotHit?.immune ? '' : om, c.ov, vj),
+        envJ,
         true,
       )
       ex.pivot = {
@@ -3205,6 +3281,7 @@ export function useRecommend(b: Battle) {
       r2(c.myActs),
       r2(c.oppActs),
       c.megaMine,
+      c.megaOpp,
     ])
     const hit = valueCache.get(key)
     if (hit) return hit
@@ -3427,21 +3504,11 @@ export function useRecommend(b: Battle) {
       ev,
     }
   }
-  // 이번 턴 메가진화를 미루는 선택지면 메가 전 폼으로
-  const delayed = (c: Ctx, opt: MineOption, oo: OppOption): Ctx => ({
-    ...c,
-    ...(opt.kind === 'move' && !opt.mega && c.mv.mega && c.megaMine
-      ? { mv: { ...c.mv, mega: false } }
-      : {}),
-    ...(oo.kind === 'move' && oo.noMega && c.ov.mega && c.megaOpp
-      ? { ov: { ...c.ov, mega: false } }
-      : {}),
-  })
   // 짝(가드를 쓴 포켓몬 × 공격한 포켓몬)에서 side 의 와이드가드·패스트가드가 상대 기술에 걸리는가 → 그 가드 기술 (아니면 '')
   const coverOf = (c: Ctx, side: BattleSide, opt: MineOption, oo: OppOption) => {
     if (opt.kind !== 'move' || oo.kind !== 'move') return ''
     const [guard, foeMove] = side === 'mine' ? [opt.move, oo.move] : [oo.move, opt.move]
-    return isSideGuard(guard) && guardOn(delayed(c, opt, oo), side, guard, foeMove) ? guard : ''
+    return isSideGuard(guard) && guardOn(megaCtx(c, opt, oo), side, guard, foeMove) ? guard : ''
   }
 
   // 상대 포켓몬 하나의 선택지 비중과, 짝마다 그 선택지가 나를 노리는 몫
@@ -3826,7 +3893,7 @@ export function useRecommend(b: Battle) {
       const hitFor = (sl: DoublesSlot, p: DoublesPlan, foeSlot: number) => {
         const pr = pairs.find((x) => x.me.i === sl.mi && x.foe.slot === foeSlot)
         if (!pr || p.option.kind !== 'move') return null
-        const c = delayed(pr.c, p.option, OPP_NOOP)
+        const c = megaCtx(pr.c, p.option, OPP_NOOP)
         return mineHit(p.option.move, c.mv, c.ov, c.env)
       }
       // 칸 sl 의 p 가 상대 oi 의 가드(k 번 선택지)보다 먼저 들어가 이번 턴 못 쓰게 할 확률: 속이기의 풀죽음·쓰러뜨림.
@@ -3899,7 +3966,7 @@ export function useRecommend(b: Battle) {
             return (
               !!c &&
               option.kind === 'move' &&
-              !!guardOn(delayed(c, option, o), 'opp', o.move, option.move)?.block
+              !!guardOn(megaCtx(c, option, o), 'opp', o.move, option.move)?.block
             )
           })
         const here = md.canon.reduce(

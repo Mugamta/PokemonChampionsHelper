@@ -9,6 +9,7 @@
 //   - 랭크: 내구는 방어·특방, 결정력은 공격·특공(바디프레스는 방어), 스피드는 스피드 랭크
 
 import {
+  CRASH_MOVES,
   defenseValue,
   effectiveMoveType,
   hitInfo,
@@ -162,7 +163,6 @@ export type Penalty =
 const LOCK = new Set(['outrage', 'petaldance', 'thrash', 'ragingfury', 'uproar'])
 const SELF_KO = new Set(['explosion', 'selfdestruct', 'mistyexplosion'])
 const SELF_DAMAGE = new Set(['steelbeam'])
-const CRASH = new Set(['highjumpkick', 'axekick', 'supercellslam'])
 // 표시·필터 순서
 export const PENALTIES: readonly Penalty[] = [
   'accuracy',
@@ -313,7 +313,7 @@ export function movePenalties(move: Move, ability = '', item = ''): Penalty[] {
   if (LOCK.has(move.id)) out.push('lock')
   if (SELF_KO.has(move.id)) out.push('selfKo')
   if (SELF_DAMAGE.has(move.id) && ability !== 'magicguard') out.push('selfDamage')
-  if (CRASH.has(move.id) && ability !== 'magicguard') out.push('crash')
+  if (CRASH_MOVES.has(move.id) && ability !== 'magicguard') out.push('crash')
   if (CONDITIONAL.has(move.id)) out.push('condition')
   const acc = effectiveAccuracy(move, ability)
   if (acc != null && acc < 100) out.push('accuracy')

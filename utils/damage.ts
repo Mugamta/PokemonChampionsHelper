@@ -20,6 +20,9 @@ import type {
 } from './types'
 import { applyBoost } from './stats'
 
+// 무릎차기류: 빗나가거나 무효이거나 막히면 최대 HP 1/2 을 잃음 (이판사판이 반동 기술처럼 올려 줌)
+export const CRASH_MOVES = new Set(['highjumpkick', 'axekick', 'supercellslam'])
+
 export type TypeChart = Record<TypeId, Record<TypeId, number>>
 
 export interface Combatant {
@@ -716,7 +719,10 @@ function offense(
   if (ab === 'strongjaw' && move.flags.includes('bite')) bpMod = chain(bpMod, M.x1_5)
   if (ab === 'megalauncher' && move.flags.includes('pulse')) bpMod = chain(bpMod, M.x1_5)
   if (ab === 'punkrock' && move.flags.includes('sound')) bpMod = chain(bpMod, M.x1_3)
-  if (ab === 'reckless' && move.effects.some((e) => e.type === 'recoil'))
+  if (
+    ab === 'reckless' &&
+    (CRASH_MOVES.has(move.id) || move.effects.some((e) => e.type === 'recoil'))
+  )
     bpMod = chain(bpMod, M.x1_2)
   if (ab === 'sheerforce' && hasSecondary(move)) bpMod = chain(bpMod, M.x1_3)
   if (ab === 'steelyspirit' && type === 'steel') bpMod = chain(bpMod, M.x1_5)
