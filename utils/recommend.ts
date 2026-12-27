@@ -59,7 +59,11 @@ export interface Hit {
   acc: number // 0~1
   ko: number // 0~1 (명중·급소 포함)
   immune?: boolean // 타입·특성 등으로 무효 (교체기면 물러나지 못함. 대타에 막힌 데미지 0 은 무효가 아님)
+  // 대타가 대신 맞음 (min·max·ko 는 대타가 깨진 뒤 본체 몫만). dealt = 맞혔을 때 대타가 받은 데미지, broken = 대타가 깨질 확률 (명중 포함)
+  sub?: { dealt: number; broken: number }
 }
+// 대타출동으로 잃는 HP = 대타 HP (자기 최대 HP 비율). 남은 HP 가 이보다 많아야 성공
+export const SUB_COST = 1 / 4
 
 // 행동하지 못하는 턴 수의 분포 (잠듦·반동). 합 1
 export type Skip = { turns: number; p: number }[]
@@ -106,6 +110,13 @@ export interface SelfEffect {
   onHit: number
 }
 
+// 이번 턴 대타출동: 그때 HP 가 1/4 보다 많으면 1/4 을 내고 대타를 깖 (아니면 실패).
+//   vs = 먼저 깐 대타가 있을 때의 상대 공격 (소리 기술·틈새포착은 본체가 맞음), self = 그때 공격한 쪽 HP 변화
+export interface NewSub {
+  vs: Hit | null
+  self?: SelfEffect
+}
+
 // 내 선택지 하나 × 상대 선택지 하나
 export interface Exchange {
   pFirst: number // 이번 턴 내가 먼저 움직일 확률 (교체는 항상 먼저)
@@ -121,8 +132,8 @@ export interface Exchange {
   entryChip?: number // 교체로 들어올 때 설치기 데미지
   oppSwitchIn?: boolean // 상대가 교체 → 상대 공격 없음, 내 공격은 들어오는 포켓몬이 받음
   oppEntryChip?: number
-  myShieldFirst?: boolean // 대타: 내가 먼저 깔았으면 이번 턴 상대 공격을 막음
-  oppShieldFirst?: boolean
+  mySub?: NewSub // 이번 턴 대타출동
+  oppSub?: NewSub
   myDestinyBond?: boolean // 길동무: 먼저 썼는데 이번 턴 상대 공격에 쓰러지면 상대도 쓰러짐
   oppDestinyBond?: boolean
   myHeal?: number // 턴 끝에 회복하는 비율 (회복기, 살아 있으면)
@@ -218,7 +229,7 @@ export function cappedDamage(h: Hit, hp: number): number {
 }
 // 쓰러뜨리지 못했을 때의 기대 데미지
 //   (KO 확률과 데미지 범위가 어긋나 남은 HP 를 다 깎는 값이 나오면 조금 남긴다)
-const damageIfSurvives = (h: Hit, hp: number) =>
+export const damageIfSurvives = (h: Hit, hp: number) =>
   h.ko >= 1 ? 0 : Math.max(0, Math.min(hp * 0.99, (cappedDamage(h, hp) - h.ko * hp) / (1 - h.ko)))
 
 // ── 잠듦 ─────────────
@@ -312,6 +323,9 @@ export function duelValue(d: Duel, myHp: number, oppHp: number): number {
   if (nMine === Infinity && nOpp === Infinity && !d.perishMine && !d.perishOpp) return 0
   const dieMine = d.perishMine || Infinity
   const dieOpp = d.perishOpp || Infinity
+  // turns 번 공격해서 본체에 준 데미지 (대타가 막은 횟수는 뺌)
+  const landed = (turns: number, absorb: number | undefined, dmg: number) =>
+    Math.max(0, turns - (absorb || 0)) * dmg
   const one = (first: boolean, sm: number, so: number) => {
     // 쓰러뜨리는 턴 (행동하지 못하는 턴 뒤로 밀림)
     const tMine = sm + nMine
@@ -320,16 +334,17 @@ export function duelValue(d: Duel, myHp: number, oppHp: number): number {
     const die = Math.min(dieMine, dieOpp)
     if (Math.min(tMine, tOpp) > die) {
       if (dieMine === dieOpp) return 0
-      if (dieOpp < dieMine) return 0.5 + 0.5 * Math.max(0, myHp - Math.max(0, dieOpp - so) * d.opp)
-      return -(0.5 + 0.5 * Math.max(0, oppHp - Math.max(0, dieMine - sm) * d.mine))
+      if (dieOpp < dieMine)
+        return 0.5 + 0.5 * Math.max(0, myHp - landed(dieOpp - so, d.absorbMine, d.opp))
+      return -(0.5 + 0.5 * Math.max(0, oppHp - landed(dieMine - sm, d.absorbOpp, d.mine)))
     }
     const win = first ? tMine <= tOpp : tMine < tOpp
     if (win) {
       // 내가 쓰러뜨리는 턴까지 상대가 행동한 횟수 (그 턴에 상대가 먼저면 포함)
-      const taken = Math.max(0, tMine - so - (first ? 1 : 0)) * d.opp
+      const taken = landed(tMine - so - (first ? 1 : 0), d.absorbMine, d.opp)
       return 0.5 + 0.5 * Math.max(0, myHp - taken)
     }
-    const taken = Math.max(0, tOpp - sm - (first ? 0 : 1)) * d.mine
+    const taken = landed(tOpp - sm - (first ? 0 : 1), d.absorbOpp, d.mine)
     return -(0.5 + 0.5 * Math.max(0, oppHp - taken))
   }
   const sms = d.skipMine?.length ? d.skipMine : [{ turns: 0, p: 1 }]
@@ -401,6 +416,8 @@ interface Leaf {
   oppActed: boolean
   oppStopped: boolean
   myStopped: boolean
+  mySub: boolean // 이번 턴 대타를 깖
+  oppSub: boolean
   myTaken: number // 이번 턴 상대 공격으로 지금 포켓몬이 받은 데미지 (되돌려 주는 기술용)
   oppTaken: number
 }
@@ -442,6 +459,8 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
       oppActed: false,
       oppStopped: false,
       myStopped: false,
+      mySub: false,
+      oppSub: false,
       myTaken: 0,
       oppTaken: 0,
     },
@@ -458,10 +477,17 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
     const d = taken * factor
     return { min: d, max: d, acc: 1, ko: d >= hp ? 1 : 0 }
   }
-  // 공격한 쪽 HP 변화 (반동·흡수·생명의구슬·대타). 회복은 잃은 만큼까지. acc: 맞힐 확률 (변화기는 1)
-  const selfDelta = (e: SelfEffect | undefined, dealt: number, acc: number, hp: number) => {
+  // 공격한 쪽 HP 변화 (반동·흡수·생명의구슬). 회복은 잃은 만큼까지. acc: 맞힐 확률 (변화기는 1)
+  //   대타가 받은 데미지로도 반동·흡수가 있음
+  const selfDelta = (
+    e: SelfEffect | undefined,
+    dealt: number,
+    hit: Hit | null,
+    acc: number,
+    hp: number,
+  ) => {
     if (!e) return 0
-    const d = e.perDealt * dealt + e.onHit * acc
+    const d = e.perDealt * (dealt + (hit?.sub ? hit.acc * hit.sub.dealt : 0)) + e.onHit * acc
     return d >= 0 ? Math.min(hp, d) : Math.max(d, -(1 - hp))
   }
 
@@ -476,8 +502,8 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
         ? x.mineRevenge != null
           ? null
           : (x.oppPivot?.mine ?? null)
-        : x.oppShieldFirst && l.oppActed
-          ? null
+        : l.oppSub
+          ? x.oppSub!.vs
           : x.mineRevenge != null
             ? revenge(x.mineRevenge, l.myTaken, l.oppHp)
             : x.mine
@@ -486,7 +512,11 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
       const stops = l.oppActed || x.oppSwitchIn ? 0 : x.mineStops || 0
       const after = (oppHp: number, oppLoss: number, dealt: number): Partial<Leaf>[] => {
         // 막힌 공격은 생명의구슬도 없음
-        const sd = selfDelta(x.mySelf, dealt, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
+        const self = l.oppSub ? x.oppSub!.self : x.mySelf
+        const subUp = !!x.mySub && l.myHp > SUB_COST
+        const sd = subUp
+          ? SUB_COST
+          : selfDelta(self, dealt, hit, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
         const myHp = l.myHp - sd
         const base = {
           oppHp,
@@ -495,6 +525,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           oppKo: l.oppKo + (l.oppHp > 0 && oppHp <= 0 ? 1 : 0),
           myHp,
           myLoss: l.myLoss + sd,
+          mySub: subUp,
           mineActed: true,
         }
         // 교체기: 살아 있으면 들어오는 포켓몬으로
@@ -554,15 +585,19 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
         ? x.oppRevenge != null
           ? null
           : (x.pivot?.opp ?? null)
-        : x.myShieldFirst && l.mineActed
-          ? null
+        : l.mySub
+          ? x.mySub!.vs
           : x.oppRevenge != null
             ? revenge(x.oppRevenge, l.oppTaken, l.myHp)
             : x.opp
       const stuck = !!(l.pivoted ? x.pivot?.opp : x.opp)?.immune
       const stops = l.mineActed || x.switchIn ? 0 : x.oppStops || 0
       const after = (myHp: number, myLoss: number, dealt: number, ko: boolean): Partial<Leaf> => {
-        const sd = selfDelta(x.oppSelf, dealt, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
+        const self = l.mySub ? x.mySub!.self : x.oppSelf
+        const subUp = !!x.oppSub && l.oppHp > SUB_COST
+        const sd = subUp
+          ? SUB_COST
+          : selfDelta(self, dealt, hit, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
         const oppHp = l.oppHp - sd
         const base = {
           myHp,
@@ -571,6 +606,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           myKo: l.myKo + (ko ? 1 : 0),
           oppHp,
           oppLoss: l.oppLoss + sd,
+          oppSub: subUp,
           oppActed: true,
         }
         // 상대 교체기: 살아 있으면 들어오는 포켓몬으로

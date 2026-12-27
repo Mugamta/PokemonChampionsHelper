@@ -246,8 +246,8 @@ describe('utils/recommend', () => {
     expect(ends({ mine: hit(0, 0) })).toEqual([true])
     expect(ends({ mine: null })).toEqual([true])
     // 무효면 상대가 먼저 깐 대타와 상관없이
-    expect(ends({ mine: none, pFirst: 0, oppShieldFirst: true })).toEqual([false])
-    expect(ends({ mine: hit(0.2, 0.2), pFirst: 0, oppShieldFirst: true })).toEqual([true])
+    expect(ends({ mine: none, pFirst: 0, oppSub: { vs: hit(0, 0) } })).toEqual([false])
+    expect(ends({ mine: hit(0.2, 0.2), pFirst: 0, oppSub: { vs: hit(0, 0) } })).toEqual([true])
     // 상대가 먼저 교체기로 물러남: 들어온 포켓몬에게 무효인지로
     const swap = (now: Hit, next: Hit, pFirst: number) =>
       ends({ mine: now, pFirst, oppPivot: { oppHp: 1, entryChip: 0, mine: next } })
@@ -1047,10 +1047,38 @@ describe('utils/recommend — 대타', () => {
     const d = { mine: 0.6, opp: 0.6, pFirst: 0 }
     expect(duelValue(d, 1, 1)).toBeLessThan(0)
     expect(duelValue({ ...d, absorbMine: 1 }, 1, 1)).toBeGreaterThan(0)
+    // 대타가 막은 공격은 본체 HP 를 깎지 않음: 내가 먼저면 2번 공격하는 동안 1번 맞는데 그것을 대타가 막음
+    const first = { ...d, pFirst: 1 }
+    expect(duelValue(first, 1, 1)).toBeCloseTo(0.5 + 0.5 * 0.4)
+    expect(duelValue({ ...first, absorbMine: 1 }, 1, 1)).toBeCloseTo(1)
+    expect(duelValue({ ...d, absorbOpp: 1 }, 1, 1)).toBeCloseTo(-1)
+  })
+
+  it('대타출동: 그때 HP 가 1/4 보다 많아야 성공, 실패하면 HP 를 내지 않음', () => {
+    const x = ex({ opp: hit(0.4, 0.4), mySub: { vs: null }, pFirst: 0 })
+    expect(evaluate({ ...x, myHp: 0.66 }).myLoss).toBeCloseTo(0.65)
+    const low = evaluate({ ...x, myHp: 0.6 })
+    expect(low.myLoss).toBeCloseTo(0.4)
+    expect(low.myKo).toBe(0)
+    // 상대도 같음
+    const y = ex({ mine: hit(0.4, 0.4), oppSub: { vs: null } })
+    expect(evaluate({ ...y, oppHp: 0.66 }).oppLoss).toBeCloseTo(0.65)
+    expect(evaluate({ ...y, oppHp: 0.6 }).oppLoss).toBeCloseTo(0.4)
+  })
+
+  it('먼저 깐 대타를 때림: 통과하는 공격은 본체에, 반동은 대타가 받은 데미지로', () => {
+    const recoil = { perDealt: 0.5, onHit: 0.1 }
+    const on = (vs: Hit) =>
+      evaluate(ex({ mine: hit(0.4, 0.4), pFirst: 0, mySelf: recoil, oppSub: { vs, self: recoil } }))
+    expect(on(hit(0.3, 0.3)).oppLoss).toBeCloseTo(0.55)
+    expect(on(hit(0.3, 0.3)).myLoss).toBeCloseTo(0.25)
+    const blocked = on({ ...hit(0, 0), sub: { dealt: 0.2, broken: 1 } })
+    expect(blocked.oppLoss).toBeCloseTo(0.25)
+    expect(blocked.myLoss).toBeCloseTo(0.2)
   })
 
   it('먼저 깔았을 때만 이번 턴 공격을 막고, 비용은 맞힘과 상관없이', () => {
-    const x = ex({ opp: hit(0.4, 0.4), myShieldFirst: true, mySelf: { perDealt: 0, onHit: 0.25 } })
+    const x = ex({ opp: hit(0.4, 0.4), mySub: { vs: null } })
     expect(evaluate(x).myLoss).toBeCloseTo(0.25)
     expect(evaluate({ ...x, pFirst: 0 }).myLoss).toBeCloseTo(0.65)
   })
@@ -1465,6 +1493,479 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       const r = open(b)
       expect(r.ranked.find((x) => is(1)(r.options[x.index]!))!.summary.next!.mi).toBe(0)
       expect(r.ranked.find((x) => is('batonpass')(r.options[x.index]!))!.summary.next!.mi).toBe(0)
+    })
+  })
+
+  // 대타를 쓰는 쪽(user)을 내 쪽·상대 쪽에 번갈아 두고, "이번 턴 깐 대타" = "처음부터 그 상태였던 배틀" 인지 비교
+  describe('대타', () => {
+    type Side = 'mine' | 'opp'
+    type MonS = Mon['sides']['mine']['mons'][number]
+    interface Setup {
+      hp?: number // 쓰는 쪽 HP 비율
+      sub?: number // 이미 깔린 대타 (최대 HP 비율)
+      user?: Partial<MonS>
+      foe?: Partial<MonS>
+      depth?: 1 | 2
+    }
+    const both: Side[] = ['mine', 'opp']
+    const idle = 'safeguard' // 결과에 영향이 없는 기술
+    const sp = (x: Partial<TeamSlot['sp']>) => ({
+      hp: 0,
+      atk: 0,
+      def: 0,
+      spa: 0,
+      spd: 0,
+      spe: 0,
+      ...x,
+    })
+    const quick = { nature: 'timid', sp: sp({ spa: 32, spe: 32 }) }
+    const slowly = { nature: 'brave', sp: sp({ hp: 1, atk: 32 }) }
+    // 최대 HP 140 / 236 (둘 다 4의 배수)
+    const jolt = (...m: string[]) =>
+      slot('jolteon', { ...quick, ability: 'quickfeet', moves: moves('icebeam', idle, ...m) })
+    const heavy = (x: Partial<TeamSlot> = {}) =>
+      slot('snorlax', {
+        ...slowly,
+        moves: moves('bodyslam', idle, 'substitute', 'batonpass'),
+        ...x,
+      })
+    // 때리는 쪽: 상대 쪽에 두고 구애스카프일 가능성까지 봐도 느린 / 빠른 포켓몬
+    const late = (m: string[], x: Partial<TeamSlot> = {}) => heavy({ moves: moves(...m), ...x })
+    const early = (m: string[], x: Partial<TeamSlot> = {}) =>
+      slot('garchomp', { ...jolly, ability: 'sandveil', moves: moves(...m), ...x })
+    const at = (
+      side: Side,
+      user: TeamSlot | TeamSlot[],
+      foe: TeamSlot | TeamSlot[],
+      use: string | number,
+      foeUse: string | number,
+      x: Setup = {},
+    ) => {
+      const [u, f] = [[user].flat(), [foe].flat()]
+      const b = side === 'mine' ? start(u, f) : start(f, u)
+      const max = side === 'mine' ? b.maxHp('mine', 0) : 100
+      const s = b.state.value!
+      const m = s.sides[side].mons[0]!
+      if (x.hp != null) m.hp = max * x.hp
+      if (x.sub) m.volatiles.substitute = max * x.sub
+      Object.assign(m, x.user)
+      Object.assign(s.sides[side === 'mine' ? 'opp' : 'mine'].mons[0]!, x.foe)
+      useRecWeights().setDepth(x.depth ?? 1)
+      // 두 턴 앞은 비중이 작은 상대 선택지를 건너뛰므로 고르게
+      if (x.depth === 2) useRecWeights().set('smart', 0)
+      const r = open(b)
+      const [my, op] = side === 'mine' ? [use, foeUse] : [foeUse, use]
+      const o = r.ranked.find((y) => is(my)(r.options[y.index]!))!.outcomes[
+        r.opp.findIndex(is(op))
+      ]!
+      const [lost, foeLost, ko, sign] =
+        side === 'mine' ? [o.myLoss, o.oppLoss, o.myKo, 1] : [o.oppLoss, o.myLoss, o.oppKo, -1]
+      return {
+        lost,
+        foeLost,
+        ko,
+        duel: sign * o.duel,
+        future: sign * o.parts.future,
+        utility: sign * o.utility,
+        first: side === 'mine' ? o.pFirst : 1 - o.pFirst, // 대타를 쓰는 쪽이 먼저 움직일 확률
+      }
+    }
+    const subbed: Setup = { hp: 0.75, sub: 0.25 } // 대타를 깐 뒤
+    const broken: Setup = { hp: 0.75 } // 깔았다가 깨진 뒤
+
+    it('먼저 깔면 공격은 대타가 받고 깨짐, 약한 공격·빈 턴·교체면 대타가 남음', () => {
+      const user = jolt('substitute')
+      const foe = [late(['dragonclaw', 'nuzzle', idle]), cat]
+      for (const side of both) {
+        const claw = at(side, user, foe, 'substitute', 'dragonclaw')
+        expect(claw.lost).toBeCloseTo(0.25, 9)
+        expect(claw.duel).toBeCloseTo(at(side, user, foe, idle, idle, broken).duel, 9)
+        // 볼부비부비는 효과가 별로라 대타를 깨기에 부족
+        const kept = at(side, user, foe, idle, idle, subbed).duel
+        expect(kept).toBeGreaterThan(claw.duel)
+        for (const m of ['nuzzle', idle]) {
+          const x = at(side, user, foe, 'substitute', m)
+          expect(x.lost).toBeCloseTo(0.25, 9)
+          expect(x.duel).toBeCloseTo(kept, 9)
+        }
+        const swap = at(side, user, foe, 'substitute', 1)
+        expect(swap.lost).toBeCloseTo(0.25, 9)
+        expect(swap.duel).toBeCloseTo(at(side, user, foe, idle, 1, subbed).duel, 9)
+      }
+    })
+
+    it('소리 기술·틈새포착은 대타를 통과하고 대타는 남음', () => {
+      const user = jolt('substitute')
+      for (const side of both)
+        for (const [m, ability] of [
+          ['hypervoice', 'sandveil'],
+          ['dragonclaw', 'infiltrator'],
+        ] as const) {
+          const foe = late([m, idle], { ability })
+          const plain = at(side, user, foe, idle, m, { hp: 0.75 })
+          expect(plain.lost).toBeGreaterThan(0.1)
+          const now = at(side, user, foe, 'substitute', m)
+          expect(now.lost).toBeCloseTo(0.25 + plain.lost, 6)
+          const had = at(side, user, foe, idle, m, subbed)
+          expect(had.lost).toBeCloseTo(plain.lost, 6)
+          expect(now.duel).toBeCloseTo(had.duel, 6)
+        }
+    })
+
+    it('턴 뒤 전망: 상대의 가장 센 기술이 대타를 통과하면 대타가 막아 주지 않음', () => {
+      const user = jolt('substitute')
+      for (const side of both) {
+        const gain = (m: string) => {
+          const foe = late([m, idle])
+          return (
+            at(side, user, foe, idle, idle, subbed).duel -
+            at(side, user, foe, idle, idle, broken).duel
+          )
+        }
+        expect(gain('hypervoice')).toBeCloseTo(0, 9)
+        expect(gain('dragonclaw')).toBeGreaterThan(0.01)
+      }
+    })
+
+    it('누가 먼저일지 모르면 상대가 먼저일 확률만큼만 변화기가 걸림', () => {
+      const user = slot('lucario', { ...quick, moves: moves('ironhead', idle, 'substitute') })
+      const foe = early(['dragonclaw', 'leechseed', 'strengthsap', idle])
+      const seen: number[] = []
+      for (const side of both) {
+        const go = (m: string, x: Setup = {}) => at(side, user, foe, 'substitute', m, x)
+        const no = go(idle).duel
+        const yes = go(idle, { user: { volatiles: { leechseed: 1 } } }).duel
+        const x = go('leechseed')
+        expect(yes).toBeLessThan(no - 0.1)
+        // 씨뿌리기 명중 90%
+        expect(x.duel).toBeCloseTo(no + (1 - x.first) * 0.9 * (yes - no), 9)
+        // 쓴 쪽도 회복하는 기술은 나누지 않고 절반 기준
+        const sap = go('strengthsap', { foe: { hp: 60 } }).duel
+        const none = go(idle, { foe: { hp: 60 } }).duel
+        if (x.first > 0.5) expect(sap).toBeCloseTo(none, 9)
+        else expect(sap).toBeLessThan(none - 0.01)
+        seen.push(x.first)
+      }
+      // 두 경우를 모두 봤는지
+      expect(Math.max(...seen)).toBeGreaterThan(0.5)
+      expect(Math.max(...seen)).toBeLessThan(0.95)
+      expect(Math.min(...seen)).toBeGreaterThan(0.05)
+      expect(Math.min(...seen)).toBeLessThan(0.5)
+    })
+
+    it('HP 가 모자라거나 행동하지 못해 대타를 못 깔면 변화기를 그대로 맞음', () => {
+      const user = jolt('substitute')
+      const foe = late(['dragonclaw', 'leechseed', 'strengthsap', idle])
+      const asleep = { status: 'slp' as const, toxicTurn: 0 }
+      for (const side of both)
+        for (const x of [{ hp: 0.2 }, { user: asleep }] as Setup[])
+          for (const m of ['leechseed', 'strengthsap']) {
+            const go = (use: string, foeUse: string) =>
+              at(side, user, foe, use, foeUse, { ...x, foe: { hp: 60 } }).duel
+            expect(go('substitute', m)).toBeCloseTo(go(idle, m), 9)
+            expect(go('substitute', m)).toBeLessThan(go('substitute', idle) - 0.001)
+          }
+    })
+
+    it('변화기와 공격의 랭크 하락은 대타에 막힘 (대타를 무시하는 변화기는 통과)', () => {
+      const user = jolt('substitute')
+      const list = ['thunderwave', 'charm', 'leechseed', 'encore']
+      for (const side of both) {
+        const foe = late(['dragonclaw', idle])
+        for (const m of list) {
+          const f = late(['dragonclaw', idle, m])
+          const none = at(side, user, foe, idle, idle, subbed).duel
+          const got = at(side, user, f, idle, m, subbed).duel
+          const now = at(side, user, f, 'substitute', m)
+          expect(now.lost).toBeCloseTo(0.25, 9)
+          if (m === 'encore') expect(now.duel).not.toBeCloseTo(none, 3)
+          else {
+            expect(got).toBeCloseTo(none, 9)
+            expect(now.duel).toBeCloseTo(none, 9)
+          }
+        }
+        // 덤벼들기: 대타가 받으면 공격이 떨어지지 않아서 대타 없이 가만히 있던 것과 같음
+        const biter = slot('jolteon', { ...quick, moves: moves('ironhead', idle, 'substitute') })
+        const f = late(['dragonclaw', 'lunge', idle])
+        const calm = at(side, biter, f, idle, idle, broken).duel
+        expect(at(side, biter, f, 'substitute', 'lunge').duel).toBeCloseTo(calm, 9)
+        const had = at(side, biter, f, idle, 'lunge', { sub: 0.25 }).duel
+        expect(had).toBeCloseTo(at(side, biter, f, idle, idle).duel, 9)
+        const down = at(side, biter, f, idle, 'lunge')
+        const same = at(side, biter, f, idle, idle, { hp: 1 - down.lost })
+        expect(down.duel).toBeLessThan(same.duel - 0.01)
+      }
+    })
+
+    it('나중에 깔면 맞은 뒤에 대타가 남고, HP 가 1/4 이하면 실패 (쓰러지지 않음)', () => {
+      const user = heavy()
+      const foe = early(['dragonclaw', 'leechseed', idle])
+      for (const side of both) {
+        const plain = at(side, user, foe, idle, 'dragonclaw')
+        const x = at(side, user, foe, 'substitute', 'dragonclaw')
+        expect(x.lost).toBeCloseTo(plain.lost + 0.25, 9)
+        const want = at(side, user, foe, idle, idle, { hp: 0.75 - plain.lost, sub: 0.25 })
+        expect(x.duel).toBeCloseTo(want.duel, 6)
+        // 먼저 맞은 씨뿌리기는 걸림
+        const seed = at(side, user, foe, 'substitute', 'leechseed').duel
+        expect(seed).toBeLessThan(at(side, user, foe, 'substitute', idle).duel)
+        // 맞고 나서 1/4 이하 / 처음부터 1/4 이하
+        for (const hp of [plain.lost + 0.2, 0.25]) {
+          const m = hp > 0.25 ? 'dragonclaw' : idle
+          const low = at(side, user, foe, 'substitute', m, { hp })
+          const noSub = at(side, user, foe, idle, m, { hp })
+          expect(low.lost).toBeCloseTo(noSub.lost, 9)
+          expect(low.ko).toBeCloseTo(noSub.ko, 9)
+          expect(low.duel).toBeCloseTo(noSub.duel, 9)
+        }
+      }
+    })
+
+    it('행동하지 못하면 대타도 없고, 상대가 행동하지 못하면 맞지 않고 깖', () => {
+      const asleep = { status: 'slp' as const, toxicTurn: 0 } // 이번 턴은 반드시 못 깸
+      for (const side of both) {
+        for (const [user, foe] of [
+          [heavy(), early(['dragonclaw', idle])],
+          [jolt('substitute'), late(['dragonclaw', idle])],
+        ] as const)
+          for (const m of [idle, 1]) {
+            const zzz = at(side, user, [foe, cat], 'substitute', m, { user: asleep })
+            expect(zzz.lost).toBeCloseTo(0, 9)
+            const want = at(side, user, [foe, cat], idle, m, { user: asleep })
+            expect(zzz.duel).toBeCloseTo(want.duel, 9)
+          }
+        // HP 40%: 맞으면 실패하지만 상대가 잠들어 있으면 성공
+        const foe = early(['dragonclaw', idle])
+        const free = at(side, heavy(), foe, 'substitute', 'dragonclaw', { hp: 0.4, foe: asleep })
+        expect(free.lost).toBeCloseTo(0.25, 9)
+        const want = at(side, heavy(), foe, idle, idle, { hp: 0.15, sub: 0.25, foe: asleep })
+        expect(free.duel).toBeCloseTo(want.duel, 6)
+        // 이미 있는 대타도 상대가 행동하지 못하면 깨지지 않고, 잠꼬대로 때리면 깨짐
+        const talk = late(['sleeptalk', 'dragonclaw'])
+        const hits = (m: string, sub?: number) =>
+          at(side, jolt(), talk, idle, m, { sub, foe: asleep }).duel
+        expect(hits('dragonclaw', 0.25)).toBeGreaterThan(hits('dragonclaw') + 0.01)
+        expect(hits('sleeptalk', 0.25)).toBeCloseTo(hits('dragonclaw'), 9)
+      }
+    })
+
+    it('먼저 맞은 속이기에 풀이 죽으면 대타를 깔지 못함', () => {
+      const foe = early(['fakeout', 'dragonclaw', idle])
+      for (const side of both) {
+        const x = at(side, heavy(), foe, 'substitute', 'fakeout')
+        const none = at(side, heavy(), foe, idle, 'fakeout')
+        expect(x.lost).toBeCloseTo(none.lost, 9)
+        expect(x.duel).toBeCloseTo(none.duel, 9)
+      }
+    })
+
+    it('대타를 때리면 접촉 데미지는 없고 생명의구슬·반동은 있음', () => {
+      const user = (item = '') => ({ ...jolt('substitute'), item })
+      for (const side of both)
+        for (const how of ['now', 'had'] as const) {
+          const hurt = (m: string, x: Partial<TeamSlot>, item = '') =>
+            how === 'now'
+              ? at(side, user(item), late([m, idle], x), 'substitute', m).foeLost
+              : at(side, user(item), late([m, idle], x), idle, m, subbed).foeLost
+          expect(hurt('dragonclaw', {}, 'rockyhelmet')).toBeCloseTo(0, 9)
+          expect(hurt('dragonclaw', { item: 'lifeorb' })).toBeCloseTo(0.1, 9)
+          // 반동 = 대타가 받은 데미지(35) 의 33%, 잠만보 최대 HP 236
+          expect(hurt('flareblitz', {})).toBeCloseTo((35 * 0.33) / 236, 1.5)
+        }
+    })
+
+    it('연속기는 대타가 깨진 뒤 남은 타수만 본체에 맞음', () => {
+      const foe = late(['dualwingbeat', idle], { ability: 'noguard' })
+      const user = jolt('substitute')
+      for (const side of both) {
+        const plain = at(side, user, foe, idle, 'dualwingbeat').lost
+        // 한 타(HP 1/4 미만)로는 HP 1% 짜리 대타만 깨짐 → 절반
+        const x = at(side, user, foe, idle, 'dualwingbeat', { sub: 0.01 }).lost
+        expect(x).toBeCloseTo(plain / 2, 2)
+      }
+    })
+
+    it('카운터는 대타 뒤의 본체에 데미지가 없음', () => {
+      const user = jolt('dragonclaw')
+      for (const side of both) {
+        const foe = late(['counter', idle])
+        expect(at(side, user, foe, 'dragonclaw', 'counter').lost).toBeGreaterThan(0.3)
+        expect(at(side, user, foe, 'dragonclaw', 'counter', { sub: 0.25 }).lost).toBeCloseTo(0, 9)
+      }
+    })
+
+    it('대타 뒤에 있으면 등장 위협을 받지 않음', () => {
+      const user = jolt('dragonclaw')
+      const enter = (ability: string) => [
+        late(['dragonclaw', idle]),
+        slot('incineroar', { ability, moves: moves('flareblitz') }),
+      ]
+      for (const side of both) {
+        const go = (ability: string, sub?: number) =>
+          at(side, user, enter(ability), 'dragonclaw', 1, { sub }).foeLost
+        expect(go('intimidate', 0.25)).toBeCloseTo(go('blaze', 0.25), 9)
+        expect(go('intimidate')).toBeLessThan(go('blaze'))
+      }
+    })
+
+    it('교체기로 들어온 위협: 먼저 깐 대타는 막고, 나중에 깔면 이미 받은 뒤', () => {
+      const cats = (ability: string) => slot('incineroar', { ability, moves: moves('flareblitz') })
+      const biter = slot('jolteon', { ...quick, moves: moves('ironhead', idle, 'substitute') })
+      for (const side of both) {
+        const go = (user: TeamSlot, foe: TeamSlot, m: string) => {
+          const [scared, calm] = ['intimidate', 'blaze'].map(
+            (x) => at(side, user, [foe, cats(x)], 'substitute', m).duel,
+          )
+          return calm! - scared!
+        }
+        expect(go(biter, late(['chillyreception', idle]), 'chillyreception')).toBeCloseTo(0, 9)
+        expect(go(heavy(), early(['uturn', idle]), 'uturn')).toBeGreaterThan(0.01)
+      }
+    })
+
+    it('대타가 맞으면 약점보험·독치장은 발동하지 않음', () => {
+      const strong = early(['closecombat', idle])
+      const foe = [late(['dragonclaw', idle]), cat]
+      for (const side of both) {
+        const hurt = (item: string, sub?: number) =>
+          at(side, heavy({ item }), strong, 'bodyslam', 'closecombat', { sub }).foeLost
+        expect(hurt('weaknesspolicy', 0.25)).toBeCloseTo(hurt('', 0.25), 9)
+        expect(hurt('weaknesspolicy')).toBeGreaterThan(hurt('') + 0.01)
+        const user = { ...jolt('substitute'), ability: 'toxicdebris' }
+        const debris = (use: string, sub?: number) =>
+          at(side, user, foe, use, 'dragonclaw', { sub }).utility
+        expect(debris(idle)).toBeGreaterThan(0.01)
+        expect(debris(idle, 0.25)).toBeCloseTo(0, 9)
+        expect(debris('substitute')).toBeCloseTo(0, 9)
+      }
+    })
+
+    describe('배턴터치', () => {
+      const team = (...m: string[]) => [jolt('batonpass', ...m), cat]
+
+      it('먼저 넘긴 대타가 상대 공격을 받고 깨짐 (약한 공격이면 남음, 소리 기술은 통과)', () => {
+        const foe = late(['earthquake', 'nuzzle', idle])
+        const loud = late(['hypervoice', 'earthquake', idle])
+        for (const side of both) {
+          const pass = (f: TeamSlot, m: string, sub?: number) =>
+            at(side, team(), f, 'batonpass', m, { sub })
+          expect(pass(foe, 'earthquake').lost).toBeGreaterThan(0.2)
+          const x = pass(foe, 'earthquake', 0.25)
+          expect(x.lost).toBeCloseTo(0, 9)
+          expect(x.duel).toBeCloseTo(pass(foe, idle).duel, 9)
+          const kept = pass(foe, idle, 0.25).duel
+          expect(kept).toBeGreaterThan(x.duel)
+          expect(pass(foe, 'nuzzle', 0.25).duel).toBeCloseTo(kept, 9)
+          const voice = pass(loud, 'hypervoice', 0.25)
+          expect(voice.lost).toBeCloseTo(pass(loud, 'hypervoice').lost, 9)
+          expect(voice.duel).toBeGreaterThan(pass(loud, 'hypervoice').duel)
+        }
+      })
+
+      it('넘긴 대타는 변화기도 막음', () => {
+        const foe = late(['dragonclaw', 'leechseed', idle])
+        for (const side of both) {
+          const go = (m: string, sub?: number) =>
+            at(side, team(), foe, 'batonpass', m, { sub }).duel
+          expect(go('leechseed', 0.25)).toBeCloseTo(go(idle, 0.25), 9)
+          expect(go('leechseed')).toBeLessThan(go(idle))
+        }
+      })
+
+      it('상대가 먼저 대타를 깨면 넘길 대타가 없음', () => {
+        const foe = early(['dragonclaw', 'nuzzle', idle])
+        for (const side of both) {
+          const go = (m: string, sub?: number) =>
+            at(side, [heavy(), cat], foe, 'batonpass', m, { sub })
+          expect(go('dragonclaw', 0.05).lost).toBeCloseTo(0, 9)
+          expect(go('dragonclaw', 0.05).duel).toBeCloseTo(go(idle).duel, 9)
+          expect(go('nuzzle', 0.25).duel).toBeCloseTo(go(idle, 0.25).duel, 9)
+          expect(go(idle, 0.25).duel).toBeGreaterThan(go(idle).duel)
+        }
+      })
+
+      it('넘긴 대타의 HP 는 물러난 포켓몬 기준 (받는 포켓몬의 1/4 이 아님)', () => {
+        // 지구던지기(50): 레지드래고가 넘긴 대타(68 이상)는 버티고 쥬피썬더가 넘긴 대타(35)는 깨짐
+        const foe = slot('torkoal', { ...slowly, moves: moves('seismictoss', idle) })
+        const pass = { nature: 'timid', moves: moves('batonpass', idle, 'icebeam') }
+        for (const side of both) {
+          const lossOf = (species: string) => {
+            const from = slot(species, { ...pass, sp: sp({ spe: 32 }) })
+            const go = (m: string) => at(side, [from, cat], foe, 'batonpass', m, { sub: 0.25 }).duel
+            return go(idle) - go('seismictoss')
+          }
+          expect(lossOf('regidrago')).toBeCloseTo(0, 9)
+          expect(lossOf('jolteon')).toBeGreaterThan(0.01)
+        }
+      })
+
+      it('넘긴 대타가 맞으면 들어온 포켓몬의 랭크가 떨어지지 않음', () => {
+        const foe = late(['lunge', idle])
+        for (const side of both) {
+          const go = (m: string, sub?: number) => at(side, team(), foe, 'batonpass', m, { sub })
+          expect(go('lunge', 0.05).duel).toBeCloseTo(go(idle).duel, 9)
+          const hit = go('lunge')
+          expect(hit.duel).toBeLessThan(go(idle).duel - 0.01)
+        }
+      })
+
+      it('턴 끝에 오르는 가속은 넘기지 않음', () => {
+        const into = slot('incineroar', { ...quick, moves: moves('flareblitz') })
+        for (const side of both) {
+          for (const [foe, m] of [
+            [late(['dragonclaw', idle]), idle],
+            [early(['dragonclaw', idle]), idle],
+            [early(['dragonclaw', idle]), 1],
+          ] as const) {
+            const go = (ability: string) => {
+              const b = slot('blaziken', { ...quick, ability, moves: moves('batonpass', idle) })
+              const x = { user: { enteredTurn: -1 } }
+              return at(side, [b, into], [foe, foe], 'batonpass', m, x).duel
+            }
+            expect(go('speedboost')).toBeCloseTo(go('blaze'), 9)
+          }
+        }
+      })
+    })
+
+    it('교체기로 물러나기 전에 맞은 변화기는 들어온 포켓몬에게 걸리지 않음', () => {
+      const foe = (m: string) =>
+        [
+          [early(['dragonclaw', m, idle]), false],
+          [late(['dragonclaw', m, idle]), true],
+        ] as const
+      for (const side of both)
+        for (const m of ['leechseed', 'charm'])
+          for (const [f, hits] of foe(m)) {
+            const user = hits ? [jolt('uturn'), cat] : [heavy({ moves: moves('uturn', idle) }), cat]
+            const got = at(side, user, f, 'uturn', m).duel
+            const want = at(side, user, f, 'uturn', idle).duel
+            if (hits) expect(got).toBeLessThan(want)
+            else expect(got).toBeCloseTo(want, 9)
+          }
+    })
+
+    it('대타를 두고 유턴으로 물러나면 들어온 포켓몬은 대타 없이 변화기를 맞음', () => {
+      const foe = late(['dragonclaw', 'leechseed', idle])
+      for (const side of both) {
+        const go = (m: string, sub?: number) =>
+          at(side, [jolt('uturn'), cat], foe, 'uturn', m, { sub }).duel
+        expect(go('leechseed', 0.25)).toBeCloseTo(go('leechseed'), 9)
+        expect(go('leechseed')).toBeLessThan(go(idle) - 0.01)
+      }
+    })
+
+    it('두 턴 앞: 깨진 대타는 다음 턴에 없고, 깐 대타는 다음 턴에도 있음', () => {
+      const user = jolt('substitute')
+      const foe = late(['dragonclaw', idle])
+      for (const side of both) {
+        const go = (use: string, m: string, x: Setup) =>
+          at(side, user, foe, use, m, { ...x, depth: 2 }).future
+        expect(go(idle, 'dragonclaw', { sub: 0.25 })).toBeCloseTo(go(idle, idle, {}), 9)
+        const kept = go('substitute', idle, {})
+        expect(kept).toBeCloseTo(go(idle, idle, subbed), 9)
+        expect(kept).not.toBeCloseTo(go(idle, idle, broken), 3)
+      }
     })
   })
 

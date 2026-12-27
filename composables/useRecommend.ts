@@ -35,7 +35,13 @@ import {
 import { hitChance } from '~/utils/accuracy'
 import { guardReaction, guardResult, isGuardMove, isSideGuard } from '~/utils/guard'
 import { boostMultiplier, clampBoost } from '~/utils/stats'
-import { dragBlock, statusImmune, statusMoveBlock } from '~/utils/moveBlock'
+import {
+  dragBlock,
+  hitsThroughSub,
+  statusImmune,
+  statusMoveBlock,
+  targetsFoe,
+} from '~/utils/moveBlock'
 import {
   FOE_TARGETS,
   INTIMIDATE_IMMUNE,
@@ -50,11 +56,13 @@ import {
 } from '~/utils/battleState'
 import {
   DEFAULT_WEIGHTS,
+  SUB_COST,
   advanceSkip,
   afterFor,
   blendOutcome,
   cappedDamage,
   comboHit,
+  damageIfSurvives,
   evaluate,
   firstChance,
   heldSkip,
@@ -140,6 +148,8 @@ const SUN_HEAL = new Set(['moonlight', 'synthesis', 'morningsun'])
 const WEAK_HEAL_WEATHER = new Set(['rain', 'heavyrain', 'sand', 'snow'])
 // 맞는 쪽을 강제로 교체시키는 기술
 const PHAZE_MOVES = new Set(['roar', 'whirlwind', 'dragontail', 'circlethrow'])
+// 대타에 막히는 변화기 중 쓴 쪽도 바뀌는 것 (HP 회복·도구를 넘김)
+const USER_TOO = new Set(['painsplit', 'strengthsap', 'trick', 'switcheroo'])
 // 설치기를 치우는 기술 (안개제거는 양쪽, 나머지는 자기 쪽)
 const HAZARD_CLEAR = new Set(['defog', 'rapidspin', 'mortalspin', 'tidyup'])
 // 설치기 최대 겹수
@@ -358,7 +368,7 @@ interface View {
   itemGone?: boolean // 도구를 잃음
   seeded?: boolean // 씨뿌리기 (턴 끝 1/8 을 상대가 흡수)
   cursed?: boolean // 저주(고스트): 턴 끝 1/4
-  absorb?: number // 대타가 막아 줄 공격 횟수 (맞대결)
+  sub?: number // 대타 HP (자기 최대 HP 비율, 없거나 0 이면 대타 없음)
   rooted?: boolean // 뿌리박기: 강제 교체되지 않음
   taunted?: boolean // 도발: 변화기를 못 씀
   drowsy?: boolean // 하품: 다음 턴 끝에 잠듦
@@ -366,7 +376,6 @@ interface View {
   healBlock?: boolean // 회복봉인
   torment?: boolean // 트집: 같은 기술 연속 불가
   pierced?: boolean // 방어가 뚫린 채로 맞음 (관통드릴·보이지않는주먹: 1/4 데미지) — 이번 턴 공격 계산에만
-  duel?: boolean // 맞대결 계산용: 지금 깔린 대타는 absorb 로 따로 셈
 }
 // 날씨·필드·트릭룸
 interface Env {
@@ -419,6 +428,13 @@ interface Effect {
   delta?: Partial<Record<BoostKey, number>> // 랭크 변화 (다른 효과와 겹칠 수 있게 더함)
 }
 const NO_EFFECT: Effect = { p: 0, patch: {} }
+// 턴 뒤 한 포켓몬이 될 수 있는 경우: fx = 상대 기술로 생기는 효과, late = 상대 기술을 맞은 뒤에 대타를 깖
+interface Variant {
+  p: number
+  v: View
+  fx: Effect[]
+  late?: boolean
+}
 // 방어 기술(guard)에 막힌 공격(move)을 한 쪽
 interface Blocked {
   side: BattleSide
@@ -573,6 +589,10 @@ export function useRecommend(b: Battle) {
     return { atk: -1 }
   }
 
+  // 상대의 등장 위협을 받은 뒤 (대타 뒤에 있으면 받지 않음)
+  const intimidated = (side: BattleSide, v: View): View =>
+    v.sub ? v : { ...v, boosts: addBoosts(v.boosts, intimidateDelta(abilityOf(side, v.idx))) }
+
   // 상대 때문에 공격이 1 떨어질 때 (위협이 아닌 경우: 킹실드)
   const foeAtkDrop = (ability: string): Partial<Record<BoostKey, number>> => {
     if (NO_DROP.has(ability)) return {}
@@ -623,7 +643,8 @@ export function useRecommend(b: Battle) {
     ...(v.itemGone ? { item: '' } : {}),
     // 탈이 풀리면 탈 효과 없음
     ...(v.busted ? { ability: '' } : {}),
-    ...(v.duel ? { sub: undefined } : {}),
+    // 대타는 배틀 상태가 아니라 그 시점 상태대로 (계산 안에서 깔고, 깨지고, 넘겨받음)
+    sub: v.sub ? Math.max(1, Math.floor(v.sub * c.stats.hp + 1e-6)) : undefined,
   })
   // hp: HP 비율 (다음 턴 계산에서 배틀 상태와 다를 때)
   const withHp = (c: Combatant, hp: number | undefined) =>
@@ -724,15 +745,35 @@ export function useRecommend(b: Battle) {
         ? calc.cell(moveId, atks[0]!, defs[defs.length - 1]!, field, opts)
         : best
     if (!best || !worst) return null
-    // 대타가 받는 단타는 본체 데미지 없음
-    const body = (c: Cell) => (c.sub && !c.hits ? 0 : 1)
+    // 본체가 받는 데미지 (최대 HP 비율). 대타가 받으면 단타는 0, 연속기는 대타가 깨진 뒤 남은 타수만큼
+    const body = (c: Cell, dmg: number, hits: number) => {
+      const per = dmg / hits
+      const left = !c.sub ? hits : per > 0 ? Math.max(0, hits - Math.ceil(c.sub.hp / per)) : 0
+      return (per * left) / Math.max(1, c.maxHp)
+    }
+    const lo = (c: Cell) => body(c, c.min, c.hits?.min ?? 1)
+    const hi = (c: Cell) => body(c, c.max, c.hits?.max ?? 1)
     const immune = best.immune && worst.immune
+    // 대타가 받는 데미지와 깨질 확률 (변덕레이저는 깨질 확률을 계산하지 않아서 명중률로)
+    const onSub = [best, worst].flatMap((c) =>
+      c.sub
+        ? {
+            dealt: (Math.min(c.min, c.sub.hp) + Math.min(c.max, c.sub.hp)) / 2 / c.maxHp,
+            broken: c.sub.breakP != null ? c.sub.breakP / 100 : c.hitChance,
+          }
+        : [],
+    )
+    const avg = (f: (x: (typeof onSub)[number]) => number) =>
+      onSub.reduce((a, x) => a + f(x), 0) / onSub.length
     return {
-      min: Math.min(best.pctMin * body(best), worst.pctMin * body(worst)) / 100,
-      max: Math.max(best.pctMax * body(best), worst.pctMax * body(worst)) / 100,
+      min: Math.min(lo(best), lo(worst)),
+      max: Math.max(hi(best), hi(worst)),
       acc: immune ? 0 : best.hitChance, // 무효면 반동·생명의구슬·접촉 데미지도 없음
       ko: (koP(best) + koP(worst)) / 2,
       ...(immune ? { immune: true } : {}),
+      ...(onSub.length
+        ? { sub: { dealt: avg((x) => x.dealt), broken: avg((x) => x.broken) } }
+        : {}),
     }
   }
 
@@ -1030,12 +1071,17 @@ export function useRecommend(b: Battle) {
     const foe: BattleSide = side === 'mine' ? 'opp' : 'mine'
     return guardResult(guard, move, atk, fieldWith(fieldFor(foe), env, undefined, foe))
   }
-  // side 의 방어 기술이 상대 기술보다 먼저 나가는가 (우선도 → 스피드. 패스트가드와 속이기는 둘 다 +3)
-  const guardFirst = (c: Ctx, side: BattleSide, guard: string, foeMove: string) => {
-    const pm = movePriority('mine', c.mi, side === 'mine' ? guard : foeMove, c.mv.mega)
-    const po = movePriority('opp', c.oi, side === 'mine' ? foeMove : guard, c.ov.mega)
-    const mineFirst = pm !== po ? pm > po : firstOf(c.mv, c.ov, c.mi, c.env) >= 0.5
-    return mineFirst === (side === 'mine')
+  // side 의 기술(own)이 상대 기술보다 먼저 나갈 확률 (우선도 → 스피드. 패스트가드와 속이기는 둘 다 +3)
+  const chanceFirst = (c: Ctx, side: BattleSide, own: string, foeMove: string) => {
+    const pm = movePriority('mine', c.mi, side === 'mine' ? own : foeMove, c.mv.mega)
+    const po = movePriority('opp', c.oi, side === 'mine' ? foeMove : own, c.ov.mega)
+    const p = pm !== po ? (pm > po ? 1 : 0) : firstOf(c.mv, c.ov, c.mi, c.env)
+    return side === 'mine' ? p : 1 - p
+  }
+  // 하나로 정해야 하는 곳은 절반 기준 (딱 절반이면 내가 먼저)
+  const goesFirst = (c: Ctx, side: BattleSide, own: string, foeMove: string) => {
+    const p = chanceFirst(c, side, own, foeMove)
+    return side === 'mine' ? p >= 0.5 : p > 0.5
   }
   // side 를 노린 상대 기술(foeMove)에 걸리는 방어: 아군이 세운 것(c.cover) → 그 포켓몬이 이번 턴 쓴 기술(own) 순.
   //   block = 막힘, 아니면 뚫고 1/4 데미지. 없으면 null
@@ -1044,7 +1090,7 @@ export function useRecommend(b: Battle) {
     const cover = c.cover?.[side]
     const up = guardUp(own, mine ? c.myLast : c.oppLast, mine ? c.myActs : c.oppActs)
     if (!foeMove || (!cover && !up)) return null
-    for (const guard of [cover, up && guardFirst(c, side, up, foeMove) ? up : '']) {
+    for (const guard of [cover, up && goesFirst(c, side, up, foeMove) ? up : '']) {
       const r = guard
         ? guardVs(guard, foeMove, mine ? 'opp' : 'mine', mine ? c.ov : c.mv, c.env)
         : null
@@ -1078,6 +1124,59 @@ export function useRecommend(b: Battle) {
       out.onSelf = { p: acts, patch: statusPatch('psn', c, v) }
     return out
   }
+
+  // ── 대타 ─────────────
+  // side 의 v 가 쓰는 변화기가 상대 대타에 막히는가 (공격기는 Hit.sub 로 봄)
+  const stoppedBySub = (side: BattleSide, moveId: string, v: View) => {
+    const move = gd.move(moveId)
+    if (!move || move.category !== 'status' || !targetsFoe(move)) return false
+    return !hitsThroughSub(move, oneC(side, v, true)?.ability ?? '')
+  }
+  // side 가 상대 변화기(foeMove)를 받을 때 늘 대타 뒤에 있는가: 지금 있는 대타 / 이번 턴 먼저 깐 대타.
+  //   먼저 교체기로 물러났으면 배턴터치로 넘긴 대타만.
+  //   이번 턴 깐 대타가 먼저일지 확실하지 않으면 false (cellOf 에서 확률대로 나눔, 쓴 쪽도 바뀌는 기술은 절반 기준)
+  const behindSub = (c: Ctx, side: BattleSide, own: MineOption | OppOption, foeMove: string) => {
+    const v = side === 'mine' ? c.mv : c.ov
+    if (own.kind === 'switch' || (!v.sub && own.move !== 'substitute')) return false
+    const first = !!own.move && goesFirst(c, side, own.move, foeMove)
+    if (v.sub) return !first || own.pivotTo == null || own.move === 'batonpass'
+    if (hpIn(c, side, v.idx) <= SUB_COST) return false
+    const acts = side === 'mine' ? c.myActs : c.oppActs
+    return USER_TOO.has(foeMove)
+      ? first && acts >= 0.5
+      : acts * chanceFirst(c, side, own.move, foeMove) >= 1
+  }
+  // 공격이 대타를 깨뜨림. acts: 공격한 쪽이 행동할 확률
+  const breakFx = (h: Hit, acts: number): Effect => ({
+    p: acts * (h.sub?.broken ?? 0),
+    patch: { sub: 0 },
+  })
+  // 이번 턴 대타출동이 성공해서 상대 기술보다 먼저 / 나중에 깔릴 확률 (first: 상대보다 먼저 움직일 확률, hp: 지금 HP).
+  //   나중이면 상대 공격(foe.hit)을 맞고 HP 가 1/4 보다 많이 남고, 행동이 막히지 않아야 함 (foe.stops). 상대가 행동하지 못하면 그대로 성공
+  const subTiming = (
+    first: number,
+    acts: number,
+    hp: number,
+    foe: { hit: Hit | null; acts: number; stops: number },
+  ) => {
+    const left = hp - (foe.hit ? damageIfSurvives(foe.hit, hp) : 0)
+    const after = left > SUB_COST ? 1 - foe.stops : 0
+    return {
+      first: acts * first,
+      late: acts * (1 - first) * (1 - foe.acts * (1 - after)),
+    }
+  }
+  // 대타출동을 쓴 쪽의 경우: 먼저 깔아 상대 기술을 대타가 받음(held) / 상대 기술 뒤에 깖 / 못 깖
+  const subVariants = (
+    at: { first: number; late: number },
+    held: Omit<Variant, 'p'>,
+    plain: Omit<Variant, 'p'>,
+  ): Variant[] =>
+    [
+      { p: at.first, fx: held.fx, v: { ...held.v, sub: SUB_COST } },
+      { ...plain, p: at.late, late: true },
+      { ...plain, p: 1 - at.first - at.late },
+    ].filter((x) => x.p > 1e-9)
 
   // 공격을 맞고 살아남은 쪽에 생기는 효과: 지구력(방어 +1), 깨어진갑옷(물리: 방어 −1 스피드 +2),
   //   약점보험(효과가 굉장한 공격: 공격·특공 +2, 도구 잃음), 탈(풀림), 풍선(터짐)
@@ -1120,16 +1219,22 @@ export function useRecommend(b: Battle) {
     hit: Hit | null,
   ) => {
     const move = gd.move(moveId)
-    if (!move || !atk || !def || !hit || dv.itemGone || def.item !== 'weaknesspolicy') return 0
+    if (!move || !atk || !def || !hit || hit.sub) return 0
+    if (dv.itemGone || def.item !== 'weaknesspolicy') return 0
     return typeMult(move, def) > 1 ? hit.acc * (1 - hit.ko) : 0
   }
   // 여러 공격을 비중대로 섞은 한 번 (잠꼬대·약점보험 발동 여부). null = 데미지 없음
   const mixHits = (hs: { w: number; h: Hit | null }[]): Hit | null => {
     const total = hs.reduce((a, x) => a + x.w, 0)
     if (total <= 0 || hs.every((x) => !x.h)) return null
-    const out = { min: 0, max: 0, acc: 0, ko: 0 }
+    const out: Hit = { min: 0, max: 0, acc: 0, ko: 0 }
+    if (hs.some((x) => x.h?.sub)) out.sub = { dealt: 0, broken: 0 }
     for (const { w, h } of hs) {
       const f = w / total
+      if (out.sub) {
+        out.sub.dealt += f * (h?.sub?.dealt ?? 0)
+        out.sub.broken += f * (h?.sub?.broken ?? 0)
+      }
       out.min += f * (h?.min ?? 0)
       out.max += f * (h?.max ?? 0)
       out.acc += f * (h?.acc ?? 1)
@@ -1405,9 +1510,9 @@ export function useRecommend(b: Battle) {
     const key = JSON.stringify([mv, ov, env])
     const hit = duelCache.get(key)
     if (hit) return hit
-    // 지금 깔린 대타는 absorb 로 따로 세고 데미지는 본체 기준
-    const m = { ...mv, duel: true }
-    const o = { ...ov, duel: true }
+    // 대타는 공격 한 번을 막는 것으로 따로 세고 데미지는 본체 기준
+    const m = { ...mv, sub: undefined }
+    const o = { ...ov, sub: undefined }
     const myMoves = mv.locked ? [mv.locked] : movesOf('mine', mv.idx)
     const opMoves = ov.locked ? [ov.locked] : oppMoves(ov.idx).moves
     // 역린류로 고정이면 끝난 뒤 혼란으로 자해하는 턴이 있어서 조금 깎는다
@@ -1501,8 +1606,8 @@ export function useRecommend(b: Battle) {
       pFirst: firstOf(mv, ov, mi0, env),
       skipMine: drowsySkip(mv),
       skipOpp: drowsySkip(ov),
-      absorbMine: mv.absorb,
-      absorbOpp: ov.absorb,
+      absorbMine: mv.sub && !hitsThroughSub(gd.move(ob.move), opC?.ability ?? '') ? 1 : 0,
+      absorbOpp: ov.sub && !hitsThroughSub(gd.move(mb.move), myC?.ability ?? '') ? 1 : 0,
       // 턴 끝 데미지를 받으면 가득 찬 HP 를 지키지 못해서 빼고 본다
       perishMine: mv.perish,
       perishOpp: ov.perish,
@@ -1527,9 +1632,9 @@ export function useRecommend(b: Battle) {
     const out = { ...v, ...e.patch }
     return e.delta ? { ...out, boosts: addBoosts(out.boosts, e.delta) } : out
   }
-  const splitFx = (v: View, fx: Effect | Effect[]): { p: number; v: View }[] => {
+  const splitFx = (v: View, fx: Effect[]): { p: number; v: View }[] => {
     let out = [{ p: 1, v }]
-    for (const e of Array.isArray(fx) ? fx : [fx]) {
+    for (const e of fx) {
       if (e.p <= 1e-9) continue
       out = out.flatMap((x) =>
         e.p >= 1 - 1e-9
@@ -1542,21 +1647,30 @@ export function useRecommend(b: Battle) {
     }
     return out
   }
-  const casesOf = (
-    mv: View,
-    ov: View,
-    onOpp: Effect | Effect[],
-    onMine: Effect | Effect[],
-  ): NextCase[] => {
-    const out: NextCase[] = []
-    for (const o of splitFx(ov, onOpp))
-      for (const m of splitFx(mv, onMine)) {
-        const p = o.p * m.p
+  // 한 포켓몬의 턴 뒤 상태들: 상대 기술의 효과 → (scared) 상대가 교체기로 부른 포켓몬의 위협 → 나중에 깐 대타 순. 같은 상태는 합침
+  const settle = (side: BattleSide, xs: Variant[], scared = false) => {
+    const one = xs[0]
+    if (one && xs.length === 1 && !one.late && one.fx.every((e) => e.p <= 1e-9))
+      return [{ p: one.p, v: scared ? intimidated(side, one.v) : one.v }]
+    const out = new Map<string, { p: number; v: View }>()
+    for (const x of xs)
+      for (const y of splitFx(x.v, x.fx)) {
+        const p = x.p * y.p
         if (p <= 1e-9) continue
-        out.push({ p, mv: m.v, ov: o.v })
+        const seen = scared ? intimidated(side, y.v) : y.v
+        const v = x.late ? { ...seen, sub: SUB_COST } : seen
+        const key = JSON.stringify(v)
+        const same = out.get(key)
+        if (same) same.p += p
+        else out.set(key, { p, v })
       }
-    return out
+    return [...out.values()]
   }
+  type Settled = ReturnType<typeof settle>
+  const casesOf = (mine: Settled, opp: Settled): NextCase[] =>
+    opp.flatMap((o) =>
+      mine.flatMap((m) => (o.p * m.p > 1e-9 ? [{ p: o.p * m.p, mv: m.v, ov: o.v }] : [])),
+    )
   // 턴 뒤 맞대결 재료 + 대기 포켓몬이 들어와 맞대결하는 재료 (bench 가중치가 있을 때, 상대는 공개된 포켓몬만)
   //   ctx: 지금 계산 중인 턴 (대기 포켓몬 HP). 턴 뒤 필드 포켓몬을 뺀 살아 있는 포켓몬 (물러난 포켓몬 포함)
   const aliveBench = (ctx: Ctx, side: BattleSide, onField: number) =>
@@ -1614,7 +1728,8 @@ export function useRecommend(b: Battle) {
     const skip = cured ? undefined : skipOf(side, idx, active)
     if (skip) v.skip = skip
     if (active) {
-      if (m.volatiles.substitute) v.absorb = 1
+      if (m.volatiles.substitute)
+        v.sub = m.volatiles.substitute / (side === 'mine' ? Math.max(1, maxHp(side, idx)) : 100)
       if (m.volatiles.ingrain) v.rooted = true
       if (m.volatiles.leechseed) v.seeded = true
       if (m.volatiles.taunt) v.taunted = true
@@ -1784,7 +1899,7 @@ export function useRecommend(b: Battle) {
       // 강제 교체(우선도 −6)보다 맞는 쪽의 대타출동·뿌리박기가 늘 먼저
       sp.phaze = phazeChance(side, moveId, uv, {
         ...tv,
-        ...(targetMove === 'substitute' && tHp > 0.25 ? { absorb: 1 } : {}),
+        ...(targetMove === 'substitute' && tHp > SUB_COST ? { sub: SUB_COST } : {}),
         ...(targetMove === 'ingrain' ? { rooted: true } : {}),
       })
     } else if (moveId === 'ingrain') sp.selfPatch = { rooted: true }
@@ -1823,7 +1938,7 @@ export function useRecommend(b: Battle) {
     const atk = oneC(side, uv, true)
     const def = oneC(foe, tv)
     if (!move || !atk || !def || blockOf(moveId, atk, def, foe)) return 0
-    const held = { ability: def.ability, sub: !!tv.absorb, rooted: !!tv.rooted }
+    const held = { ability: def.ability, sub: !!tv.sub, rooted: !!tv.rooted }
     if (dragBlock(move, atk.ability, held)) return 0
     return hitChance(move, atk, def, fieldFor(foe))
   }
@@ -1902,7 +2017,7 @@ export function useRecommend(b: Battle) {
     atkSide: BattleSide,
     onField: number,
   ) =>
-    hit && def?.ability === 'toxicdebris' && gd.move(moveId)?.category === 'physical'
+    hit && !hit.sub && def?.ability === 'toxicdebris' && gd.move(moveId)?.category === 'physical'
       ? hit.acc * hazardValue(c, 'toxicspikes', atkSide, onField)
       : 0
   // 회복봉인: 흡수 회복 없음
@@ -2064,10 +2179,10 @@ export function useRecommend(b: Battle) {
     const user: BattleSide = foe === 'mine' ? 'opp' : 'mine'
     return (mult * maxHp(user, userIdx)) / Math.max(1, maxHp(foe, foeIdx))
   }
-  // 배턴터치로 넘어가는 상태
-  const passedOf = (v: View): Partial<View> => ({
+  // 배턴터치로 to 에게 넘어가는 상태 (대타 HP 는 받는 포켓몬의 최대 HP 비율로 바꿈)
+  const passedOf = (side: BattleSide, v: View, to: number): Partial<View> => ({
     boosts: v.boosts,
-    ...(v.absorb ? { absorb: v.absorb } : {}),
+    ...(v.sub ? { sub: (v.sub * maxHp(side, v.idx)) / Math.max(1, maxHp(side, to)) } : {}),
     ...(v.rooted ? { rooted: true } : {}),
     ...(v.seeded ? { seeded: true } : {}),
     ...(v.cursed ? { cursed: true } : {}),
@@ -2104,10 +2219,12 @@ export function useRecommend(b: Battle) {
     // 방어를 뚫는 공격이면 1/4 데미지로 맞음
     const pierced = (v: View, on: { block: boolean } | null): View =>
       on ? { ...v, pierced: true } : v
-    // 막히는 변화기 (매직미러 / 통하지 않음): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
+    // 막히는 변화기 (매직미러 / 통하지 않음 / 대타): 아무것도 안 한 것으로, 반사된 설치기는 쓴 쪽에
     const tgtOpp = oo.kind === 'switch' ? benchView(c, 'opp', oo.to) : c.ov
     if (opt.kind === 'move' && opt.move) {
-      const bl = blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0], 'opp')
+      const bl =
+        blockOf(opt.move, mineC(c.mv, true), oppCs(tgtOpp, false)[0], 'opp') ||
+        (behindSub(c, 'opp', oo, opt.move) && stoppedBySub('mine', opt.move, c.mv))
       if (bl) {
         const cell = cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
         if (bl === 'bounce')
@@ -2117,7 +2234,9 @@ export function useRecommend(b: Battle) {
     }
     if (oo.kind === 'move' && oo.move) {
       const tgt = opt.kind === 'switch' ? benchView(c, 'mine', opt.to) : c.mv
-      const bl = blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false), 'mine')
+      const bl =
+        blockOf(oo.move, oppCs(c.ov, true)[0], mineC(tgt, false), 'mine') ||
+        (behindSub(c, 'mine', opt, oo.move) && stoppedBySub('opp', oo.move, c.ov))
       if (bl) {
         const cell = cellOf(c, opt, { kind: 'move', move: '' }, blocked)
         if (bl === 'bounce')
@@ -2133,13 +2252,10 @@ export function useRecommend(b: Battle) {
       oo.move &&
       isStatus(oo.move) &&
       !c.ov.taunted &&
-      !TAUNT_IMMUNE.has(abilityOf('opp', c.oi))
-    ) {
-      const pm = movePriority('mine', c.mi, 'taunt', c.mv.mega)
-      const po = movePriority('opp', c.oi, oo.move, c.ov.mega)
-      if (pm !== po ? pm > po : firstOf(c.mv, c.ov, c.mi, c.env) >= 0.5)
-        return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
-    }
+      !TAUNT_IMMUNE.has(abilityOf('opp', c.oi)) &&
+      goesFirst(c, 'mine', 'taunt', oo.move)
+    )
+      return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
     const mi = c.mi
     const oi = c.oi
     const myHp = hpIn(c, 'mine', mi)
@@ -2150,28 +2266,19 @@ export function useRecommend(b: Battle) {
     const myIn = opt.kind === 'switch' ? opt.to : null
     const inAb = myIn != null ? abilityOf('mine', myIn) : ''
     const oppInAb = oppIn ? abilityOf('opp', oo.to) : ''
-    const oppAbility = abilityOf('opp', oi)
     const envIn = envWith(envWith(c.env, inAb), oppInAb)
     // 상대 쪽: 교체면 들어오는 포켓몬이 내 공격을 받는다
     let ovT = oppIn ? benchView(c, 'opp', oo.to) : c.ov
-    if (inAb === 'intimidate')
-      ovT = {
-        ...ovT,
-        boosts: addBoosts(ovT.boosts, intimidateDelta(oppIn ? oppInAb : oppAbility)),
-      }
+    if (inAb === 'intimidate') ovT = intimidated('opp', ovT)
     const ovIdx = ovT.idx
-    // 상대가 위협으로 들어오면 내 쪽 랭크가 내려간 채로 이번 턴 공격
-    const mvBase = (v: View, ab: string) =>
-      oppInAb === 'intimidate' ? { ...v, boosts: addBoosts(v.boosts, intimidateDelta(ab)) } : v
     const om = oo.kind === 'move' ? oo.move : ''
     // 이번 턴 고른 기술 (막혔어도 마지막 기술·구애 고정은 이 기술)
     const omUsed = blocked?.side === 'opp' ? blocked.move : om
     const move = opt.kind === 'move' ? opt.move : ''
     // 상대 공격을 받는 내 포켓몬 (교체면 들어오는 포켓몬)
-    const mvT = mvBase(
-      myIn != null ? viewOf('mine', myIn, false, false) : c.mv,
-      myIn != null ? inAb : abilityOf('mine', mi),
-    )
+    let mvT = myIn != null ? viewOf('mine', myIn, false, false) : c.mv
+    // 상대가 위협으로 들어오면 내 쪽 랭크가 내려간 채로 이번 턴 공격
+    if (oppInAb === 'intimidate') mvT = intimidated('mine', mvT)
     const pm = movePriority('mine', mi, move, c.mv.mega)
     const po = om ? movePriority('opp', oi, om, c.ov.mega) : 0
     const pFirst =
@@ -2218,13 +2325,26 @@ export function useRecommend(b: Battle) {
       oppRegen:
         oppIn || (oo.kind === 'move' && oo.pivotTo != null) ? regenOf(c, 'opp', oi) : undefined,
     }
-    // 상대 기술이 나간 뒤의 상대 (랭크·벽·순풍·구애 고정·반동)
-    const oppAfter = (env: Env, base: View): View =>
+    // 이번 턴 성공할 대타출동 (이미 대타거나 HP 1/4 이하면 실패)
+    const oppNewSub = om === 'substitute' && !c.ov.sub && hpIn(c, 'opp', oi) > SUB_COST
+    // 상대 기술이 나간 뒤의 상대 (랭크·벽·순풍·구애 고정·반동). down: 내 기술로 떨어진 랭크,
+    //   end: 턴 끝까지 (가속 포함) / 아니면 배턴터치로 넘길 때의 상태
+    const oppAfter = (
+      env: Env,
+      base: View,
+      down: Partial<Record<BoostKey, number>> = {},
+      end = true,
+    ): View =>
       oppIn
-        ? base
+        ? { ...base, boosts: addBoosts(base.boosts, down) }
         : endOfTurn({
             ...base,
-            boosts: addBoosts(base.boosts, fo.self, speedBoostOf(c, 'opp', base.idx)),
+            boosts: addBoosts(
+              base.boosts,
+              fo.self,
+              down,
+              end ? speedBoostOf(c, 'opp', base.idx) : {},
+            ),
             screens: newScreens('opp', fo, env),
             ...newTailwind('opp', fo),
             ...(oppChoice && omUsed ? { locked: omUsed } : {}),
@@ -2298,12 +2418,12 @@ export function useRecommend(b: Battle) {
 
     // 상대 교체기: 상대가 행동한 뒤 들어오는 포켓몬 (이번 턴 메가진화했으면 메가진화 못 함). 등장 특성(위협·날씨) 반영
     //   my / myPivot: 턴 뒤 내 쪽 (내 교체기로 바뀌지 않은 경우 / 바뀐 경우)
-    //   hitIn: 상대가 먼저 물러났을 때 내 기술이 들어온 포켓몬에게 주는 데미지, onIn: 그때 생기는 효과,
-    //   phazeIn: 그때 내 기술이 들어온 포켓몬을 강제로 교체시킬 확률
+    //   상대가 먼저 물러났으면(1 − first) 내 기술은 들어온 포켓몬이 맞음 — hitIn: 그 데미지, onIn: 그때 생기는 효과,
+    //   phazeIn: 들어온 포켓몬을 강제로 교체시킬 확률. reset: 이번 턴 흑안개
+    //   내가 먼저였으면(first) 원래 상대가 맞고 물러남 — left: 그때의 원래 상대 (배턴터치로 넘기는 상태)
     interface MySide {
       mi: number
-      mv: View
-      onMine: Effect | Effect[]
+      sides: Variant[]
       env: Env
       last: string
       fresh: boolean
@@ -2313,37 +2433,48 @@ export function useRecommend(b: Battle) {
       cell: Cell2,
       my: MySide,
       myPivot: MySide | null,
+      first: number,
+      left: () => Settled,
+      reset: boolean,
       hitIn: (v: View) => Hit | null,
-      onIn: (v: View) => Effect | Effect[],
-      phazeIn: (v: View) => number,
+      onIn: (v: View, h: Hit | null) => Effect[],
+      phazeIn: (v: View, h: Hit | null) => number,
       myMove: string,
-      oppEnd: View, // 턴 뒤 원래 상대 (배턴터치로 넘기는 상태)
     ): Cell2 => {
       if (oo.kind !== 'move' || oo.pivotTo == null) return cell
       const k = oo.pivotTo
       const kAb = abilityOf('opp', k)
-      const vk: View = {
+      const enter = (v: View): View => ({
         ...viewOf('opp', k, false, false),
-        ...(om === 'batonpass' ? passedOf(oppEnd) : {}),
-      }
-      const vkNext: View = {
-        ...vk,
-        mega: !c.ov.mega && canMega(c, 'opp', k),
-        ...newTailwind('opp', fo),
-      }
-      const onK = onIn(vk)
-      // 배턴터치로 넘긴 대타는 내 기술을 맞을 때까지는 남아 있음 (vk 는 턴 뒤 상태를 넘겨받음)
-      const phazed = phazeIn(om === 'batonpass' ? { ...vk, absorb: c.ov.absorb } : vk)
+        ...(om === 'batonpass' ? passedOf('opp', v, k) : {}),
+      })
+      const vk = enter(ovT)
+      const hitK = hitIn(vk)
+      const ends = (x: Variant): Variant => ({
+        ...x,
+        v: {
+          ...x.v,
+          ...(reset ? { boosts: zeroBoosts() } : {}),
+          mega: !c.ov.mega && canMega(c, 'opp', k),
+          ...newTailwind('opp', fo),
+        },
+      })
+      const oppEnd = settle(
+        'opp',
+        [
+          { p: 1 - first, v: tickPerish(vk), fx: onIn(vk, hitK) },
+          ...(om === 'batonpass' ? left() : [{ p: 1, v: ovT }]).map((x) => ({
+            p: first * x.p,
+            v: enter(x.v),
+            fx: [],
+          })),
+        ].map(ends),
+      )
+      const phazed = phazeIn(vk, hitK)
       const branch = (m: MySide) => {
-        const mv =
-          kAb === 'intimidate'
-            ? {
-                ...m.mv,
-                boosts: addBoosts(m.mv.boosts, intimidateDelta(abilityOf('mine', m.mi))),
-              }
-            : m.mv
         const env = envWith(m.env, kAb)
-        const cases = phazeCases(c, casesOf(mv, vkNext, onK, m.onMine), 'opp', k, phazed, true)
+        const mine = settle('mine', m.sides, kAb === 'intimidate')
+        const cases = phazeCases(c, casesOf(mine, oppEnd), 'opp', k, phazed, true)
         return { cases, after: afterOf(cases, m.mi, expire(c, env), c), env }
       }
       cell.ex.oppPivot = {
@@ -2351,7 +2482,7 @@ export function useRecommend(b: Battle) {
         entryChip: hazardChip('opp', k, hzChip.opp),
         // 내 기술이 먼저 나갔으면 내가 깔거나 치운 설치기를 밟음
         lateChip: hazardChip('opp', k, hazardsAfter(hzChip, myMove, 'mine').opp),
-        mine: hitIn(vk),
+        mine: hitK,
       }
       const a = branch(my)
       cell.ex.afterOppPivot = a.after
@@ -2384,7 +2515,8 @@ export function useRecommend(b: Battle) {
       const env = envWith(envIn, '', omFx)
       hzEnd = hazardsAfter(hz0, omFx, 'opp')
       const so = specialOf(c, 'opp', omFx, c.ov, oppCommon.oppHp, mvIn, inHp, env, c.oppLast, '')
-      const ovNext = tickPerish(withSpecial(oppAfter(env, ovT), so, false))
+      const ovNext = (end = true) => tickPerish(withSpecial(oppAfter(env, ovT, {}, end), so, false))
+      const oppPlain = { v: ovNext(), fx: [] }
       revOpp = so.revive
       const mvNext: View = {
         ...mvIn,
@@ -2399,10 +2531,15 @@ export function useRecommend(b: Battle) {
             so.target ?? effectOn(omFx, oppAtk, defIn, 'mine', mvIn, false, ''),
             ...hitFx(om, oppAtk, defIn, mvIn, oppHitIn),
           ]
-        : NO_EFFECT
+        : []
+      const mineSides: Variant[] = [{ p: 1, v: mvNext, fx: onMineIn }]
+      // 상대 대타출동: 내 공격이 없어서 행동하기만 하면 턴 뒤에 남음
+      const oppSides = oppNewSub
+        ? subVariants({ first: c.oppActs, late: 0 }, oppPlain, oppPlain)
+        : [{ p: 1, ...oppPlain }]
       const cases = phazeCases(
         c,
-        casesOf(mvNext, ovNext, NO_EFFECT, onMineIn),
+        casesOf(settle('mine', mineSides), settle('opp', oppSides)),
         'mine',
         opt.to,
         so.phaze,
@@ -2427,10 +2564,11 @@ export function useRecommend(b: Battle) {
             ),
             c.ov,
           ),
+          ...(oppNewSub ? { oppSub: { vs: null } } : {}),
           switchIn: true,
           entryChip: hazardChip('mine', opt.to, hzChip.mine),
           after: afterOf(cases, opt.to, expire(c, env), c),
-          oppPerish: ovNext.perish === 0,
+          oppPerish: oppPlain.v.perish === 0,
         },
         cases: { '00': cases },
         next: (_, __, cs, mh, oh, ate) =>
@@ -2445,13 +2583,15 @@ export function useRecommend(b: Battle) {
       }
       return withOppPivot(
         cell,
-        { mi: opt.to, mv: mvNext, onMine: onMineIn, env, last: '', fresh: true, mega: false },
+        { mi: opt.to, sides: mineSides, env, last: '', fresh: true, mega: false },
         null,
+        1,
+        () => [{ p: 1, v: ovNext(false) }],
+        false,
         () => null,
-        () => NO_EFFECT,
+        () => [],
         () => 0,
         '',
-        ovNext,
       )
     }
 
@@ -2475,13 +2615,13 @@ export function useRecommend(b: Battle) {
       // 잠꼬대는 잠들어 있을 때만 (선택지에서 이미 거름)
       (move === 'sleeptalk' && c.mv.status !== 'slp') ||
       (SUCKER_MOVES.has(move) && (oppIn || isStatus(om))) ||
-      (move === 'substitute' && (!!c.mv.absorb || myHp <= 0.25)) ||
+      (move === 'substitute' && (!!c.mv.sub || myHp <= SUB_COST)) ||
       (!mineFirst &&
         om === 'taunt' &&
         isStatus(move) &&
         !c.mv.taunted &&
         !TAUNT_IMMUNE.has(abilityOf('mine', mi)))
-    const sub = move === 'substitute' && !fails
+    const myNewSub = move === 'substitute' && !fails
     const myAtk = mineC(mvT, true)
     const myDef = mineC(mvT, false)
     const defT = oppCs(ovT, false)[0]
@@ -2497,38 +2637,39 @@ export function useRecommend(b: Battle) {
     const reset = sm.resetBoosts || so.resetBoosts
     revMine = failsAll ? null : sm.revive
     revOpp = so.fails ? null : so.revive
-    // 내 기술이 나간 뒤의 나 (랭크·벽·순풍·구애 고정·반동). 지금 대타는 상대가 공격하면 깨진다고 봄
-    const mvAfter: View = tickPerish(
-      endOfTurn(
+    // 내 기술이 나간 뒤의 나 (랭크·벽·순풍·구애 고정·반동). held: 상대 기술을 대타가 받아서 랭크가 떨어지지 않음,
+    //   end: 턴 끝까지 (가속 포함) / 아니면 배턴터치로 넘길 때의 상태
+    const mvAfter = (held: boolean, end = true): View =>
+      tickPerish(
+        endOfTurn(
+          withSpecial(
+            {
+              ...mvT,
+              boosts: addBoosts(
+                mvT.boosts,
+                fm.self,
+                held ? {} : fo.target,
+                end ? speedBoostOf(c, 'mine', mi) : {},
+              ),
+              screens: newScreens('mine', fm, env),
+              ...newTailwind('mine', fm),
+              ...(myChoice ? { locked: moveUsed } : {}),
+              ...(RAMPAGE_MOVES.has(moveFx) && !failsAll ? { locked: move, rampage: true } : {}),
+              ...(fm.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
+            },
+            failsAll ? { ...sm, self: {}, selfPatch: {} } : sm,
+            reset,
+          ),
+        ),
+      )
+    const ovAfter = (held: boolean, end = true): View =>
+      tickPerish(
         withSpecial(
-          {
-            ...mvT,
-            boosts: addBoosts(mvT.boosts, fm.self, fo.target, speedBoostOf(c, 'mine', mi)),
-            screens: newScreens('mine', fm, env),
-            ...newTailwind('mine', fm),
-            ...(myChoice ? { locked: moveUsed } : {}),
-            ...(RAMPAGE_MOVES.has(moveFx) && !failsAll ? { locked: move, rampage: true } : {}),
-            ...(fm.recharge ? { skip: [{ turns: 1, p: 1 }] } : {}),
-            ...(mvT.absorb && omFx && !isStatus(omFx) ? { absorb: 0 } : {}),
-          },
-          failsAll ? { ...sm, self: {}, selfPatch: {} } : sm,
+          oppAfter(env, ovT, held ? {} : fm.target, end),
+          oppIn || so.fails ? { ...so, self: {}, selfPatch: {} } : so,
           reset,
         ),
-      ),
-    )
-    const ovAfter: View = tickPerish(
-      withSpecial(
-        oppIn
-          ? { ...ovT, boosts: addBoosts(ovT.boosts, fm.target) }
-          : {
-              ...oppAfter(env, ovT),
-              boosts: addBoosts(ovT.boosts, fo.self, fm.target, speedBoostOf(c, 'opp', ovIdx)),
-              ...(ovT.absorb && moveFx && !isStatus(moveFx) && !fails ? { absorb: 0 } : {}),
-            },
-        oppIn || so.fails ? { ...so, self: {}, selfPatch: {} } : so,
-        reset,
-      ),
-    )
+      )
     // 이번 턴 한 번의 공격
     //   잠꼬대: 잠든 동안 다른 기술 중 하나 (고르는 확률 같음, 행동 확률 = 이번 턴에 안 깰 확률). 나온 기술이 방어에 막히면 0
     const talkHit = (
@@ -2546,30 +2687,46 @@ export function useRecommend(b: Battle) {
     // 흑안개를 먼저 쓰면 이번 턴 상대 공격도 랭크 없이
     const myAtkView = !mineFirst && so.resetBoosts ? { ...mvT, boosts: zeroBoosts() } : mvT
     const oppAtkView = mineFirst && sm.resetBoosts ? { ...c.ov, boosts: zeroBoosts() } : c.ov
-    let myHitNow: Hit | null = failsAll
-      ? null
-      : sm.dealt
-        ? { min: sm.dealt, max: sm.dealt, acc: 1, ko: 0 }
-        : move === 'sleeptalk'
-          ? talkHit(
-              movesOf('mine', mi),
-              (m) => !!guardOn(c, 'opp', oppOwn, m)?.block,
-              (m) => mineHit(m, myAtkView, ovT, envIn, dh(tHp)),
-            )
-          : mineHit(move, myAtkView, ovD, envIn, dh(tHp))
-    let oppHitNow: Hit | null = so.dealt
-      ? { min: so.dealt, max: so.dealt, acc: 1, ko: 0 }
-      : om === 'sleeptalk'
-        ? c.ov.status === 'slp'
-          ? talkHit(
-              oppMoves(oi).moves,
-              (m) => !!guardOn(c, 'mine', myOwn, m)?.block,
-              (m) => oppHit(m, oppAtkView, mvT, envIn, dh(myHp)),
-            )
-          : null
-        : om
-          ? oppHit(om, oppAtkView, mvD, envIn, dh(myHp))
-          : null
+    // def: 맞는 쪽 상태, hp: 그때 HP
+    const myHitOn = (def: View, hp: number | undefined): Hit | null =>
+      failsAll
+        ? null
+        : sm.dealt
+          ? { min: sm.dealt, max: sm.dealt, acc: 1, ko: 0 }
+          : move === 'sleeptalk'
+            ? talkHit(
+                movesOf('mine', mi),
+                (m) => !!guardOn(c, 'opp', oppOwn, m)?.block,
+                (m) => mineHit(m, myAtkView, def, envIn, hp),
+              )
+            : mineHit(move, myAtkView, def, envIn, hp)
+    const oppHitOn = (def: View, hp: number | undefined): Hit | null =>
+      so.dealt
+        ? { min: so.dealt, max: so.dealt, acc: 1, ko: 0 }
+        : om === 'sleeptalk'
+          ? c.ov.status === 'slp'
+            ? talkHit(
+                oppMoves(oi).moves,
+                (m) => !!guardOn(c, 'mine', myOwn, m)?.block,
+                (m) => oppHit(m, oppAtkView, def, envIn, hp),
+              )
+            : null
+          : om
+            ? oppHit(om, oppAtkView, def, envIn, hp)
+            : null
+    let myHitNow = myHitOn(ovD, dh(tHp))
+    let oppHitNow = oppHitOn(mvD, dh(myHp))
+    // 이번 턴 먼저 깐 대타가 있을 때의 공격. 대타에 막히는 변화기와 되돌려 주는 기술(받은 데미지가 없음)은 실패
+    const myMoveHeld = oppNewSub && stoppedBySub('mine', move, c.mv)
+    const oppMoveHeld = myNewSub && stoppedBySub('opp', om, c.ov)
+    const vsOppSub =
+      oppNewSub && !myMoveHeld && !REVENGE_MOVES.has(move)
+        ? myHitOn({ ...ovD, sub: SUB_COST }, tHp - SUB_COST)
+        : null
+    const vsMySub =
+      myNewSub && !oppMoveHeld && !REVENGE_MOVES.has(om)
+        ? oppHitOn({ ...mvD, sub: SUB_COST }, myHp - SUB_COST)
+        : null
     // 약점보험: 먼저 맞고 살아남으면 나중에 움직이는 이번 턴 공격도 공격·특공 +2
     const boosted = (v: View): View => ({ ...v, boosts: addBoosts(v.boosts, { atk: 2, spa: 2 }) })
     if (mineFirst && om && !oppIn) {
@@ -2587,46 +2744,88 @@ export function useRecommend(b: Battle) {
           { w: q, h: mineHit(move, boosted(myAtkView), ovD, envIn, dh(tHp)) },
         ])
     }
-    // 맞는 쪽 효과: 앙코르는 맞을 때 마지막 기술 (먼저 움직이면 지난 턴 기술, 나중이면 이번 턴 기술)
-    const onOpp: Effect[] = failsAll
-      ? []
-      : [
-          sm.target ??
-            effectOn(
-              moveFx,
-              myAtk,
-              defT,
-              'opp',
-              ovT,
-              mineFirst,
-              oppIn ? '' : mineFirst ? c.oppLast : om,
-            ),
-          ...hitFx(move, myAtk, defT, ovT, myHitNow),
-        ]
-    let onMine: Effect[] = om
-      ? [
-          so.target ??
-            effectOn(omFx, oppAtk, myDef, 'mine', mvT, !mineFirst, mineFirst ? move : c.myLast),
-          ...hitFx(om, oppAtk, myDef, mvT, oppHitNow),
-        ]
-      : []
-    if (react) {
-      const [self, guard] = blocked?.side === 'mine' ? [onMine, onOpp] : [onOpp, onMine]
-      self.push(react.onSelf)
-      guard.push(react.onGuard)
+    // 이번 턴 행동할 확률. 잠꼬대: 잠든 채로 행동 (이번 턴에 깨면 실패)
+    const myActs = move === 'sleeptalk' ? Math.max(0, 1 - c.myActs) : c.myActs
+    const oppActs =
+      om === 'sleeptalk' && c.ov.status === 'slp' ? Math.max(0, 1 - c.oppActs) : c.oppActs
+    // 맞는 쪽 효과 (h: 그 공격): 대타가 받으면 대타가 깨지는 것뿐.
+    //   앙코르는 맞을 때 마지막 기술 (먼저 움직이면 지난 턴 기술, 나중이면 이번 턴 기술)
+    const onOpp = (h: Hit | null): Effect[] =>
+      failsAll
+        ? []
+        : [
+            h?.sub
+              ? breakFx(h, myActs)
+              : (sm.target ??
+                effectOn(
+                  moveFx,
+                  myAtk,
+                  defT,
+                  'opp',
+                  ovT,
+                  mineFirst,
+                  oppIn ? '' : mineFirst ? c.oppLast : om,
+                )),
+            ...hitFx(move, myAtk, defT, ovT, h),
+          ]
+    const onMine = (h: Hit | null): Effect[] =>
+      om
+        ? [
+            h?.sub
+              ? breakFx(h, oppActs)
+              : (so.target ??
+                effectOn(
+                  omFx,
+                  oppAtk,
+                  myDef,
+                  'mine',
+                  mvT,
+                  !mineFirst,
+                  mineFirst ? move : c.myLast,
+                )),
+            ...hitFx(om, oppAtk, myDef, mvT, h),
+          ]
+        : []
+    // 방어에 막힌 접촉 공격의 반응: 공격한 쪽(onSelf) · 방어한 쪽(onGuard)
+    const reactOn = (side: BattleSide): Effect[] =>
+      react ? [blocked?.side === side ? react.onSelf : react.onGuard] : []
+    // 상대 기술에 풀이 죽거나 잠들어 이번 턴 행동하지 못할 확률 (상대가 먼저일 때)
+    const mineStops = fails ? 0 : stopsOf(move, myAtk, defT, 'opp', ovT, myHitNow)
+    const oppStops = om ? stopsOf(om, oppAtk, myDef, 'mine', mvT, oppHitNow) : 0
+    // 턴 뒤 양쪽이 될 수 있는 경우. 이번 턴 먼저 깐 대타는 상대 공격과 변화기를 막음 (소리 기술·틈새포착은 통과)
+    const minePlain = {
+      v: mvAfter(!!oppHitNow?.sub),
+      fx: [...onMine(oppHitNow), ...reactOn('mine')],
     }
-    // 대타를 먼저 깔면 상대 변화기는 막힘
-    if (sub) onMine = onMine.map((e) => ({ ...e, p: e.p * (1 - pFirst) }))
-    // 대타: 먼저 깔았으면 이번 턴 공격을 막고(맞대결에서는 깨진 것으로), 나중에 깔았으면 맞대결에서 한 번 막아 줌
-    const cases = sub
-      ? [
-          ...casesOf(mvAfter, ovAfter, onOpp, onMine).map((a) => ({ ...a, p: a.p * pFirst })),
-          ...casesOf({ ...mvAfter, absorb: 1 }, ovAfter, onOpp, onMine).map((a) => ({
-            ...a,
-            p: a.p * (1 - pFirst),
-          })),
-        ].filter((a) => a.p > 1e-9)
-      : casesOf(mvAfter, ovAfter, onOpp, onMine)
+    const oppPlain = {
+      v: ovAfter(!!myHitNow?.sub),
+      fx: [...onOpp(myHitNow), ...reactOn('opp')],
+    }
+    const mySubAt = subTiming(pFirst, myActs, myHp, {
+      hit: oppHitNow,
+      acts: oppActs,
+      stops: oppStops,
+    })
+    const oppSubAt = subTiming(1 - pFirst, oppActs, tHp, {
+      hit: myHitNow,
+      acts: myActs,
+      stops: mineStops,
+    })
+    const mineSides = myNewSub
+      ? subVariants(
+          mySubAt,
+          { v: mvAfter(oppMoveHeld || !!vsMySub?.sub), fx: oppMoveHeld ? [] : onMine(vsMySub) },
+          minePlain,
+        )
+      : [{ p: 1, ...minePlain }]
+    const oppSides = oppNewSub
+      ? subVariants(
+          oppSubAt,
+          { v: ovAfter(myMoveHeld || !!vsOppSub?.sub), fx: myMoveHeld ? [] : onOpp(vsOppSub) },
+          oppPlain,
+        )
+      : [{ p: 1, ...oppPlain }]
+    const cases = casesOf(settle('mine', mineSides), settle('opp', oppSides))
     // 강제 교체 (울부짖기·드래곤테일): 맞는 쪽이 대기 포켓몬으로
     const phazed = phazeCases(
       c,
@@ -2635,62 +2834,80 @@ export function useRecommend(b: Battle) {
       mi,
       oppIn ? 0 : so.phaze,
     )
+    // 공격한 쪽 HP 변화 (h: 그 공격 — 대타가 받으면 울퉁불퉁멧 등 접촉 데미지는 없음)
+    const mySelfOf = (h: Hit | null) =>
+      failsAll
+        ? undefined
+        : blockDrain(
+            costed(
+              selfOf(move, myAtk, maxHp('mine', mi), maxHp('opp', ovIdx), h?.sub ? null : defT),
+              sm.cost + chipOf('mine'),
+            ),
+            mvT,
+          )
+    const oppSelfOf = (h: Hit | null) =>
+      blockDrain(
+        costed(
+          om
+            ? selfOf(om, oppAtk, maxHp('opp', oi), maxHp('mine', mi), h?.sub ? null : myDef)
+            : undefined,
+          (so.fails ? 0 : so.cost) + chipOf('opp'),
+        ),
+        c.ov,
+      )
+    // 독치장 (이번 턴 먼저 깐 대타가 막은 몫은 뺌)
+    const myDebris = (h: Hit | null) => debrisOf(c, move, defT, h, 'mine', myField)
+    const oppDebris = (h: Hit | null) => debrisOf(c, om, myDef, h, 'opp', oppField)
     const ex: Exchange = {
       ...oppCommon,
       pFirst,
       myHp,
       mine: myHitNow,
       opp: oppHitNow,
-      // 잠꼬대: 잠든 채로 행동 (이번 턴에 깨면 실패)
-      myActs: move === 'sleeptalk' ? Math.max(0, 1 - c.myActs) : c.myActs,
-      ...(om === 'sleeptalk' && c.ov.status === 'slp'
-        ? { oppActs: Math.max(0, 1 - c.oppActs) }
-        : {}),
+      myActs,
+      oppActs,
       myBerry: berryOf('mine', mvT, myHp),
       myRegen: opt.pivotTo != null ? regenOf(c, 'mine', mi) : undefined,
-      mineStops: fails ? 0 : stopsOf(move, myAtk, defT, 'opp', ovT, myHitNow),
-      oppStops: om ? stopsOf(om, oppAtk, myDef, 'mine', mvT, oppHitNow) : 0,
-      myShieldFirst: sub,
+      mineStops,
+      oppStops,
+      ...(myNewSub ? { mySub: { vs: vsMySub, self: oppSelfOf(vsMySub) } } : {}),
+      ...(oppNewSub ? { oppSub: { vs: vsOppSub, self: mySelfOf(vsOppSub) } } : {}),
       myDestinyBond: sm.destinyBond,
       oppDestinyBond: so.destinyBond,
       myHeal: failsAll || mvT.healBlock ? 0 : fm.heal + sm.heal,
       myRevive: !failsAll && sm.revive != null ? 0.5 : 0,
       oppRevive: !so.fails && so.revive != null ? 0.5 : 0,
       oppHeal: c.ov.healBlock ? 0 : so.fails ? fo.heal : fo.heal + so.heal,
-      mySelf: sub
-        ? { perDealt: 0, onHit: 0.25 }
-        : failsAll
-          ? undefined
-          : blockDrain(
-              costed(
-                selfOf(move, myAtk, maxHp('mine', mi), maxHp('opp', ovIdx), defT),
-                sm.cost + chipOf('mine'),
-              ),
-              mvT,
-            ),
-      oppSelf: blockDrain(
-        costed(
-          om ? selfOf(om, oppAtk, maxHp('opp', oi), maxHp('mine', mi), myDef) : undefined,
-          (so.fails ? 0 : so.cost) + chipOf('opp'),
-        ),
-        c.ov,
-      ),
+      mySelf: mySelfOf(myHitNow),
+      oppSelf: oppSelfOf(oppHitNow),
       myUtility: failsAll
         ? 0
         : hazardValue(c, moveFx, 'opp', oppField) +
           sm.utility -
-          debrisOf(c, move, defT, myHitNow, 'mine', myField),
+          (oppNewSub
+            ? (1 - oppSubAt.first) * myDebris(myHitNow) + oppSubAt.first * myDebris(vsOppSub)
+            : myDebris(myHitNow)),
       oppUtility:
-        oppCommon.oppUtility + so.utility - debrisOf(c, om, myDef, oppHitNow, 'opp', oppField),
+        oppCommon.oppUtility +
+        so.utility -
+        (myNewSub
+          ? (1 - mySubAt.first) * oppDebris(oppHitNow) + mySubAt.first * oppDebris(vsMySub)
+          : oppDebris(oppHitNow)),
       after: afterOf(phazed, mi, expire(c, env), c),
     }
     // 멸망의노래 카운트가 이번 턴 끝에 0
-    ex.myPerish = mvAfter.perish === 0
-    ex.oppPerish = ovAfter.perish === 0
-    // 카운터·미러코트·메탈버스트: 데미지는 이번 턴 받은 만큼으로 (evaluate 에서 경우마다)
-    const myRev = failsAll ? undefined : revengeOf(move, om, 'opp', ovT, mi, ovIdx)
+    ex.myPerish = minePlain.v.perish === 0
+    ex.oppPerish = oppPlain.v.perish === 0
+    // 카운터·미러코트·메탈버스트: 데미지는 이번 턴 받은 만큼으로 (evaluate 에서 경우마다). 맞는 쪽이 대타 뒤면 본체 데미지 없음
+    const revenge = (id: string, atk: Combatant | null | undefined, target: View, k?: number) =>
+      k != null && target.sub && !hitsThroughSub(gd.move(id), atk?.ability ?? '') ? 0 : k
+    const myRev = failsAll
+      ? undefined
+      : revenge(move, myAtk, ovT, revengeOf(move, om, 'opp', ovT, mi, ovIdx))
     if (myRev != null) Object.assign(ex, { mine: null, mineRevenge: myRev, mySelf: undefined })
-    const oppRev = om ? revengeOf(om, move, 'mine', mvT, oi, mi) : undefined
+    const oppRev = om
+      ? revenge(om, oppAtk, mvT, revengeOf(om, move, 'mine', mvT, oi, mi))
+      : undefined
     if (oppRev != null) Object.assign(ex, { opp: null, oppRevenge: oppRev, oppSelf: undefined })
     const cell: Cell2 = {
       ex,
@@ -2707,8 +2924,7 @@ export function useRecommend(b: Battle) {
     }
     const mySide: MySide = {
       mi,
-      mv: mvAfter,
-      onMine,
+      sides: mineSides,
       env,
       last: moveUsed,
       fresh: false,
@@ -2720,39 +2936,54 @@ export function useRecommend(b: Battle) {
     if (opt.pivotTo != null && !failsAll) {
       const j = opt.pivotTo
       const jAb = abilityOf('mine', j)
-      // 배턴터치: 랭크·대타·씨뿌리기·저주를 넘김 (맞는 시점의 랭크로 맞음)
+      // 배턴터치: 랭크·대타·씨뿌리기·저주를 넘김
       const pass = move === 'batonpass'
-      const vj: View = pass
-        ? { ...viewOf('mine', j, false, false), ...passedOf(mvT) }
-        : viewOf('mine', j, false, false)
-      // 넘긴 대타가 있으면 이번 턴 상대 공격은 대타가 받음
-      const pivotHit = om && !vj.absorb ? oppHit(om, c.ov, vj, envIn, dh(hpIn(c, 'mine', j))) : null
-      const vjNext: View = {
-        ...vj,
-        ...(pass ? passedOf(mvAfter) : {}),
-        mega: !opt.mega && canMega(c, 'mine', j),
-        boosts: pass ? mvAfter.boosts : addBoosts(vj.boosts, pivotHit?.immune ? {} : fo.target),
-        ...newTailwind('mine', fm),
-      }
-      const ovPivot =
-        jAb === 'intimidate'
-          ? {
-              ...ovAfter,
-              boosts: addBoosts(ovAfter.boosts, intimidateDelta(oppIn ? oppInAb : oppAbility)),
-            }
-          : ovAfter
+      const enter = (v: View): View => ({
+        ...viewOf('mine', j, false, false),
+        ...(pass ? passedOf('mine', v, j) : {}),
+      })
+      // 내가 먼저 물러났으면(pFirst) 상대 기술은 들어온 포켓몬이 맞음 (넘긴 대타가 있으면 대타가 받음)
+      const vj = enter(mvT)
+      const pivotHit = om ? oppHit(om, c.ov, vj, envIn, dh(hpIn(c, 'mine', j))) : null
       const envJ = envWith(env, jAb)
       const defJ = mineC(vj, false)
       const onVj = om
         ? [
-            effectOn(pivotHit?.immune ? '' : om, oppAtk, defJ, 'mine', vj, false, ''),
+            pivotHit?.sub
+              ? breakFx(pivotHit, oppActs)
+              : effectOn(pivotHit?.immune ? '' : om, oppAtk, defJ, 'mine', vj, false, ''),
             ...hitFx(om, oppAtk, defJ, vj, pivotHit),
           ]
-        : NO_EFFECT
+        : []
+      const hurtJ: View = {
+        ...tickPerish(vj),
+        boosts: addBoosts(
+          vj.boosts,
+          pivotHit?.immune || pivotHit?.sub || blockOf(om, oppAtk, defJ, 'mine') ? {} : fo.target,
+        ),
+      }
+      // 상대가 먼저였으면 내가 맞고 물러남 — 배턴터치는 맞고 남은 상태를 넘김
+      const left = pass
+        ? settle('mine', [{ ...minePlain, p: 1, v: mvAfter(!!oppHitNow?.sub, false) }])
+        : [{ p: 1, v: mvT }]
+      const jSides = [
+        { p: pFirst, v: hurtJ, fx: onVj },
+        ...left.map((x) => ({ p: (1 - pFirst) * x.p, v: enter(x.v), fx: [] })),
+      ].map(
+        (x): Variant => ({
+          ...x,
+          v: {
+            ...x.v,
+            ...(reset ? { boosts: zeroBoosts() } : {}),
+            mega: !opt.mega && canMega(c, 'mine', j),
+            ...newTailwind('mine', fm),
+          },
+        }),
+      )
       // 강제 교체(우선도 −6)는 늘 교체기보다 나중 → 들어온 포켓몬이 맞음
       const casesPivot = phazeCases(
         c,
-        casesOf(vjNext, ovPivot, onOpp, onVj),
+        casesOf(settle('mine', jSides), settle('opp', oppSides, jAb === 'intimidate')),
         'mine',
         j,
         phazeChance('opp', pivotHit?.immune ? '' : om, c.ov, vj),
@@ -2781,37 +3012,38 @@ export function useRecommend(b: Battle) {
           : plain(pivoted, oppPivoted, cs, mh, oh, ate)
       myPivotSide = {
         mi: j,
-        mv: vjNext,
-        onMine: onVj,
+        sides: jSides,
         env: envJ,
         last: '',
         fresh: true,
         mega: opt.mega,
       }
     }
-    // 상대가 먼저 물러났으면 내 기술은 들어온 포켓몬이 맞음 (효과도 그 포켓몬에게, 내가 나중일 때만)
     return withOppPivot(
       cell,
       mySide,
       myPivotSide,
+      pFirst,
+      () => settle('opp', [{ ...oppPlain, p: 1, v: ovAfter(!!myHitNow?.sub, false) }]),
+      reset,
       (vk) =>
         failsAll || sm.dealt ? null : mineHit(move, mvT, vk, envIn, dh(hpIn(c, 'opp', vk.idx))),
-      (vk) => {
-        if (failsAll || sm.dealt) return NO_EFFECT
+      (vk, h) => {
+        if (failsAll || sm.dealt) return []
+        if (h?.sub) return [breakFx(h, myActs)]
         const def = oppCs(vk, false)[0]
-        const h = mineHit(move, mvT, vk, envIn, dh(hpIn(c, 'opp', vk.idx)))
         return [
           effectOn(h?.immune ? '' : move, myAtk, def, 'opp', vk, false, ''),
+          {
+            p: h?.immune || blockOf(move, myAtk, def, 'opp') ? 0 : 1,
+            patch: {},
+            delta: fm.target,
+          },
           ...hitFx(move, myAtk, def, vk, h),
-        ].map((e) => ({ ...e, p: e.p * (1 - pFirst) }))
+        ]
       },
-      (vk) => {
-        if (failsAll) return 0
-        const h = mineHit(move, mvT, vk, envIn, dh(hpIn(c, 'opp', vk.idx)))
-        return phazeChance('mine', h?.immune ? '' : move, mvT, vk)
-      },
+      (vk, h) => (failsAll ? 0 : phazeChance('mine', h?.immune ? '' : move, mvT, vk)),
       failsAll ? '' : moveFx,
-      ovAfter,
     )
   }
 
@@ -2977,10 +3209,7 @@ export function useRecommend(b: Battle) {
   const replaceOf = (c0: Ctx, j: number, w: RecWeights) => {
     const ab = abilityOf('mine', j)
     const mv = viewOf('mine', j, canMega(c0, 'mine', j), false)
-    const ov =
-      ab === 'intimidate'
-        ? { ...c0.ov, boosts: addBoosts(c0.ov.boosts, intimidateDelta(abilityOf('opp', c0.oi))) }
-        : c0.ov
+    const ov = ab === 'intimidate' ? intimidated('opp', c0.ov) : c0.ov
     const env = envWith(c0.env, ab)
     // 전망은 다음 턴부터라서 잠든 상대는 아직 이번 시도를 하지 않음 (ov.skip 은 이번 턴이 지난 뒤의 분포).
     // 반동·게으름인 상대는 그 턴을 쉼 (잠들어 있으면 깨려는 시도도 그다음부터)
