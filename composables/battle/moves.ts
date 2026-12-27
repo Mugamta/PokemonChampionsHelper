@@ -54,6 +54,8 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
     heldItem,
     guessedItem,
     quarterHp,
+    shedCost,
+    shedFails,
     behindSub,
     statusBlocked,
     volatileBlocked,
@@ -819,12 +821,9 @@ export function createMoves(b: BattleCore & BattleOrder & BattleQueries & Battle
       }
     }
     // 꼬리자르기: 최대 HP 1/2(올림)를 깎아 대타를 만듦 → 교체로 나오는 포켓몬이 대타를 받음 (교체 처리에서)
-    if (moveId === 'shedtail' && hit && !um.volatiles.substitute) {
-      const cost = side === 'mine' ? Math.ceil(maxHp(side, userIdx) / 2) : 50
-      if (um.hp > cost) {
-        um.hp -= cost
-        um.volatiles.substitute = quarterHp(side, userIdx)
-      }
+    if (moveId === 'shedtail' && hit && !shedFails(side, userIdx)) {
+      um.hp -= shedCost(side, userIdx)
+      um.volatiles.substitute = quarterHp(side, userIdx)
     }
     // 멸망의노래: 필드의 모든 포켓몬이 카운트 3 (턴 끝마다 줄고 0 이면 쓰러짐). 방음은 쓴 포켓몬이 아니면 무효
     if (moveId === 'perishsong' && hit)

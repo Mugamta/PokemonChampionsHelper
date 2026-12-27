@@ -226,6 +226,13 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
   // 대타 HP = 최대 HP 1/4 (mine: 실수치, opp: %)
   const quarterHp = (side: BattleSide, idx: number) =>
     side === 'mine' ? Math.floor(maxHp(side, idx) / 4) : 25
+  // 꼬리자르기가 깎는 HP = 최대 HP 1/2 (올림). 이미 대타거나 HP 가 이보다 많지 않으면 실패 (교체도 없음)
+  const shedCost = (side: BattleSide, idx: number) =>
+    side === 'mine' ? Math.ceil(maxHp(side, idx) / 2) : 50
+  const shedFails = (side: BattleSide, idx: number) => {
+    const m = mon(side, idx)
+    return !!m.volatiles.substitute || m.hp <= shedCost(side, idx)
+  }
   // 대타를 통과하는가 (대타를 무시하는 기술 / 틈새포착)
   const throughSub = (side: BattleSide, userIdx: number, moveId: string) =>
     hitsThroughSub(gd.move(moveId), resolveAt(side, userIdx)?.ability ?? '')
@@ -542,6 +549,8 @@ export function createCore(mode: BattleMode, hooks: CoreHooks) {
     foeOf,
     mon,
     quarterHp,
+    shedCost,
+    shedFails,
     throughSub,
     behindSub,
     uproarOn,

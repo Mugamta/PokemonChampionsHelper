@@ -62,6 +62,7 @@ export function createOrder(b: BattleCore) {
     mon,
     resolveAt,
     maxHp,
+    shedFails,
     isFainted,
     foeOf,
     isStatusMove,
@@ -408,11 +409,14 @@ export function createOrder(b: BattleCore) {
     const def = combatantOf(tSide, tIdx)
     return !!atk && !!def && !!calc.cell(a.move, atk, def, fieldFor(tSide, tIdx))?.immune
   }
-  // 공격 후 교체(유턴·볼트체인지 등, 상대 레드카드)를 못 하는가: 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬에게 무효.
+  // 공격 후 교체(유턴·볼트체인지 등, 상대 레드카드)를 못 하는가: 방어로 막힘 / 빗나감·실패 / 맞는 포켓몬에게 무효 /
+  // 이미 대타거나 HP 가 1/2 이하인 꼬리자르기.
   // 데미지를 입력했으면 실제로 맞은 것이라 (상대 특성 추측이 틀림) 무효로 보지 않음
   const pivotFails = (side: BattleSide, slot: number, order: TurnEntry[] = turnOrder()) => {
     const a = state.value!.actions[side][slot]
     if (!a || a.missed || allGuarded(side, slot, order)) return true
+    const user = state.value!.sides[side].active[slot]
+    if (a.move === 'shedtail' && user != null && shedFails(side, user)) return true
     const t = hitTarget(side, slot, order).idx
     return t != null && !a.amount && immuneIdx(side, slot, t)
   }

@@ -134,6 +134,9 @@ export interface Exchange {
   oppEntryChip?: number
   mySub?: NewSub // 이번 턴 대타출동
   oppSub?: NewSub
+  // 꼬리자르기로 잃는 HP. 그때 HP 가 이보다 많아야 성공, 아니면 실패해서 물러나지도 못함 (대타는 pivot 쪽 데미지에 반영)
+  myShed?: number
+  oppShed?: number
   myDestinyBond?: boolean // 길동무: 먼저 썼는데 이번 턴 상대 공격에 쓰러지면 상대도 쓰러짐
   oppDestinyBond?: boolean
   myHeal?: number // 턴 끝에 회복하는 비율 (회복기, 살아 있으면)
@@ -491,6 +494,13 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
     return d >= 0 ? Math.min(hp, d) : Math.max(d, -(1 - hp))
   }
 
+  // 대타출동·꼬리자르기로 내는 HP (hp: 그때 HP). 모자라면 실패 — 꼬리자르기는 물러나지도 못함
+  const payFor = (sub: NewSub | undefined, shed: number | undefined, hp: number) => ({
+    subUp: !!sub && hp > SUB_COST,
+    shedFails: shed != null && hp <= shed + 1e-9,
+    cost: sub && hp > SUB_COST ? SUB_COST : shed != null && hp > shed + 1e-9 ? shed : 0,
+  })
+
   // 내 행동
   const mineStep = () =>
     split((l) => {
@@ -513,10 +523,8 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
       const after = (oppHp: number, oppLoss: number, dealt: number): Partial<Leaf>[] => {
         // 막힌 공격은 생명의구슬도 없음
         const self = l.oppSub ? x.oppSub!.self : x.mySelf
-        const subUp = !!x.mySub && l.myHp > SUB_COST
-        const sd = subUp
-          ? SUB_COST
-          : selfDelta(self, dealt, hit, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
+        const { subUp, shedFails, cost } = payFor(x.mySub, x.myShed, l.myHp)
+        const sd = cost || selfDelta(self, dealt, hit, hit ? hit.acc : x.mine ? 0 : 1, l.myHp)
         const myHp = l.myHp - sd
         const base = {
           oppHp,
@@ -529,7 +537,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           mineActed: true,
         }
         // 교체기: 살아 있으면 들어오는 포켓몬으로
-        if (x.pivot && myHp > 0 && !stuck) {
+        if (x.pivot && myHp > 0 && !stuck && !shedFails) {
           const chip = l.oppActed ? (x.pivot.lateChip ?? x.pivot.entryChip) : x.pivot.entryChip
           const pc = Math.min(x.pivot.myHp, chip)
           return [
@@ -594,10 +602,8 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
       const stops = l.mineActed || x.switchIn ? 0 : x.oppStops || 0
       const after = (myHp: number, myLoss: number, dealt: number, ko: boolean): Partial<Leaf> => {
         const self = l.mySub ? x.mySub!.self : x.oppSelf
-        const subUp = !!x.oppSub && l.oppHp > SUB_COST
-        const sd = subUp
-          ? SUB_COST
-          : selfDelta(self, dealt, hit, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
+        const { subUp, shedFails, cost } = payFor(x.oppSub, x.oppShed, l.oppHp)
+        const sd = cost || selfDelta(self, dealt, hit, hit ? hit.acc : x.opp ? 0 : 1, l.oppHp)
         const oppHp = l.oppHp - sd
         const base = {
           myHp,
@@ -610,7 +616,7 @@ export function evaluate(x: Exchange, w: RecWeights = DEFAULT_WEIGHTS): Outcome 
           oppActed: true,
         }
         // 상대 교체기: 살아 있으면 들어오는 포켓몬으로
-        if (x.oppPivot && oppHp > 0 && !stuck) {
+        if (x.oppPivot && oppHp > 0 && !stuck && !shedFails) {
           const chip = l.mineActed
             ? (x.oppPivot.lateChip ?? x.oppPivot.entryChip)
             : x.oppPivot.entryChip

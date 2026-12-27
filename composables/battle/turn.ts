@@ -42,6 +42,7 @@ export function createTurn(
     mon,
     resolveAt,
     maxHp,
+    shedFails,
     isFainted,
     realHp,
     heldItem,
@@ -297,10 +298,12 @@ export function createTurn(
         const blockedOther = !!guard2 && !guard2.pierce
         const allBlocked = blockedMain && (!hitsSecond || blockedOther)
         const missed = a.missed && !allBlocked
-        // 공격 후 교체 없음 (pivotFails 와 같은 조건, 지금 필드 기준): 막힘 / 빗나감·실패 / 무효인데 데미지 입력 없음
+        // 공격 후 교체 없음 (pivotFails 와 같은 조건, 지금 필드 기준): 막힘 / 빗나감·실패 / 실패하는 꼬리자르기 /
+        //   무효인데 데미지 입력 없음
         const pivotFailed =
           allBlocked ||
           missed ||
+          (a.move === 'shedtail' && shedFails(side, userIdx)) ||
           (targetIdx != null && !a.amount && immuneIdx(side, slot, targetIdx))
         const forces = canForceSwitch(side, slot, targetIdx)
         // 아군에게도 가는 기술 (지진·흔들흔들댄스 등): 아군의 방어에도 막힘

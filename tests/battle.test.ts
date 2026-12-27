@@ -1542,6 +1542,51 @@ describe('대타출동 / 꼬리자르기', () => {
     expect(mon(b, 'mine', 0).volatiles.substitute).toBeUndefined()
     expect(mon(b, 'mine', 1).volatiles.substitute).toBe(Math.floor(max / 4))
   })
+  it('꼬리자르기: 이미 대타거나 HP 가 1/2 이하면 실패해서 교체도 되지 않음', () => {
+    for (const side of ['mine', 'opp'] as const) {
+      const use = (ready: (m: ReturnType<typeof mon>, max: number) => void, hurt = 0) => {
+        resetNuxtState()
+        const team = [slot('garchomp'), slot('dragonite')]
+        const foe = [slot('gengar')]
+        const b = side === 'mine' ? setup('single', team, foe) : setup('single', foe, team)
+        b.sendOut('opp', 0, 0)
+        const max = side === 'mine' ? b.maxHp('mine', 0) : 100
+        ready(mon(b, side, 0), max)
+        moveAction(b, side, 0, 'shedtail')
+        S(b).actions[side][0]!.selfSwitch = 1
+        const shown = b.canSelfSwitch(side, 0)
+        if (hurt) {
+          moveAction(b, side === 'mine' ? 'opp' : 'mine', 0, 'quickattack', Math.ceil(max * hurt))
+          S(b).observedOrder = side === 'mine' ? 'opp' : 'mine'
+        }
+        const before = mon(b, side, 0).hp
+        b.executeTurn()
+        const { hp, volatiles } = mon(b, side, 0)
+        return {
+          shown,
+          active: S(b).sides[side].active[0],
+          lost: Math.round(((before - hp) / max) * 100) / 100,
+          sub: volatiles.substitute,
+        }
+      }
+      const half = (m: { hp: number }, max: number) => (m.hp = Math.ceil(max / 2))
+      expect(use(half)).toEqual({ shown: false, active: 0, lost: 0, sub: undefined })
+      expect(use((m, max) => (m.hp = Math.ceil(max / 2) + 1))).toMatchObject({
+        shown: true,
+        active: 1,
+        lost: 0.5,
+      })
+      const kept = use((m) => (m.volatiles.substitute = 20))
+      expect(kept).toEqual({ shown: false, active: 0, lost: 0, sub: 20 })
+      // 먼저 맞아서 1/2 이하가 됨
+      expect(use((m, max) => (m.hp = Math.round(max * 0.6)), 0.2)).toMatchObject({
+        shown: true,
+        active: 0,
+        lost: 0.2,
+        sub: undefined,
+      })
+    }
+  })
   it('위협은 대타 뒤의 포켓몬에게 통하지 않음', () => {
     const b = setup(
       'single',

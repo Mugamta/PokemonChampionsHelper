@@ -1132,15 +1132,22 @@ export function useRecommend(b: Battle) {
     if (!move || move.category !== 'status' || !targetsFoe(move)) return false
     return !hitsThroughSub(move, oneC(side, v, true)?.ability ?? '')
   }
+  // 꼬리자르기로 잃는 HP: 최대 HP 1/2 (올림). 남은 HP 가 이보다 많아야 성공
+  const shedCostOf = (side: BattleSide, idx: number) => {
+    const max = side === 'mine' ? maxHp(side, idx) : 0
+    return max ? Math.ceil(max / 2) / max : 1 / 2
+  }
   // side 가 상대 변화기(foeMove)를 받을 때 늘 대타 뒤에 있는가: 지금 있는 대타 / 이번 턴 먼저 깐 대타.
-  //   먼저 교체기로 물러났으면 배턴터치로 넘긴 대타만.
+  //   먼저 교체기로 물러났으면 배턴터치·꼬리자르기로 넘긴 대타만.
   //   이번 턴 깐 대타가 먼저일지 확실하지 않으면 false (cellOf 에서 확률대로 나눔, 쓴 쪽도 바뀌는 기술은 절반 기준)
   const behindSub = (c: Ctx, side: BattleSide, own: MineOption | OppOption, foeMove: string) => {
     const v = side === 'mine' ? c.mv : c.ov
-    if (own.kind === 'switch' || (!v.sub && own.move !== 'substitute')) return false
+    if (own.kind === 'switch') return false
+    const shed = own.move === 'shedtail'
+    if (!v.sub && !shed && own.move !== 'substitute') return false
     const first = !!own.move && goesFirst(c, side, own.move, foeMove)
     if (v.sub) return !first || own.pivotTo == null || own.move === 'batonpass'
-    if (hpIn(c, side, v.idx) <= SUB_COST) return false
+    if (hpIn(c, side, v.idx) <= (shed ? shedCostOf(side, v.idx) : SUB_COST)) return false
     const acts = side === 'mine' ? c.myActs : c.oppActs
     return USER_TOO.has(foeMove)
       ? first && acts >= 0.5
@@ -2179,15 +2186,23 @@ export function useRecommend(b: Battle) {
     const user: BattleSide = foe === 'mine' ? 'opp' : 'mine'
     return (mult * maxHp(user, userIdx)) / Math.max(1, maxHp(foe, foeIdx))
   }
-  // 배턴터치로 to 에게 넘어가는 상태 (대타 HP 는 받는 포켓몬의 최대 HP 비율로 바꿈)
-  const passedOf = (side: BattleSide, v: View, to: number): Partial<View> => ({
-    boosts: v.boosts,
-    ...(v.sub ? { sub: (v.sub * maxHp(side, v.idx)) / Math.max(1, maxHp(side, to)) } : {}),
-    ...(v.rooted ? { rooted: true } : {}),
-    ...(v.seeded ? { seeded: true } : {}),
-    ...(v.cursed ? { cursed: true } : {}),
-    ...(v.perish ? { perish: v.perish } : {}),
-  })
+  // 교체기(moveId)로 물러난 v 가 to 에게 넘기는 상태 (대타 HP 는 받는 포켓몬의 최대 HP 비율로 바꿈).
+  //   배턴터치 = 랭크와 일부 특수 상태, 꼬리자르기 = 새로 만든 대타만, 나머지는 없음
+  const passedOf = (side: BattleSide, moveId: string, v: View, to: number): Partial<View> => {
+    const subFor = (hp: number) => ({
+      sub: (hp * maxHp(side, v.idx)) / Math.max(1, maxHp(side, to)),
+    })
+    if (moveId === 'shedtail') return subFor(SUB_COST)
+    if (moveId !== 'batonpass') return {}
+    return {
+      boosts: v.boosts,
+      ...(v.sub ? subFor(v.sub) : {}),
+      ...(v.rooted ? { rooted: true } : {}),
+      ...(v.seeded ? { seeded: true } : {}),
+      ...(v.cursed ? { cursed: true } : {}),
+      ...(v.perish ? { perish: v.perish } : {}),
+    }
+  }
 
   // 내 선택지 × 상대 선택지 한 칸 + 다음 턴 재료
   //   blocked: 방어 기술에 막힌 쪽 — 그쪽 기술은 빈 것('')으로 들어오고, 마지막 기술·구애 고정과 접촉 반응만 남는다
@@ -2202,6 +2217,15 @@ export function useRecommend(b: Battle) {
         ? cellOf({ ...c, ov: { ...c.ov, mega: false } }, opt, rest, blocked)
         : cellOf(c, opt, rest, blocked)
     }
+    // 이미 대타거나 HP 가 모자라거나 나올 포켓몬이 없는 꼬리자르기는 실패 → 아무것도 안 한 것으로 (물러나지도 못함)
+    const shedFails = (side: BattleSide, v: View, o: MineOption | OppOption) =>
+      o.kind === 'move' &&
+      o.move === 'shedtail' &&
+      (o.pivotTo == null || !!v.sub || hpIn(c, side, v.idx) <= shedCostOf(side, v.idx))
+    if (opt.kind === 'move' && shedFails('mine', c.mv, opt))
+      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
+    if (oo.kind === 'move' && shedFails('opp', c.ov, oo))
+      return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
     // 방어 기술에 막힘: 데미지·부가효과·교체기·자기 랭크 변화 모두 없음
     //   onMyMove = 내 기술에 걸린 방어, onOppMove = 상대 기술에 걸린 방어
     const myOwn = opt.kind === 'move' ? opt.move : ''
@@ -2244,18 +2268,23 @@ export function useRecommend(b: Battle) {
         return cell
       }
     }
-    // 도발을 먼저 맞히면 상대의 이번 턴 변화기는 실패 → 아무것도 안 한 것으로 계산
-    if (
-      opt.kind === 'move' &&
-      opt.move === 'taunt' &&
-      oo.kind === 'move' &&
-      oo.move &&
-      isStatus(oo.move) &&
-      !c.ov.taunted &&
-      !TAUNT_IMMUNE.has(abilityOf('opp', c.oi)) &&
-      goesFirst(c, 'mine', 'taunt', oo.move)
-    )
+    // 도발을 먼저 맞으면 이번 턴 변화기는 실패 → 아무것도 안 한 것으로 계산 (랭크·벽·날씨 등도 없음)
+    const tauntStops = (side: BattleSide) => {
+      const mine = side === 'mine'
+      const [v, own, foeMove] = mine ? [c.mv, myOwn, oppOwn] : [c.ov, oppOwn, myOwn]
+      return (
+        foeMove === 'taunt' &&
+        isStatus(own) &&
+        !v.taunted &&
+        !TAUNT_IMMUNE.has(abilityOf(side, v.idx)) &&
+        (mine ? c.oppActs : c.myActs) >= 0.5 &&
+        goesFirst(c, mine ? 'opp' : 'mine', 'taunt', own)
+      )
+    }
+    if (oo.kind === 'move' && tauntStops('opp'))
       return cellOf(c, opt, { kind: 'move', move: '' }, blocked)
+    if (opt.kind === 'move' && tauntStops('mine'))
+      return cellOf(c, { kind: 'move', move: '', mega: opt.mega }, oo, blocked)
     const mi = c.mi
     const oi = c.oi
     const myHp = hpIn(c, 'mine', mi)
@@ -2307,9 +2336,23 @@ export function useRecommend(b: Battle) {
     // 회생의기도으로 되살린 포켓몬 (다음 턴 HP 1/2) — 분기마다 정함
     let revMine: number | null = null
     let revOpp: number | null = null
+    // 꼬리자르기로 잃는 HP, 그만큼 잃고 물러난 뒤의 상태 (대기 포켓몬으로 볼 때의 HP)
+    const myShed = move === 'shedtail' ? shedCostOf('mine', mi) : undefined
+    const oppShed = om === 'shedtail' ? shedCostOf('opp', oi) : undefined
+    const spent: Ctx =
+      myShed == null && oppShed == null
+        ? c
+        : {
+            ...c,
+            hp: {
+              mine: { ...c.hp.mine, [mi]: hpIn(c, 'mine', mi) - (myShed ?? 0) },
+              opp: { ...c.hp.opp, [oi]: hpIn(c, 'opp', oi) - (oppShed ?? 0) },
+            },
+          }
     const oppAtk = oppCs(c.ov, true)[0]
     const oppChoice = CHOICE_ITEMS.has(itemOf('opp', c.ov))
     const oppCommon = {
+      ...(oppShed != null ? { oppShed } : {}),
       oppHp: hpIn(c, 'opp', ovIdx),
       oppSwitchIn: oppIn,
       oppEntryChip: oppIn ? hazardChip('opp', oo.to, hzChip.opp) : 0,
@@ -2384,8 +2427,8 @@ export function useRecommend(b: Battle) {
       const oiEnd = p.oi ?? ovIdx
       const mi2 = cs?.mi ?? p.mi
       const oi2 = cs?.oi ?? oiEnd
-      const mineHp = { ...c.hp.mine, [p.mi]: q(p.myHp) }
-      const oppHp = { ...c.hp.opp, [oiEnd]: q(p.oppHp) }
+      const mineHp = { ...spent.hp.mine, [p.mi]: q(p.myHp) }
+      const oppHp = { ...spent.hp.opp, [oiEnd]: q(p.oppHp) }
       // 재생력: 물러난 포켓몬 (이번 턴 데미지는 따로 모르므로 지금 HP 기준)
       if (p.mi !== mi && abilityOf('mine', mi) === 'regenerator' && hpIn(c, 'mine', mi) > 0)
         mineHp[mi] = q(Math.min(1, hpIn(c, 'mine', mi) + REGEN))
@@ -2446,7 +2489,7 @@ export function useRecommend(b: Battle) {
       const kAb = abilityOf('opp', k)
       const enter = (v: View): View => ({
         ...viewOf('opp', k, false, false),
-        ...(om === 'batonpass' ? passedOf('opp', v, k) : {}),
+        ...passedOf('opp', om, v, k),
       })
       const vk = enter(ovT)
       const hitK = hitIn(vk)
@@ -2474,8 +2517,8 @@ export function useRecommend(b: Battle) {
       const branch = (m: MySide) => {
         const env = envWith(m.env, kAb)
         const mine = settle('mine', m.sides, kAb === 'intimidate')
-        const cases = phazeCases(c, casesOf(mine, oppEnd), 'opp', k, phazed, true)
-        return { cases, after: afterOf(cases, m.mi, expire(c, env), c), env }
+        const cases = phazeCases(spent, casesOf(mine, oppEnd), 'opp', k, phazed, true)
+        return { cases, after: afterOf(cases, m.mi, expire(c, env), spent), env }
       }
       cell.ex.oppPivot = {
         oppHp: hpIn(c, 'opp', k),
@@ -2610,17 +2653,11 @@ export function useRecommend(b: Battle) {
       ? envWith(envWith(envIn, '', moveFx), '', omFx)
       : envWith(envWith(envIn, '', omFx), '', moveFx)
     // 기습: 상대가 변화기·교체면 실패. 대타: 이미 있거나 HP 1/4 이하면 실패
-    // 상대 도발을 먼저 맞으면 변화기는 실패
     const fails =
       // 잠꼬대는 잠들어 있을 때만 (선택지에서 이미 거름)
       (move === 'sleeptalk' && c.mv.status !== 'slp') ||
       (SUCKER_MOVES.has(move) && (oppIn || isStatus(om))) ||
-      (move === 'substitute' && (!!c.mv.sub || myHp <= SUB_COST)) ||
-      (!mineFirst &&
-        om === 'taunt' &&
-        isStatus(move) &&
-        !c.mv.taunted &&
-        !TAUNT_IMMUNE.has(abilityOf('mine', mi)))
+      (move === 'substitute' && (!!c.mv.sub || myHp <= SUB_COST))
     const myNewSub = move === 'substitute' && !fails
     const myAtk = mineC(mvT, true)
     const myDef = mineC(mvT, false)
@@ -2871,6 +2908,7 @@ export function useRecommend(b: Battle) {
       mineStops,
       oppStops,
       ...(myNewSub ? { mySub: { vs: vsMySub, self: oppSelfOf(vsMySub) } } : {}),
+      ...(myShed != null ? { myShed } : {}),
       ...(oppNewSub ? { oppSub: { vs: vsOppSub, self: mySelfOf(vsOppSub) } } : {}),
       myDestinyBond: sm.destinyBond,
       oppDestinyBond: so.destinyBond,
@@ -2936,39 +2974,42 @@ export function useRecommend(b: Battle) {
     if (opt.pivotTo != null && !failsAll) {
       const j = opt.pivotTo
       const jAb = abilityOf('mine', j)
-      // 배턴터치: 랭크·대타·씨뿌리기·저주를 넘김
-      const pass = move === 'batonpass'
       const enter = (v: View): View => ({
         ...viewOf('mine', j, false, false),
-        ...(pass ? passedOf('mine', v, j) : {}),
+        ...passedOf('mine', move, v, j),
       })
       // 내가 먼저 물러났으면(pFirst) 상대 기술은 들어온 포켓몬이 맞음 (넘긴 대타가 있으면 대타가 받음)
       const vj = enter(mvT)
       const pivotHit = om ? oppHit(om, c.ov, vj, envIn, dh(hpIn(c, 'mine', j))) : null
       const envJ = envWith(env, jAb)
       const defJ = mineC(vj, false)
-      const onVj = om
-        ? [
-            pivotHit?.sub
-              ? breakFx(pivotHit, oppActs)
-              : effectOn(pivotHit?.immune ? '' : om, oppAtk, defJ, 'mine', vj, false, ''),
-            ...hitFx(om, oppAtk, defJ, vj, pivotHit),
-          ]
-        : []
+      const held = !!vj.sub && stoppedBySub('opp', om, c.ov)
+      const onVj =
+        om && !held
+          ? [
+              pivotHit?.sub
+                ? breakFx(pivotHit, oppActs)
+                : effectOn(pivotHit?.immune ? '' : om, oppAtk, defJ, 'mine', vj, false, ''),
+              ...hitFx(om, oppAtk, defJ, vj, pivotHit),
+            ]
+          : []
       const hurtJ: View = {
         ...tickPerish(vj),
         boosts: addBoosts(
           vj.boosts,
-          pivotHit?.immune || pivotHit?.sub || blockOf(om, oppAtk, defJ, 'mine') ? {} : fo.target,
+          held || pivotHit?.immune || pivotHit?.sub || blockOf(om, oppAtk, defJ, 'mine')
+            ? {}
+            : fo.target,
         ),
       }
       // 상대가 먼저였으면 내가 맞고 물러남 — 배턴터치는 맞고 남은 상태를 넘김
-      const left = pass
-        ? settle('mine', [{ ...minePlain, p: 1, v: mvAfter(!!oppHitNow?.sub, false) }])
-        : [{ p: 1, v: mvT }]
+      const passed =
+        move === 'batonpass'
+          ? settle('mine', [{ ...minePlain, p: 1, v: mvAfter(!!oppHitNow?.sub, false) }])
+          : [{ p: 1, v: mvT }]
       const jSides = [
         { p: pFirst, v: hurtJ, fx: onVj },
-        ...left.map((x) => ({ p: (1 - pFirst) * x.p, v: enter(x.v), fx: [] })),
+        ...passed.map((x) => ({ p: (1 - pFirst) * x.p, v: enter(x.v), fx: [] })),
       ].map(
         (x): Variant => ({
           ...x,
@@ -2982,7 +3023,7 @@ export function useRecommend(b: Battle) {
       )
       // 강제 교체(우선도 −6)는 늘 교체기보다 나중 → 들어온 포켓몬이 맞음
       const casesPivot = phazeCases(
-        c,
+        spent,
         casesOf(settle('mine', jSides), settle('opp', oppSides, jAb === 'intimidate')),
         'mine',
         j,
@@ -2996,7 +3037,7 @@ export function useRecommend(b: Battle) {
         lateChip: hazardChip('mine', j, hazardsAfter(hzChip, omFx, 'opp').mine),
         opp: pivotHit,
       }
-      ex.afterPivot = afterOf(casesPivot, j, expire(c, envJ), c)
+      ex.afterPivot = afterOf(casesPivot, j, expire(c, envJ), spent)
       cell.cases['10'] = casesPivot
       const plain = cell.next
       cell.next = (pivoted, oppPivoted, cs, mh, oh, ate) =>
@@ -3031,6 +3072,7 @@ export function useRecommend(b: Battle) {
       (vk, h) => {
         if (failsAll || sm.dealt) return []
         if (h?.sub) return [breakFx(h, myActs)]
+        if (vk.sub && stoppedBySub('mine', move, mvT)) return []
         const def = oppCs(vk, false)[0]
         return [
           effectOn(h?.immune ? '' : move, myAtk, def, 'opp', vk, false, ''),
