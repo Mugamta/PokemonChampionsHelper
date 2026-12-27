@@ -1370,7 +1370,7 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
     })
   })
 
-  describe('대기 중인 잠든(얼은) 포켓몬: 나온 다음 턴부터 깨려고 함', () => {
+  describe('행동하지 못하는 턴: 대기 중인 잠든(얼은) 포켓몬, 쓰러진 뒤 교체할 때의 상대', () => {
     type Asleep = { status: 'slp' | 'frz' | 'psn' | ''; toxicTurn: number; restSleep?: boolean }
     const awake: Asleep = { status: '', toxicTurn: 0 }
     const slp = (tried: number): Asleep => ({ status: 'slp', toxicTurn: tried })
@@ -1470,6 +1470,45 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       expect(at(slp(2))).toBeCloseTo(at(awake), 9)
       expect(at({ status: 'frz', toxicTurn: 0 })).toBeGreaterThan(at(awake))
       expect(at({ status: 'frz', toxicTurn: 2 })).toBeCloseTo(at(awake), 9)
+    })
+
+    it('쓰러진 뒤 교체: 반동·게으름으로 쉬는 상대는 다음 한 턴 행동하지 못함', () => {
+      const at = (x: Asleep, volatiles: Record<string, number> = {}) => {
+        const b = start([cat, lax()], [foe], (s) => {
+          put('opp', 0, x)(s)
+          Object.assign(s.sides.opp.mons[0]!.volatiles, volatiles)
+          s.sides.mine.mons[0]!.hp = 0
+        })
+        useRecWeights().setDepth(1)
+        const r = open(b)
+        expect([r.mode, r.depth]).toEqual(['replace', 1])
+        return r.ranked[0]!.outcomes[0]!.duel
+      }
+      // 잠자기로 한 번 시도한 상대 = 다음 턴은 반드시 못 깨고 그다음 턴 반드시 깸 → 한 턴만 쉬는 것과 같음
+      const oneTurn = at({ ...slp(1), restSleep: true })
+      expect(oneTurn).toBeGreaterThan(at(awake))
+      for (const key of ['mustrecharge', 'truant']) {
+        expect(at(awake, { [key]: 2 })).toBeCloseTo(oneTurn, 9)
+        // 쉬는 턴에는 깨려고 하지도 못함 → 잠들어 있으면 그만큼 더 늦게 깸
+        expect(at(slp(2), { [key]: 2 })).toBeCloseTo(oneTurn, 9)
+        expect(at(slp(1), { [key]: 2 })).toBeGreaterThan(at(slp(1)))
+      }
+    })
+
+    it('기가임팩트에 쓰러진 턴을 적용하면 교체 추천에 상대의 반동이 들어감', () => {
+      const at = (move: string) => {
+        const b = start([cat, lax()], [chomp('gigaimpact', 'earthquake')])
+        Object.assign(b.state.value!.actions.mine[0]!, { kind: 'cant', cantReason: 'other' })
+        const amount = b.maxHp('mine', 0)
+        Object.assign(b.state.value!.actions.opp[0]!, { kind: 'move', move, amount, target: 0 })
+        b.executeTurn()
+        expect(b.isFainted('mine', 0)).toBe(true)
+        useRecWeights().setDepth(1)
+        const r = open(b)
+        expect([r.mode, r.depth]).toEqual(['replace', 1])
+        return r.ranked[0]!.outcomes[0]!.duel
+      }
+      expect(at('gigaimpact')).toBeGreaterThan(at('earthquake') + 0.05)
     })
 
     it('턴 뒤 교체해 받을 여지(대기 포켓몬 가중치)도 잠든 만큼 줄어듦', () => {

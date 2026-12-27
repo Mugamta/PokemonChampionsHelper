@@ -879,10 +879,13 @@ export function useRecommend(b: Battle) {
   }
 
   // ── 행동 가능 ─────────────
+  // 반동·게으름으로 이번 턴을 쉬는가
+  const loafs = (side: BattleSide, idx: number) =>
+    LOAF_VOLATILES.some((k) => mon(side, idx).volatiles[k])
   // 이번 턴 행동할 확률 (실제 상태): 반동·게으름 0, 잠듦·얼음은 이번 시도에 풀릴 확률, 마비 몸저림 12.5%, 혼란 자해 33%, 헤롱헤롱 50%
   const actsOf = (side: BattleSide, idx: number) => {
     const m = mon(side, idx)
-    if (LOAF_VOLATILES.some((k) => m.volatiles[k])) return 0
+    if (loafs(side, idx)) return 0
     let p = (b.wakeChance(side, idx) ?? 100) / 100
     if (m.status === 'par') p *= 0.875
     if (m.volatiles.confusion) p *= 0.67
@@ -2965,8 +2968,10 @@ export function useRecommend(b: Battle) {
         ? { ...c0.ov, boosts: addBoosts(c0.ov.boosts, intimidateDelta(abilityOf('opp', c0.oi))) }
         : c0.ov
     const env = envWith(c0.env, ab)
-    // 전망은 다음 턴부터라서 잠든 상대는 아직 이번 시도를 하지 않음 (ov.skip 은 이번 턴이 지난 뒤의 분포)
-    const skip = skipOf('opp', c0.oi, false)
+    // 전망은 다음 턴부터라서 잠든 상대는 아직 이번 시도를 하지 않음 (ov.skip 은 이번 턴이 지난 뒤의 분포).
+    // 반동·게으름인 상대는 그 턴을 쉼 (잠들어 있으면 깨려는 시도도 그다음부터)
+    const asleep = skipOf('opp', c0.oi, false)
+    const skip = loafs('opp', c0.oi) ? heldSkip(asleep, 0) : asleep
     const ovNow = skip ? { ...ov, skip } : ov
     const chip = Math.min(hpIn(c0, 'mine', j), hazardChip('mine', j, hazardsOf(c0).mine))
     const o = evaluate(
