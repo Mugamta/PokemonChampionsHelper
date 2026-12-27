@@ -1443,6 +1443,35 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       expect(at(slp(0))).toBeCloseTo(0, 6)
     })
 
+    it('쓰러진 뒤 교체: 필드의 잠든 상대는 다음 턴부터 깨려고 함', () => {
+      // 쓰러진 자리에 1번이 들어갈 때의 맞대결 (한 턴 앞)
+      const at = (x: Asleep) => {
+        const b = start([cat, lax()], [foe], (s) => {
+          put('opp', 0, x)(s)
+          s.sides.mine.mons[0]!.hp = 0
+        })
+        useRecWeights().setDepth(1)
+        const r = open(b)
+        expect([r.mode, r.depth]).toEqual(['replace', 1])
+        return r.ranked[0]!.outcomes[0]!.duel
+      }
+      // 반드시 못 깨는 턴에 살아 있는 채로 교체한 뒤 = 그만큼 시도한 상대 앞에 쓰러진 뒤 나온 것
+      for (const [tried, restSleep] of [
+        [0, false],
+        [0, true],
+        [1, true],
+      ] as const) {
+        const turn = start([cat, lax()], [foe], put('opp', 0, { ...slp(tried), restSleep }))
+        expect(at({ ...slp(tried + 1), restSleep })).toBeCloseTo(duel(turn, 1, 'recover'), 9)
+      }
+      // 덜 시도했을수록 나에게 유리하고, 다음에 반드시 깨면 깨어 있는 것과 같음 (얼음도)
+      expect(at(slp(0))).toBeGreaterThan(at(slp(1)))
+      expect(at(slp(1))).toBeGreaterThan(at(awake))
+      expect(at(slp(2))).toBeCloseTo(at(awake), 9)
+      expect(at({ status: 'frz', toxicTurn: 0 })).toBeGreaterThan(at(awake))
+      expect(at({ status: 'frz', toxicTurn: 2 })).toBeCloseTo(at(awake), 9)
+    })
+
     it('턴 뒤 교체해 받을 여지(대기 포켓몬 가중치)도 잠든 만큼 줄어듦', () => {
       const at = (x: Asleep) => {
         const b = start(
@@ -1881,6 +1910,32 @@ describe('useRecommend: 더블', () => {
     const to = rep.plans.map((p) => (p.option.kind === 'switch' ? p.option.to : -1)).sort()
     expect(to).toEqual([2, 3])
     expect(r.slots.find((x) => x.slot === 1)!.mode).toBe('turn')
+  })
+
+  it('쓰러진 칸: 필드의 잠든 상대는 다음 턴부터 깨려고 함', () => {
+    // 상대 한 마리가 잠들었을 때 들어갈 포켓몬의 턴 뒤 전망 합
+    const at = (status: 'slp' | '', tried: number) => {
+      resetNuxtState()
+      const b = setup2(
+        [
+          slot('incineroar', { moves: moves('flareblitz') }),
+          slot('gholdengo', { moves: moves('makeitrain') }),
+          slot('snorlax', { moves: moves('bodyslam') }),
+        ],
+        [
+          slot('garchomp', { moves: moves('earthquake') }),
+          slot('kingambit', { moves: moves('kowtowcleave') }),
+        ],
+      )
+      const s = b.state.value!
+      s.sides.mine.mons[0]!.hp = 0
+      Object.assign(s.sides.opp.mons[0]!, { status, toxicTurn: tried })
+      const r = useRecommend(b).runDoubles()!
+      return r.slots.find((x) => x.mode === 'replace')!.plans[0]!.summary.parts.future
+    }
+    expect(at('slp', 0)).toBeGreaterThan(at('slp', 1))
+    expect(at('slp', 1)).toBeGreaterThan(at('', 0))
+    expect(at('slp', 2)).toBeCloseTo(at('', 0), 9)
   })
 
   it('싱글 계산은 하지 않음', () => {

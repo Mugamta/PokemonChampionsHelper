@@ -890,12 +890,12 @@ export function useRecommend(b: Battle) {
     return p
   }
   // 이번 턴이 지난 뒤 처음 몇 턴 행동하지 못하는가 (잠듦·얼음).
-  //   필드 포켓몬은 이번 턴에도 풀릴 기회가 있고 (이번 턴에 못 풀린 경우만), 대기 포켓몬은 나온 다음 턴부터
-  const skipOf = (side: BattleSide, idx: number, active: boolean): Skip | undefined => {
+  //   필드 포켓몬(acting)은 이번 턴에도 풀릴 기회가 있고 (이번 턴에 못 풀린 경우만), 대기 포켓몬은 나온 다음 턴부터
+  const skipOf = (side: BattleSide, idx: number, acting: boolean): Skip | undefined => {
     const m = mon(side, idx)
     if (m.status !== 'slp' && m.status !== 'frz') return undefined
     const table = wakeTable(m.status, !!m.restSleep, resolveAt(side, idx)?.ability)
-    if (!active) return skipDist(table, m.toxicTurn)
+    if (!acting) return skipDist(table, m.toxicTurn)
     const now = (table[m.toxicTurn] ?? 100) / 100
     return [
       { turns: 0, p: now },
@@ -2965,6 +2965,9 @@ export function useRecommend(b: Battle) {
         ? { ...c0.ov, boosts: addBoosts(c0.ov.boosts, intimidateDelta(abilityOf('opp', c0.oi))) }
         : c0.ov
     const env = envWith(c0.env, ab)
+    // 전망은 다음 턴부터라서 잠든 상대는 아직 이번 시도를 하지 않음 (ov.skip 은 이번 턴이 지난 뒤의 분포)
+    const skip = skipOf('opp', c0.oi, false)
+    const ovNow = skip ? { ...ov, skip } : ov
     const chip = Math.min(hpIn(c0, 'mine', j), hazardChip('mine', j, hazardsOf(c0).mine))
     const o = evaluate(
       {
@@ -2976,7 +2979,7 @@ export function useRecommend(b: Battle) {
         switchIn: true,
         entryChip: chip,
         oppActs: 0,
-        after: afterOf([{ p: 1, mv, ov }], j, env, c0),
+        after: afterOf([{ p: 1, mv, ov: ovNow }], j, env, c0),
       },
       w,
     )
