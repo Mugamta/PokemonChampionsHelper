@@ -2020,6 +2020,98 @@ describe('useRecommend — 데이터에 효과가 없는 기술', () => {
       }
     })
 
+    // 이번 턴 메가진화한 포켓몬은 가속·재생력·도발 면역도 메가 폼의 특성으로
+    it('가속: 메가진화한 턴 끝부터 스피드 +1 (맹화 번치코 = 가속 번치코)', () => {
+      const foe = [as('garchomp', {}, 'dragonclaw', 'recover')]
+      for (const side of sides) {
+        const at = (ability: string, mega: boolean, entered = 1) =>
+          run(
+            side,
+            [as('blaziken', { ability, item: 'blazikenite' }, 'flareblitz', 'recover')],
+            foe,
+            'recover',
+            'recover',
+            (s) => {
+              s.turn = 2
+              s.sides[side].mons[0]!.enteredTurn = entered
+              s.sides.opp.mons[0]!.abilityKnown = true
+            },
+            { mega },
+          )
+        same(at('blaze', true), at('speedboost', true))
+        // 나온 턴에는 오르지 않음, 메가진화를 미루면 메가 전 특성 그대로
+        expect(at('blaze', true)[2]).toBeGreaterThan(at('blaze', true, 2)[2]! + 0.005)
+        expect(at('speedboost', false)[2]).toBeGreaterThan(at('blaze', false)[2]! + 0.005)
+      }
+    })
+
+    it('재생력: 메가진화하고 교체기로 물러나면 메가 폼의 특성으로', () => {
+      const foe = [lax({ moves: moves('recover') })]
+      for (const side of sides) {
+        const heal = (species: string, ability: string, item: string, mega: boolean) =>
+          -run(
+            side,
+            [as(species, { ability, item }, 'uturn'), cat],
+            foe,
+            'uturn>1',
+            'recover',
+            (s) => {
+              const m = s.sides[side].mons[0]!
+              m.hp = Math.floor(m.hp / 2)
+            },
+            { mega },
+          )[1]!
+        // 메가드래캄 = 재생력, 메가야도란 = 조가비갑옷
+        expect(heal('dragalge', 'poisonpoint', 'dragalgite', true)).toBeCloseTo(1 / 3, 6)
+        expect(heal('dragalge', 'poisonpoint', 'dragalgite', false)).toBeCloseTo(0, 6)
+        expect(heal('slowbro', 'regenerator', 'slowbronite', true)).toBeCloseTo(0, 6)
+        expect(heal('slowbro', 'regenerator', 'slowbronite', false)).toBeCloseTo(1 / 3, 6)
+      }
+    })
+
+    it('두 턴 앞의 재생력: 물러난 뒤의 HP 도 메가 폼의 특성으로', () => {
+      const set = () => {
+        useRecWeights().set('oppSwitch', 0)
+        useRecWeights().setDepth(2)
+      }
+      // 야도란이 다시 나오는 것이 가장 좋은 상대
+      const foe = [as('rhyperior', {}, 'earthquake')]
+      const at = (ability: string, mega: boolean) =>
+        run(
+          'mine',
+          [as('slowbro', { ability, item: 'slowbronite' }, 'uturn', 'surf'), cat],
+          foe,
+          'uturn>1',
+          'earthquake',
+          (s) => void (s.sides.mine.mons[0]!.hp = Math.floor(s.sides.mine.mons[0]!.hp / 4)),
+          { set, mega },
+        )[4]!
+      expect(at('regenerator', true)).toBeCloseTo(at('owntempo', true), 6)
+      expect(at('regenerator', false)).toBeGreaterThan(at('owntempo', false) + 0.1)
+    })
+
+    it('도발: 메가진화하면 메가 전의 둔감이 없어져서 통함', () => {
+      const foe = [as('gengar', {}, 'taunt')]
+      for (const side of sides) {
+        const heal = (ability: string, mega: boolean) =>
+          -run(
+            side,
+            [as('slowbro', { ability, item: 'slowbronite' }, 'recover')],
+            foe,
+            'recover',
+            'taunt',
+            (s) => {
+              const m = s.sides[side].mons[0]!
+              m.hp = Math.floor(m.hp / 2)
+            },
+            { mega },
+          )[1]!
+        expect(heal('oblivious', false)).toBeGreaterThan(0.45)
+        expect(heal('oblivious', true)).toBeCloseTo(0, 6)
+        expect(heal('owntempo', false)).toBeCloseTo(0, 6)
+      }
+    })
+
     it('두 턴 앞: 다음 턴에 메가진화해도 반영', () => {
       const set = () => {
         useRecWeights().set('oppSwitch', 0)
@@ -3271,6 +3363,329 @@ describe('useRecommend: 더블', () => {
     const rec = useRecommend(b)
     rec.enabled.value = true
     expect(rec.result.value).toBeNull()
+  })
+})
+
+// 한 칸이 메가진화·교체로 발동하는 날씨·필드·위협 = 그 효과가 처음부터 있던 배틀의 옆 칸.
+// 상대 비중이 두 배틀에서 달라지지 않게 smart 0 (상대를 돕는 가치로 비중이 바뀌는 것은 따로)
+describe('useRecommend: 더블 — 옆 칸의 메가진화·등장 특성', () => {
+  type B = ReturnType<typeof setup>
+  type State = NonNullable<B['state']['value']>
+  type Edit = (s: State) => void
+  const jolly = { nature: 'jolly', sp: { hp: 2, atk: 32, def: 0, spa: 0, spd: 0, spe: 32 } }
+  const as = (species: string, x: Partial<TeamSlot>, ...m: string[]) =>
+    slot(species, { ...jolly, ...x, moves: moves(...m) })
+  const boot = (mine: TeamSlot[], opp: TeamSlot[], edit?: Edit) => {
+    resetNuxtState()
+    useTeam('mine').slots.value = pad6(mine)
+    useTeam('opp').slots.value = pad6(opp)
+    useEntry('double').picks.value = mine.map((_, i) => i).slice(0, PICK_COUNT.double)
+    const b = useBattle('double')
+    b.ensure()
+    if (opp.length > 1) b.sendOut('opp', 1, 1)
+    b.sendOut('opp', 0, 0)
+    // 대기 포켓몬은 공개만 (내보내면 등장 특성이 발동함)
+    b.state.value!.sides.opp.revealed = opp.map((_, i) => i)
+    edit?.(b.state.value!)
+    useRecWeights().set('smart', 0)
+    useRecWeights().set('oppSwitch', 0)
+    return b
+  }
+  // off: 상대 칸이 쓰지 않을 선택지 (비중 0)
+  const go = (
+    mine: TeamSlot[],
+    opp: TeamSlot[],
+    edit?: Edit,
+    x: { off?: [number, OppOption][]; set?: () => void } = {},
+  ) => {
+    const b = boot(mine, opp, edit)
+    x.set?.()
+    for (const [oi, o] of x.off ?? [])
+      for (let n = 0; n < 2; n++) useRecOppPrefs().cycle(b.state.value!.signature, oi, o)
+    return useRecommend(b).runDoubles()!
+  }
+  type R = ReturnType<typeof go>
+  type Plan = R['slots'][number]['plans'][number]
+  const keyOf = (p: Plan) => JSON.stringify([p.option, p.target])
+  const alone = (p: Plan) => p.expected - p.allySave - p.allyAbility
+  const megaOf = (p: Plan) => p.option.kind === 'move' && p.option.mega
+  const find = (r: R, k: number, f: (p: Plan) => boolean) => r.slots[k]!.plans.find(f)!
+  const at = (r: R, k: number, p: Plan) => find(r, k, (q) => keyOf(q) === keyOf(p))
+  const picks = (r: R, c: R['combos'][number]) =>
+    c.picks.map((x) => r.slots.find((y) => y.slot === x.slot)!.plans[x.plan]!)
+  const comboLike = (r: R, ps: Plan[]) =>
+    r.combos.find((c) => picks(r, c).every((p, k) => keyOf(p) === keyOf(ps[k]!)))
+  const sky =
+    (key: string): Edit =>
+    (s) =>
+      void Object.assign(s.weather, { key, cur: 0, total: 5 })
+  const ground =
+    (key: string): Edit =>
+    (s) =>
+      void Object.assign(s.terrain, { key, cur: 0, total: 5 })
+  // 상대 둘 다 공격 −1
+  const scared: Edit = (s) => s.sides.opp.mons.forEach((m) => (m.boosts.atk = -1))
+
+  const megaY = as('charizard', { item: 'charizarditey' }, 'flamethrower')
+  const lax = (x: Partial<TeamSlot> = {}, ...m: string[]) =>
+    slot('snorlax', { ability: 'immunity', ...x, moves: moves(...(m.length ? m : ['bodyslam'])) })
+  const cat = (...m: string[]) => as('incineroar', { ability: 'blaze' }, ...m)
+  const foes = [lax(), slot('kingambit', { ability: 'innerfocus', moves: moves('kowtowcleave') })]
+
+  it('내 옆 칸: 날씨·필드·위협이 처음부터 있던 배틀과 같음', () => {
+    const calm = [lax({ ability: 'innerfocus' }), foes[1]!]
+    for (const [lead, ally, now, then, on] of [
+      [megaY, cat('flareblitz', 'knockoff'), foes, foes, sky('sun')],
+      [
+        as('raichu', { item: 'raichunitex' }, 'thunderbolt'),
+        as('manectric', {}, 'thunderbolt', 'flamethrower'),
+        foes,
+        foes,
+        ground('electric'),
+      ],
+      [
+        as('manectric', { item: 'manectite' }, 'thunderbolt'),
+        cat('flareblitz', 'protect'),
+        [lax(), lax()],
+        [calm[0]!, calm[0]!],
+        scared,
+      ],
+    ] as const) {
+      const a = go([lead, ally], [...now])
+      const z = go([lead, ally], [...then], on)
+      expect(megaOf(a.slots[0]!.plans[0]!)).toBe(true)
+      // 메가진화하는 칸과 옆 칸의 점수 모두 (한 대상 기술로 노리지 않는 상대와의 짝도)
+      for (const p of a.slots[0]!.plans.filter(megaOf))
+        expect(alone(p)).toBeCloseTo(alone(at(z, 0, p)), 9)
+      for (const p of a.slots[1]!.plans) {
+        expect(p.expected).toBeCloseTo(alone(at(z, 1, p)), 9)
+      }
+      expect(a.slots[1]!.plans.some((p) => Math.abs(p.allyAbility) > 0.02)).toBe(true)
+      // 메가진화하는 쪽 순위에는 옆 칸(1순위 행동)이 얻는 만큼, 미루면 없음
+      for (const p of a.slots[0]!.plans) {
+        const best = [...a.slots[1]!.plans].sort((x, y) => alone(y) - alone(x))[0]!
+        expect(p.allyAbility).toBeCloseTo(megaOf(p) ? best.allyAbility : 0, 9)
+      }
+      // 두 칸 조합 (협공 포함)
+      const combos = a.combos.flatMap((c) => {
+        const w = comboLike(z, picks(a, c))
+        return w && megaOf(picks(a, c)[0]!) ? [{ c, w }] : []
+      })
+      expect(combos.length).toBeGreaterThan(0)
+      for (const { c, w } of combos) {
+        expect(c.expected).toBeCloseTo(w.expected, 9)
+        expect(c.focus).toBeCloseTo(w.focus, 9)
+        expect(w.ability).toBeCloseTo(0, 9)
+      }
+      expect(combos.some(({ c }) => Math.abs(c.ability) > 0.02)).toBe(true)
+    }
+  })
+
+  it('교체로 들어온 날씨·위협도 옆 칸에, 메가진화한 옆 칸의 날씨가 나중', () => {
+    const bench = (ability: string) => as('pelipper', { ability }, 'focusenergy')
+    const ally = as('rotomwash', {}, 'hydropump')
+    const lead = cat('focusenergy')
+    const into = (r: R) => find(r, 0, (p) => p.option.kind === 'switch')
+    const rain = go([lead, ally, bench('drizzle')], foes)
+    const wet = go([lead, ally, bench('drizzle')], foes, sky('rain'))
+    const first = rain.slots[1]!.plans[0]!
+    expect(into(rain).allyAbility).toBeCloseTo(alone(at(wet, 1, first)) - alone(first), 9)
+    expect(into(rain).allyAbility).toBeGreaterThan(0.02)
+    expect(into(go([lead, ally, bench('keeneye')], foes)).allyAbility).toBeCloseTo(0, 9)
+    // 위협으로 들어옴
+    const scare = (ability: string) =>
+      go(
+        [as('scizor', {}, 'focusenergy'), ally, as('incineroar', { ability }, 'focusenergy')],
+        [lax(), lax()],
+      )
+    expect(into(scare('intimidate')).allyAbility).toBeGreaterThan(0.02)
+    expect(into(scare('blaze')).allyAbility).toBeCloseTo(0, 9)
+    // 잔비로 교체해도 옆 칸이 메가진화하면 쾌청
+    const both = (ability: string) =>
+      go([megaY, lead, bench(ability)], foes).slots[1]!.plans.find(
+        (p) => p.option.kind === 'switch',
+      )!
+    expect(both('drizzle').expected).toBeCloseTo(both('keeneye').expected, 9)
+  })
+
+  it('쓰러진 칸에 들어가는 포켓몬의 날씨도 옆 칸에', () => {
+    const mine = [
+      cat('focusenergy'),
+      as('rotomwash', {}, 'hydropump'),
+      as('pelipper', { ability: 'drizzle' }, 'focusenergy'),
+    ]
+    const down: Edit = (s) => void (s.sides.mine.mons[0]!.hp = 0)
+    const a = go(mine, foes, down)
+    const z = go(mine, foes, (s) => {
+      down(s)
+      sky('rain')(s)
+    })
+    expect(a.slots[0]!.mode).toBe('replace')
+    for (const p of a.slots[1]!.plans)
+      if (p.option.kind === 'move') expect(p.expected).toBeCloseTo(alone(at(z, 1, p)), 9)
+    expect(a.slots[1]!.plans[0]!.allyAbility).toBeGreaterThan(0.02)
+  })
+
+  it('메가진화는 진영당 한 번: 두 칸이 같이 메가진화하는 조합은 없음', () => {
+    const r = go([megaY, as('manectric', { item: 'manectite' }, 'thunderbolt')], [lax(), lax()])
+    expect(r.combos.length).toBeGreaterThan(0)
+    for (const c of r.combos) expect(picks(r, c).every(megaOf)).toBe(false)
+    // 칸 순위도 아군이 메가진화하지 않는 것으로 → 서로 주는 것은 자기가 메가진화한 몫만
+    const mane = find(r, 1, megaOf)
+    const quiet = [...r.slots[0]!.plans]
+      .sort((x, y) => alone(y) - alone(x))
+      .find((p) => !megaOf(p))!
+    const low = go(
+      [megaY, as('manectric', { item: 'manectite' }, 'thunderbolt')],
+      [lax({ ability: 'innerfocus' }), lax({ ability: 'innerfocus' })],
+      scared,
+    )
+    expect(mane.allyAbility).toBeCloseTo(alone(at(low, 0, quiet)) - alone(quiet), 9)
+  })
+
+  it('상대 옆 칸: 메가진화·교체로 발동하는 날씨·위협을 그 선택지의 비중만큼', () => {
+    const fire = { kind: 'move', move: 'flamethrower' } as const
+    const late = { ...fire, noMega: true }
+    const mine = [cat('knockoff', 'flareblitz'), lax()]
+    const arc = as('arcanine', { ability: 'justified' }, 'flareblitz')
+    const scores = (r: R) =>
+      r.slots.map((sl) => sl.plans.map((p) => [keyOf(p), p.expected] as const))
+    const sameAll = (a: R, z: R) =>
+      a.slots.forEach((sl, k) =>
+        sl.plans.forEach((p) => expect(p.expected).toBeCloseTo(at(z, k, p).expected, 9)),
+      )
+    const opp = [megaY, arc]
+    // 반드시 메가진화 = 처음부터 쾌청, 반드시 미룸 = 메가스톤 없음
+    const sure = go(mine, opp, undefined, { off: [[0, late]] })
+    const never = go(mine, opp, undefined, { off: [[0, fire]] })
+    sameAll(sure, go(mine, opp, sky('sun'), { off: [[0, late]] }))
+    expect(scores(sure)).not.toEqual(scores(never))
+    const plain = go(mine, [{ ...megaY, item: '' }, arc])
+    never.slots.forEach((sl, k) =>
+      sl.plans.forEach((p) =>
+        expect(p.summary.parts.damage).toBeCloseTo(at(plain, k, p).summary.parts.damage, 9),
+      ),
+    )
+    // 내 와이드가드가 아군을 지키는 이득도 쾌청으로 세진 데미지로
+    const guard = [cat('wideguard'), lax()]
+    const wave = [megaY, as('arcanine', { ability: 'justified' }, 'heatwave')]
+    const kept = go(guard, wave, undefined, { off: [[0, late]] })
+    sameAll(kept, go(guard, wave, sky('sun'), { off: [[0, late]] }))
+    expect(find(kept, 0, (p) => isMove(p.option, 'wideguard')).allySave).toBeGreaterThan(0.02)
+    // 둘 다 할 수 있으면 비중대로
+    const both = go(mine, opp)
+    const wt = both.foes[0]!.opp.find((o) => o.kind === 'move' && !o.noMega)!.weight
+    expect(wt).toBeCloseTo(0.8, 9)
+    both.slots.forEach((sl, k) =>
+      sl.plans.forEach((p) =>
+        expect(p.expected).toBeCloseTo(
+          wt * at(sure, k, p).expected + (1 - wt) * at(never, k, p).expected,
+          9,
+        ),
+      ),
+    )
+    // 교체로 들어오는 위협: 옆 칸이 노리는 내 포켓몬의 공격 −1
+    const into = { kind: 'switch', to: 2 } as const
+    const swap = (ability: string) =>
+      go(
+        [as('scizor', {}, 'ironhead'), as('garchomp', {}, 'dragonclaw')],
+        [
+          as('kingambit', { ability: 'innerfocus' }, 'focusenergy'),
+          lax(),
+          as('incineroar', { ability }, 'focusenergy'),
+        ],
+        undefined,
+        {
+          // 0번 칸은 반드시 교체, 1번 칸은 교체하지 않음
+          off: [
+            [0, { kind: 'move', move: 'focusenergy' }],
+            [1, into],
+          ],
+          set: () => useRecWeights().set('oppSwitch', 1),
+        },
+      )
+    const hit = (r: R) => find(r, 0, (p) => p.target === 1).summary.oppLoss
+    expect(swap('blaze').foes[0]!.opp.find((o) => o.kind === into.kind)!.weight).toBeCloseTo(1, 9)
+    expect(hit(swap('intimidate'))).toBeLessThan(hit(swap('blaze')) - 0.02)
+  })
+
+  it('상대는 옆 칸의 불꽃 기술을 돕는 메가진화를 더 자주', () => {
+    // 메가진화 ÷ 미룸
+    const odds = (move: string) => {
+      const o = go(
+        [cat('knockoff'), lax()],
+        [megaY, as('arcanine', { ability: 'justified' }, move)],
+        undefined,
+        { set: () => useRecWeights().set('smart', 1) },
+      ).foes[0]!.opp
+      const w = (late: boolean) => o.find((x) => x.kind === 'move' && !!x.noMega === late)!.weight
+      return w(false) / w(true)
+    }
+    expect(odds('flareblitz')).toBeGreaterThan(odds('closecombat') * 1.05)
+    expect(odds('closecombat')).toBeGreaterThan(odds('aquajet') * 1.01)
+  })
+
+  it('상대 옆 칸의 날씨는 화면에 보이는 비중대로 (돕는 가치로 바뀐 비중까지)', () => {
+    const fire = { kind: 'move', move: 'heatwave' } as const
+    const late = { ...fire, noMega: true }
+    const mine = [cat('knockoff'), lax()]
+    const opp = [
+      { ...megaY, moves: moves('heatwave') },
+      as('arcanine', { ability: 'justified' }, 'heatwave'),
+    ]
+    const set = () => useRecWeights().set('smart', 1)
+    const both = go(mine, opp, undefined, { set })
+    const sure = go(mine, opp, undefined, { set, off: [[0, late]] })
+    const never = go(mine, opp, undefined, { set, off: [[0, fire]] })
+    const wt = both.foes[0]!.opp.find((o) => o.kind === 'move' && !o.noMega)!.weight
+    expect(wt).toBeGreaterThan(0.81)
+    expect(wt).toBeLessThan(0.999)
+    both.slots.forEach((sl, k) =>
+      sl.plans.forEach((p) =>
+        expect(p.expected).toBeCloseTo(
+          wt * at(sure, k, p).expected + (1 - wt) * at(never, k, p).expected,
+          9,
+        ),
+      ),
+    )
+  })
+
+  it('협공: 옆 칸이 바꾼 날씨로 세진 데미지로 (메가진화하는 칸이 앞이든 뒤든)', () => {
+    const ally = cat('flareblitz')
+    for (const mine of [
+      [megaY, ally],
+      [ally, megaY],
+    ]) {
+      const a = go(mine, [lax()])
+      const z = go(mine, [lax()], sky('sun'))
+      const c = a.combos.find((x) => picks(a, x).some(megaOf))!
+      const w = comboLike(z, picks(a, c))!
+      expect(Math.abs(c.focus)).toBeGreaterThan(0.02)
+      expect(c.focus).toBeCloseTo(w.focus, 9)
+      expect(c.expected).toBeCloseTo(w.expected, 9)
+    }
+  })
+
+  it('옆 칸이 메가진화해도 메가스톤을 지닌 채 물러나는 포켓몬은 메가 전 특성', () => {
+    const into = (item: string) => {
+      const bro = as('slowbro', { ability: 'regenerator', item }, 'focusenergy')
+      const r = go([megaY, bro, cat('knockoff')], foes, (s) => {
+        s.sides.mine.mons[1]!.hp = Math.floor(s.sides.mine.mons[1]!.hp / 2)
+      })
+      expect(megaOf(r.slots[0]!.plans[0]!)).toBe(true)
+      return find(r, 1, (p) => p.option.kind === 'switch').expected
+    }
+    expect(into('slowbronite')).toBeCloseTo(into(''), 9)
+  })
+
+  it('상대의 와이드가드에 막힐 몫은 날씨가 있어도 막힌 결과로', () => {
+    const guard = [lax({}, 'wideguard', 'bodyslam'), lax()]
+    const mine = [megaY, cat('heatwave')]
+    const a = go(mine, guard)
+    const z = go(mine, guard, sky('sun'))
+    const wave = find(a, 1, (p) => p.option.kind === 'move')
+    expect(wave.expected).toBeCloseTo(alone(at(z, 1, wave)), 9)
+    expect(wave.allyAbility).toBeGreaterThan(0.02)
   })
 })
 

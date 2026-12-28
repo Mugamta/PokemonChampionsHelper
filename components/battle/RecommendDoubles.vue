@@ -223,14 +223,20 @@ const details = (sl: DoublesSlot, p: DoublesPlan) => {
     out.push({ text: t('battle.rec.allyHit', { p: signed(-p.allyLoss) }), tone: 'bad-text' })
   if (Math.abs(p.allySave) >= 0.01)
     out.push({ text: t('battle.rec.allySave', { p: signed(p.allySave) }), tone: tone(p.allySave) })
+  if (Math.abs(p.allyAbility) >= 0.01)
+    out.push({
+      text: t('battle.rec.allyAbility', { p: signed(p.allyAbility) }),
+      tone: tone(p.allyAbility),
+    })
   out.push({ text: t('battle.rec.worstScore', { score: signed(p.worst) }) })
   return out
 }
-// 조합 한 줄: 협공 보정 · 아군 보호 · 가드 끊기 (있을 때만)
+// 조합 한 줄: 협공 보정 · 아군 보호 · 아군 특성 · 가드 끊기 (있을 때만)
 const comboDetails = (c: DoublesCombo) =>
   [
     { v: c.focus, key: 'battle.rec.focus' },
     { v: c.save, key: 'battle.rec.allySave' },
+    { v: c.ability, key: 'battle.rec.allyAbility' },
     { v: c.unguard, key: 'battle.rec.unguard' },
   ]
     .filter(({ v }) => Math.abs(v) >= 0.01)

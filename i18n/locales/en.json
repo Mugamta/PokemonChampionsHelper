@@ -785,7 +785,7 @@
         "cant": "couldn't move",
         "other": "action not in the list"
       },
-      "doublesHint": "Doubles: an approximation that pairs each of your active Pokémon 1:1 with each opposing active Pokémon for this turn and adds them up. Opposing single-target moves are assumed to aim more at whichever of your two Pokémon suits them better. Both-slot combos recheck combined damage when both hit the same target. The only ally support considered is Wide Guard and Quick Guard protecting the ally, and Fake Out stopping those guards.",
+      "doublesHint": "Doubles: an approximation that pairs each of your active Pokémon 1:1 with each opposing active Pokémon for this turn and adds them up. Opposing single-target moves are assumed to aim more at whichever of your two Pokémon suits them better. Both-slot combos recheck combined damage when both hit the same target. The only ally support considered is Wide Guard and Quick Guard protecting the ally, Fake Out stopping those guards, and weather, terrain or Intimidate activated by Mega Evolving or switching in.",
       "oppVs": "{name} expected",
       "target": "→ {name}",
       "worstScore": "Worst case {score}",
@@ -798,6 +798,7 @@
       "focus": "Focus fire {p}",
       "allyHit": "Ally damage {p}",
       "allySave": "Ally protected {p}",
+      "allyAbility": "Ally ability {p}",
       "unguard": "Guard broken {p}",
       "noMega": "{move} (no Mega)"
     }
